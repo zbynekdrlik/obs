@@ -561,14 +561,38 @@ fn the_hot_path_never_logs_formats_or_locks_110() {
     // touches the probe) call no log, format, file, lock or allocation either
     for file in [OBS_SOURCE, OBS_VIDEO, VIDEO_IO] {
         let text = read(file);
-        let mut rest = text.as_str();
+        let lines: Vec<&str> = text.lines().collect();
         let mut blocks = 0;
-        while let Some(a) = rest.find("#if defined(__linux__)") {
-            let tail = &rest[a..];
-            let b = tail.find("#endif").expect("obs#110: an #if without #endif");
-            let block = code(&tail[..b]);
-            rest = &tail[b..];
-            if !(block.contains("sp_") || block.contains("stall_probe")) {
+        for i in 0..lines.len() {
+            let t = lines[i].trim_start();
+            if !(t.starts_with("#if") && t.contains("__linux__")) {
+                continue;
+            }
+            // the whole block to its matching #endif (nested #if/#endif counted)
+            let mut depth = 0;
+            let mut j = i;
+            while j < lines.len() {
+                let u = lines[j].trim_start();
+                if u.starts_with("#if") {
+                    depth += 1;
+                } else if u.starts_with("#endif") {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            let block = code(&lines[i..j.min(lines.len())].join("\n"));
+            let probe = [
+                "sp_span",
+                "sp_record",
+                "stall_probe",
+                "sp_t0",
+                "sp_cb_",
+                "SP_MARK",
+            ];
+            if !probe.iter().any(|p| block.contains(p)) {
                 continue;
             }
             blocks += 1;
