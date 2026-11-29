@@ -180,8 +180,8 @@ static void *producer(void *arg)
 
 static volatile long raw_calls;
 
-void stall_probe_slow_raw_video(void *param, struct video_data *frame);
-void stall_probe_slow_raw_video(void *param, struct video_data *frame)
+/* static, as plugins' raw callbacks are: not in .dynsym, so the probe names it module+offset */
+static void slow_raw_video(void *param, struct video_data *frame)
 {
 	(void)param;
 	(void)frame;
@@ -269,7 +269,7 @@ int main(int argc, char **argv)
 	conv.height = 64;
 	conv.range = VIDEO_RANGE_PARTIAL;
 	conv.colorspace = VIDEO_CS_709;
-	obs_add_raw_video_callback(&conv, stall_probe_slow_raw_video, NULL);
+	obs_add_raw_video_callback(&conv, slow_raw_video, NULL);
 
 	pthread_t prod;
 	pthread_create(&prod, NULL, producer, src);
@@ -295,12 +295,14 @@ int main(int argc, char **argv)
 	expect(ov_wait >= 20.0, "output_video 'probe-src' is logged with lock_wait >= 20 ms");
 	char ov[2048];
 	first_line("stall-probe: output_video 'probe-src'", "lock_wait=", ov, sizeof(ov));
-	expect(strstr(ov, " copy=") && strstr(ov, " queue=") && strstr(ov, " alloc="),
-	       "output_video names its copy, queue and alloc");
+	/* a lock wait, not the copy: the 64x64 copy stays tiny */
+	const double ov_copy = ov[0] ? atof(strstr(ov, " copy=") + strlen(" copy=")) : -1.0;
+	expect(ov_copy >= 0.0 && ov_copy < 5.0, "output_video's copy phase is not the wait (copy < 5 ms)");
 	expect(strstr(ov, "| thread cpu=") && strstr(ov, " off_cpu=") && strstr(ov, " majflt=") &&
 		       strstr(ov, " minflt=") && strstr(ov, " nvcsw=") && strstr(ov, " nivcsw="),
 	       "output_video carries the receive thread's rusage deltas");
-	expect(strstr(ov, "| box ") != NULL, "output_video carries the box window");
+	expect(strstr(ov, "| box ") && strstr(ov, " pgmajfault=") && strstr(ov, " pswpin="),
+	       "output_video carries the box window's vmstat deltas");
 	/* the wait is off CPU: the thread's CPU time is far below the wall */
 	const double ov_cpu = ov[0] ? atof(strstr(ov, "| thread cpu=") + strlen("| thread cpu=")) : -1.0;
 	const double ov_wall = ov[0] ? atof(strstr(ov, " wall=") + strlen(" wall=")) : -1.0;
@@ -320,11 +322,15 @@ int main(int argc, char **argv)
 	       "the graphics loop line carries every phase and the thread rusage");
 
 	/* the video output thread names the slow callback */
-	const double vo = max_value("stall-probe: video output thread", "slowest=stall_probe_slow_raw_video", "slowest=stall_probe_slow_raw_video ");
-	fprintf(stderr, "video output slowest %.2f ms\n", vo);
-	expect(vo >= 35.0, "the video output thread line names the 40 ms raw callback by its symbol");
+	char vol[2048];
+	first_line("stall-probe: video output thread", "slowest=stall-probe-test+0x", vol, sizeof(vol));
+	const char *ms = strstr(vol, "slowest=stall-probe-test+0x");
+	const double vo_ms = ms && strchr(ms, ' ') ? atof(strchr(ms, ' ') + 1) : -1.0;
+	fprintf(stderr, "video output slowest %.2f ms: %s\n", vo_ms, vol);
+	expect(vo_ms >= 35.0,
+	       "the video output thread line names the 40 ms static raw callback by module+offset, not a wrong symbol");
 
-	obs_remove_raw_video_callback(stall_probe_slow_raw_video, NULL);
+	obs_remove_raw_video_callback(slow_raw_video, NULL);
 	obs_set_output_source(0, NULL);
 	obs_source_filter_remove(src, filter);
 	obs_source_release(filter);

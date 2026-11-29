@@ -1591,7 +1591,8 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	{
 		const uint64_t bar = obs_stall_probe_bar();
 		const uint64_t work = sp_mark[5] - sp_span.t0;
-		if (work >= bar || stall_probe_wake_late_ns >= bar || stall_probe_sleep_count > 1) {
+		/* bar == UINT64_MAX: the probe is stopped or not armed yet, nothing is submitted */
+		if (bar != UINT64_MAX && (work >= bar || stall_probe_wake_late_ns >= bar || stall_probe_sleep_count > 1)) {
 			struct sp_record rec = {0};
 			rec.kind = SP_KIND_GRAPHICS;
 			rec.phase_ns[SP_GR_BEGIN] = sp_mark[0] - sp_span.t0;

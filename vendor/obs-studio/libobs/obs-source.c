@@ -5026,11 +5026,17 @@ static size_t genlock_source_drop_cap(const obs_source_t *source);
 
 /* obs#110: where cache_video's time went, for the stall probe. Clock reads only (two under
  * async_mutex); the record is built and pushed by the caller after both locks are released. */
+#if defined(__linux__)
+#define CV_STAMP(field) ((field) = os_gettime_ns())
+#else
+#define CV_STAMP(field) ((void)0) /* Windows / macOS: no probe, no extra clock reads */
+#endif
 struct cache_video_times {
 	uint64_t locked_ns;   /* async_mutex taken */
 	uint64_t unlocked_ns; /* async_mutex released (copy_frame_data starts) */
 	uint64_t alloc_wh;    /* width << 32 | height of a frame allocated here, 0 = reused */
 	bool format_freed;    /* a format/size change freed the cache */
+	bool dropped_cap;     /* the drop-cap force-drained the FIFO; this frame is dropped */
 };
 
 //if return value is not null then do (os_atomic_dec_long(&output->refs) == 0) && obs_source_frame_destroy(output)
@@ -5040,7 +5046,7 @@ static inline struct obs_source_frame *cache_video(struct obs_source *source, co
 	struct obs_source_frame *new_frame = NULL;
 
 	pthread_mutex_lock(&source->async_mutex);
-	times->locked_ns = os_gettime_ns();
+	CV_STAMP(times->locked_ns);
 
 	/* camera-box #97: the drop-cap is PER-SOURCE. A non-genlock source keeps the
 	 * fixed MAX_ASYNC_FRAMES; a genlock source the operator deliberately delays is
@@ -5072,8 +5078,9 @@ static inline struct obs_source_frame *cache_video(struct obs_source *source, co
 		 * clear the consecutive-empty run so a stale count can't carry into the rebuild
 		 * (the post-drain re-bootstrap empties are excluded by last_frame_ts=0 anyway). */
 		source->genlock_empty_run = 0;
+		times->dropped_cap = true;
 		pthread_mutex_unlock(&source->async_mutex);
-		times->unlocked_ns = os_gettime_ns();
+		CV_STAMP(times->unlocked_ns);
 		return NULL;
 	}
 
@@ -5121,7 +5128,7 @@ static inline struct obs_source_frame *cache_video(struct obs_source *source, co
 	os_atomic_inc_long(&new_frame->refs);
 
 	pthread_mutex_unlock(&source->async_mutex);
-	times->unlocked_ns = os_gettime_ns();
+	CV_STAMP(times->unlocked_ns);
 
 	copy_frame_data(new_frame, frame);
 
@@ -5276,7 +5283,10 @@ static void obs_source_output_video_internal(obs_source_t *source, const struct 
 			rec.phase_ns[SP_OV_COPY] = iv797_t1 > cv_times.unlocked_ns ? iv797_t1 - cv_times.unlocked_ns : 0;
 			rec.phase_ns[SP_OV_QUEUE] = iv797_t3 > iv797_t1 ? iv797_t3 - iv797_t1 : 0;
 			rec.value[0] = cv_times.alloc_wh;
-			rec.value[1] = cv_times.format_freed ? 1 : 0;
+			rec.value[1] = (cv_times.format_freed ? SP_OV_FORMAT_FREED : 0) |
+				       (cv_times.dropped_cap ? SP_OV_DROPPED_CAP : 0);
+			/* the same unlocked name read as the #797 line above (a rename racing a slow
+			 * frame is the existing risk, not a new one) */
 			sp_record_set_name(&rec, obs_source_get_name(source));
 			obs_stall_probe_submit(&rec, &sp_span, iv797_t3);
 		}

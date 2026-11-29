@@ -144,10 +144,16 @@ static void sp_log_record(const struct sp_record *r, struct sp_rate *rate)
 	}
 	char clock[32];
 	sp_clock_str(r->start_ns, clock, sizeof(clock));
-	const char *fn = NULL;
+	char fn[256] = "";
 	Dl_info info;
-	if (r->kind == SP_KIND_VIDEO_OUT && r->value[1] && dladdr((void *)(uintptr_t)r->value[1], &info))
-		fn = info.dli_sname;
+	if (r->kind == SP_KIND_VIDEO_OUT && r->value[1]) {
+		const uintptr_t addr = (uintptr_t)r->value[1];
+		if (dladdr((void *)addr, &info))
+			sp_name_fn(fn, sizeof(fn), addr, info.dli_sname, (uintptr_t)info.dli_saddr, info.dli_fname,
+				   (uintptr_t)info.dli_fbase);
+		else
+			sp_name_fn(fn, sizeof(fn), addr, NULL, 0, NULL, 0);
+	}
 	const struct sp_sample *a = NULL, *b = NULL;
 	if (!sp_history_window(&sp_hist, r->start_ns, r->end_ns, &a, &b))
 		a = b = NULL;
@@ -244,10 +250,10 @@ bool obs_stall_probe_start(void)
 	if (env && *env) {
 		char *end = NULL;
 		const unsigned long long v = strtoull(env, &end, 10);
-		if (end && *end == 0 && v <= 1000)
+		if (end && *end == 0 && v >= 1 && v <= 1000)
 			slow_ms = v;
 		else
-			blog(LOG_WARNING, "stall-probe: OBS_STALL_PROBE_SLOW_MS='%s' is not 0..1000, using %d", env,
+			blog(LOG_WARNING, "stall-probe: OBS_STALL_PROBE_SLOW_MS='%s' is not 1..1000, using %d", env,
 			     SP_DEFAULT_SLOW_MS);
 	}
 

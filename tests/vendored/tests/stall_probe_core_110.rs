@@ -298,6 +298,37 @@ int main(void)
 	const int next_second = sp_rate_allow(&rl, 6000000001ULL, 20);
 	printf("RATE allowed=%d next_second=%d\n", allowed, next_second);
 
+	/* ---- a drop-cap drop, and a graphics iteration's off_cpu without its planned sleep ---- */
+	struct sp_record d = {0};
+	d.kind = SP_KIND_OUTPUT_VIDEO;
+	d.start_ns = 0;
+	d.end_ns = 30000000ULL;
+	d.value[0] = 0;
+	d.value[1] = SP_OV_DROPPED_CAP;
+	sp_record_set_name(&d, "CG-obs");
+	sp_format(line, sizeof(line), &d, "11:41:32.875", NULL, NULL, NULL);
+	printf("FMT_DROP %s\n", line);
+	struct sp_record gs = {0};
+	gs.kind = SP_KIND_GRAPHICS;
+	gs.start_ns = 0;
+	gs.end_ns = 33000000ULL;
+	gs.phase_ns[SP_GR_SLEEP] = 30000000ULL;
+	gs.flags = SP_RECORD_HAS_RUSAGE;
+	gs.ru.utime_us = 1000;
+	sp_format(line, sizeof(line), &gs, "12:44:02.600", NULL, NULL, NULL);
+	printf("FMT_GR_SLEEP %s\n", strstr(line, "off_cpu="));
+
+	/* ---- the slowest callback's name ---- */
+	char fn[128];
+	sp_name_fn(fn, sizeof(fn), 0x5000, "jxs_raw_video", 0x5000, "/opt/obs/lib/obs-plugins/distroav.so", 0x1000);
+	printf("FN exact=%s", fn);
+	sp_name_fn(fn, sizeof(fn), 0x5040, "obs_output_create", 0x4f00, "/opt/obs/lib/obs-plugins/distroav.so", 0x1000);
+	printf(" static=%s", fn);
+	sp_name_fn(fn, sizeof(fn), 0x5040, NULL, 0, "/opt/obs/lib/libobs.so.30", 0x1000);
+	printf(" nosym=%s", fn);
+	sp_name_fn(fn, sizeof(fn), 0x5040, NULL, 0, NULL, 0);
+	printf(" none=%s\n", fn);
+
 	/* ---- COST: getrusage(RUSAGE_THREAD), the hot threads' only syscall ---- */
 	static uint64_t c[2000];
 	struct rusage ru;
@@ -444,6 +475,31 @@ fn every_kind_logs_its_phases_rusage_and_box_deltas_110() {
 }
 
 #[test]
+fn a_drop_cap_drop_and_a_planned_sleep_are_not_misread_110() {
+    assert_eq!(
+        line("FMT_DROP"),
+        "FMT_DROP stall-probe: output_video 'CG-obs' at 11:41:32.875 wall=30.00ms lock_wait=0.00ms \
+         locked=0.00ms dropped=cap copy=0.00ms queue=0.00ms | box n/a"
+    );
+    // 33 ms iteration, 30 ms of it the planned sleep, 1 ms on CPU: off_cpu is 2 ms, not 32
+    assert!(
+        line("FMT_GR_SLEEP").starts_with("FMT_GR_SLEEP off_cpu=2.00ms "),
+        "{}",
+        line("FMT_GR_SLEEP")
+    );
+}
+
+/// A static callback is not in .dynsym: dladdr's nearest exported symbol would name the wrong
+/// function, so only an exact address match names a symbol; else module+offset.
+#[test]
+fn the_slowest_callback_is_named_only_when_dladdr_is_exact_110() {
+    assert_eq!(
+        line("FN"),
+        "FN exact=jxs_raw_video static=distroav.so+0x4040 nosym=libobs.so.30+0x4040 none=0x5040"
+    );
+}
+
+#[test]
 fn names_are_bounded_and_the_log_is_rate_limited_110() {
     assert_eq!(line("NAME"), "NAME len=47");
     assert_eq!(line("NAME_NULL"), "NAME_NULL len=0");
@@ -500,6 +556,44 @@ fn the_hot_path_never_logs_formats_or_locks_110() {
         }
     }
     assert!(submit.contains("sp_ring_push(&sp_ring, rec);"));
+
+    // the probe blocks inserted at the hot sites (every `#if defined(__linux__)` block that
+    // touches the probe) call no log, format, file, lock or allocation either
+    for file in [OBS_SOURCE, OBS_VIDEO, VIDEO_IO] {
+        let text = read(file);
+        let mut rest = text.as_str();
+        let mut blocks = 0;
+        while let Some(a) = rest.find("#if defined(__linux__)") {
+            let tail = &rest[a..];
+            let b = tail.find("#endif").expect("obs#110: an #if without #endif");
+            let block = code(&tail[..b]);
+            rest = &tail[b..];
+            if !(block.contains("sp_") || block.contains("stall_probe")) {
+                continue;
+            }
+            blocks += 1;
+            for banned in [
+                "blog(",
+                "printf(",
+                "sp_format(",
+                "fopen(",
+                "pthread_mutex_lock",
+                "os_event",
+                "malloc(",
+                "bmalloc(",
+                "dladdr(",
+            ] {
+                assert!(
+                    !block.contains(banned),
+                    "obs#110: a probe block in {file} calls `{banned}`:\n{block}"
+                );
+            }
+        }
+        assert!(
+            blocks >= 2,
+            "obs#110: {file} has its probe blocks ({blocks})"
+        );
+    }
 }
 
 /// cache_video's async_mutex section reads clocks only; the record is built and pushed after both
@@ -524,15 +618,13 @@ fn output_video_submits_after_both_unlocks_110() {
     }
     let c = squash(&cache);
     assert_eq!(
-        c.matches("pthread_mutex_lock(&source->async_mutex); times->locked_ns = os_gettime_ns();")
+        c.matches("pthread_mutex_lock(&source->async_mutex); CV_STAMP(times->locked_ns);")
             .count(),
         1
     );
     assert_eq!(
-        c.matches(
-            "pthread_mutex_unlock(&source->async_mutex); times->unlocked_ns = os_gettime_ns();"
-        )
-        .count(),
+        c.matches("pthread_mutex_unlock(&source->async_mutex); CV_STAMP(times->unlocked_ns);")
+            .count(),
         2,
         "obs#110: both unlocks of cache_video (drop-cap drain + normal) stamp unlocked_ns"
     );
@@ -598,7 +690,7 @@ fn the_graphics_loop_video_output_and_lifecycle_are_wired_110() {
         .expect("obs#110: graphics submit");
     assert!(sleep < submit);
     assert!(squash(&lp).contains(
-        "if (work >= bar || stall_probe_wake_late_ns >= bar || stall_probe_sleep_count > 1)"
+        "if (bar != UINT64_MAX && (work >= bar || stall_probe_wake_late_ns >= bar || stall_probe_sleep_count > 1))"
     ));
     let vs = code(&lift_fn(
         &video,

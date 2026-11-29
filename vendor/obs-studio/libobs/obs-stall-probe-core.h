@@ -67,6 +67,10 @@ enum {
 
 #define SP_RECORD_HAS_RUSAGE 1u
 
+/* OUTPUT_VIDEO value[1] bits */
+#define SP_OV_FORMAT_FREED 1u /* a format/size change freed the cache */
+#define SP_OV_DROPPED_CAP 2u  /* the FIFO was at its drop-cap: force-drained, the frame dropped */
+
 /* per-thread getrusage(RUSAGE_THREAD) deltas over the record's span */
 struct sp_rusage {
 	uint64_t utime_us;
@@ -84,7 +88,7 @@ struct sp_record {
 	uint64_t end_ns;
 	uint64_t phase_ns[SP_MAX_PHASES];
 	/* kind-specific: OUTPUT_VIDEO value[0] = width << 32 | height of a frame cache_video allocated
-	 * (0 = a cached frame was reused), value[1] = 1 when a format/size change freed the cache; GRAPHICS value[0] = frames
+	 * (0 = a cached frame was reused), value[1] = SP_OV_* bits; GRAPHICS value[0] = frames
 	 * counted lagged by that iteration's sleep; VIDEO_OUT value[0] = callbacks run, value[1] = the
 	 * slowest callback's function address (named by dladdr on the helper thread). */
 	uint64_t value[2];
@@ -356,13 +360,16 @@ static inline size_t sp_format(char *buf, size_t n, const struct sp_record *r, c
 	case SP_KIND_OUTPUT_VIDEO:
 		sp_cat(buf, n, &len, "stall-probe: output_video '%s' at %s wall=%.2fms lock_wait=%.2fms locked=%.2fms ",
 		       r->name, clock, sp_ms(wall), sp_ms(p[SP_OV_LOCK_WAIT]), sp_ms(p[SP_OV_LOCKED]));
-		if (r->value[0])
+		if (r->value[1] & SP_OV_DROPPED_CAP)
+			sp_cat(buf, n, &len, "dropped=cap");
+		else if (r->value[0])
 			sp_cat(buf, n, &len, "alloc=%ux%u", (unsigned)(r->value[0] >> 32),
 			       (unsigned)(r->value[0] & 0xffffffffu));
 		else
 			sp_cat(buf, n, &len, "alloc=reused");
-		sp_cat(buf, n, &len, "%s copy=%.2fms queue=%.2fms", r->value[1] ? " cache_freed=format" : "",
-		       sp_ms(p[SP_OV_COPY]), sp_ms(p[SP_OV_QUEUE]));
+		sp_cat(buf, n, &len, "%s copy=%.2fms queue=%.2fms",
+		       (r->value[1] & SP_OV_FORMAT_FREED) ? " cache_freed=format" : "", sp_ms(p[SP_OV_COPY]),
+		       sp_ms(p[SP_OV_QUEUE]));
 		break;
 	case SP_KIND_ASYNC_TICK:
 		sp_cat(buf, n, &len, "stall-probe: async_tick '%s' at %s wall=%.2fms lock_wait=%.2fms locked=%.2fms",
@@ -389,11 +396,14 @@ static inline size_t sp_format(char *buf, size_t n, const struct sp_record *r, c
 
 	if (r->flags & SP_RECORD_HAS_RUSAGE) {
 		const uint64_t cpu_us = r->ru.utime_us + r->ru.stime_us;
+		/* off_cpu = time the thread was not running. A graphics iteration's planned sleep is not
+		 * a stall: it is left out (the span's rusage still covers it). */
+		const uint64_t awake_ns = r->kind == SP_KIND_GRAPHICS ? sp_delta(p[SP_GR_SLEEP], wall) : wall;
 		sp_cat(buf, n, &len,
 		       " | thread cpu=%.2fms (user %.2f sys %.2f) off_cpu=%.2fms minflt=%llu majflt=%llu nvcsw=%llu "
 		       "nivcsw=%llu",
 		       (double)cpu_us / 1000.0, (double)r->ru.utime_us / 1000.0, (double)r->ru.stime_us / 1000.0,
-		       wall / 1000 > cpu_us ? (double)(wall / 1000 - cpu_us) / 1000.0 : 0.0,
+		       awake_ns / 1000 > cpu_us ? (double)(awake_ns / 1000 - cpu_us) / 1000.0 : 0.0,
 		       (unsigned long long)r->ru.minflt, (unsigned long long)r->ru.majflt,
 		       (unsigned long long)r->ru.nvcsw, (unsigned long long)r->ru.nivcsw);
 	}
@@ -425,6 +435,24 @@ static inline size_t sp_format(char *buf, size_t n, const struct sp_record *r, c
 		sp_cat(buf, n, &len, " | box n/a");
 	}
 	return len;
+}
+
+/* A callback's name from dladdr's answer: the symbol when dladdr found exactly this address, else
+ * "<module basename>+0x<offset>" (a static callback is not in .dynsym, and dladdr would name the
+ * nearest exported symbol before it -- the wrong function). */
+static inline void sp_name_fn(char *out, size_t n, uintptr_t addr, const char *sname, uintptr_t saddr,
+			      const char *fname, uintptr_t fbase)
+{
+	if (sname && *sname && saddr == addr) {
+		snprintf(out, n, "%s", sname);
+		return;
+	}
+	const char *base = fname ? strrchr(fname, '/') : NULL;
+	base = base ? base + 1 : fname;
+	if (base && *base && fbase && addr >= fbase)
+		snprintf(out, n, "%s+0x%llx", base, (unsigned long long)(addr - fbase));
+	else
+		snprintf(out, n, "0x%llx", (unsigned long long)addr);
 }
 
 /* The rate limit: at most `per_sec` lines in one second of the helper's clock. */
