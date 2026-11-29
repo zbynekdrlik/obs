@@ -63,6 +63,10 @@ STATUS_AGE_MS = 1500
 WATCH_AFTER_MS = 2000
 # Slack between a pump's and the witness's stall intervals, ms.
 SLACK_MS = 2
+# The longest tone break a runner re-bootstrap explains, ms: it loses at most ~10 blocks (13 ms at
+# 128 frames / 96 kHz) and the peer hears up to one OBS audio tick of silence around it (~24 ms,
+# obs#56); a longer break is a dropout of its own.
+RUNNER_BREAK_MAX_MS = 100
 
 SUMMARY = re.compile(r"^soak: (\d+) failure\(s\)")
 # The counters a runner re-bootstrap may raise, each bounded below in judge(): our pump's lost
@@ -327,14 +331,21 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     # 2-sample `misplaced` one, the peer's own pump skip; and tone_gaps may rise by at most the
     # breaks the peer logged.
     brks = sv.breaks(peer_lines, from_ms, to_ms, with_kind=True)
-    if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > len(brks):
+    # tone_gaps sums the peer's RX channels; each channel logs its own break line
+    lines_in = sum(
+        1 for line in peer_lines for m in [sv.BREAK.search(line)] if m and from_ms <= sv.utc_ms(m.group(1)) <= to_ms
+    )
+    if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > lines_in:
         b, a = risen["tone_gaps"]
-        problems.append(f"tone_gaps rose {a - b}, the peer logged {len(brks)} tone break(s)")
+        problems.append(f"tone_gaps rose {a - b}, the peer logged {lines_in} channel tone break line(s)")
     reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2]]
     reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap")]
     skips = sv.peer_skips(peer_lines)
     for at, ms, kind in brks:
         start = at - round(ms)
+        if ms > RUNNER_BREAK_MAX_MS:
+            problems.append(f"tone break at {at}: {ms:.2f} ms, longer than a re-bootstrap explains ({RUNNER_BREAK_MAX_MS} ms)")
+            continue
         if any(-sv.MATCH_BEFORE_MS <= start - t <= sv.MATCH_AFTER_MS for t in reb_at):
             why.append(f"tone break at {at}: beside a re-bootstrap")
         elif kind == "misplaced" and any(-sv.PEER_BEFORE_MS <= p - at <= sv.PEER_WATCH_MS for p in skips):
