@@ -782,12 +782,42 @@ jobs:
           rc=0
           export DANTE_INPUT_TEST_CLOCK=1   # test_clock_ppm is refused without it (obs#57)
           # obs#71: the soak's own log (dante-input's late-wake lines carry UTC times) and its span,
-          # for the verdict below.
-          soak_from="$(date -u +%s%3N)"
-          HOME="$home" DANTE_PEER_STATUS="$RUNNER_TEMP/peer.json" DANTE_SOAK_SECONDS=600 DANTE_SOAK_SKEW_PPM=6 \
-            DANTE_SOAK_BUFFERING_MS=0 DANTE_LIBOBS_DATA="$GITHUB_WORKSPACE/obs-sdk/share/obs/libobs/" \
-            xvfb-run -a "$test_bin" "$so" soak 2>&1 | tee "$RUNNER_TEMP/soak.log" || rc=$?
-          soak_to="$(date -u +%s%3N)"
+          # for the verdict. obs#114: a failed window is judged by ci/soak_void.py; only a VOID one
+          # (every re-bootstrap a runner stall with evidence, every risen counter accounted for, see
+          # its docstring) is measured again, at most 3 windows. Any other failure fails at once.
+          windows=0
+          rc=1
+          for window in 1 2 3; do
+            windows=$window
+            w_rc=0
+            soak_from="$(date -u +%s%3N)"
+            HOME="$home" DANTE_PEER_STATUS="$RUNNER_TEMP/peer.json" DANTE_SOAK_SECONDS=600 DANTE_SOAK_SKEW_PPM=6 \
+              DANTE_SOAK_BUFFERING_MS=0 DANTE_LIBOBS_DATA="$GITHUB_WORKSPACE/obs-sdk/share/obs/libobs/" \
+              xvfb-run -a "$test_bin" "$so" soak 2>&1 | tee "$RUNNER_TEMP/soak-$window.log" || w_rc=$?
+            soak_to="$(date -u +%s%3N)"
+            cp "$RUNNER_TEMP/soak-$window.log" "$RUNNER_TEMP/soak.log"
+            echo "== window $window: the verdict"
+            # obs#71 (dstack#354): each tone break and pump second set beside the late wakes.
+            python3 -I ci/soak_verdict.py --peer-log "$RUNNER_TEMP/peer.log" --obs-log "$RUNNER_TEMP/soak-$window.log" \
+              --from-ms "$soak_from" --to-ms "$soak_to" --stall-log "$RUNNER_TEMP/stall.log" \
+              || { echo "ERROR: the soak verdict failed"; w_rc=1; rc=1; break; }
+            if [ "$w_rc" = 0 ]; then rc=0; break; fi
+            void_rc=0
+            python3 -I ci/soak_void.py --obs-log "$RUNNER_TEMP/soak-$window.log" --peer-log "$RUNNER_TEMP/peer.log" \
+              --peer-status "$RUNNER_TEMP/peer-status.log" --stall-log "$RUNNER_TEMP/stall.log" \
+              --from-ms "$soak_from" --to-ms "$soak_to" || void_rc=$?
+            if [ "$void_rc" != 0 ]; then
+              echo "ERROR: soak window $window failed and is not a runner stall (soak_void exit $void_rc)"
+              rc=1
+              break
+            fi
+            echo "== window $window is VOID (a runner stall, obs#114): its evidence is kept, measuring a fresh window"
+            if [ "$window" = 3 ]; then
+              echo "ERROR: 3 soak windows in a row were void: this runner was too noisy to judge the soak"
+              rc=1
+            fi
+          done
+          echo "== soak: $windows window(s), result $([ "$rc" = 0 ] && echo pass || echo FAIL)"
           # The negative control: the same gate on a 60 s window with OBS's tone stopped 1 s must
           # fail on the peer's tone_gaps, so the gate is shown able to fail on a real dropout.
           ctl_rc=0
@@ -810,12 +840,6 @@ jobs:
           kill "$stall_pid" 2>/dev/null || true
           echo "== the stall witness (wakes over 1 ms late): $(wc -l < "$RUNNER_TEMP/stall.log") in all, the first 50 (all in soak-evidence)"
           head -50 "$RUNNER_TEMP/stall.log" || true
-          # obs#71 (dstack#354): each of the soak's tone breaks set beside dante-input's own pump
-          # late wakes: RUNNER (the runner held the pump; a rerun is the answer) or OURS. The run
-          # still fails on either; this only names the side.
-          python3 -I ci/soak_verdict.py --peer-log "$RUNNER_TEMP/peer.log" --obs-log "$RUNNER_TEMP/soak.log" \
-            --from-ms "$soak_from" --to-ms "$soak_to" --stall-log "$RUNNER_TEMP/stall.log" \
-            || { echo "ERROR: the soak verdict failed"; rc=1; }
           # obs#56: the peer's tone breaks with their times (dstack-dev v0.6.143+: one WARN each,
           # target dstack::peer::tone), to set beside dante-input's status lines.
           echo "== the peer's tone breaks"
@@ -837,6 +861,7 @@ jobs:
             ${{ runner.temp }}/stall.log
             ${{ runner.temp }}/soak-control.log
             ${{ runner.temp }}/soak.log
+            ${{ runner.temp }}/soak-*.log
           if-no-files-found: ignore
           retention-days: 30
 

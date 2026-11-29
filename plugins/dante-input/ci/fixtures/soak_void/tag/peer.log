@@ -1,0 +1,111 @@
+2026-11-29T16:04:06.788296Z  INFO dstack::device: RX subscriptions taken from the config channels=2
+2026-11-29T16:04:06.788322Z  INFO dstack::host: the device's flow ports: fixed, its slot's block in the dstack range unless configured slot=Some(1) rx_ports="29864-29895" tx_ports="29896-29927"
+2026-11-29T16:04:06.788524Z  INFO dstack::host: Dante device starting (no PTP sent) version="0.6.236" build="b61f1bb64be94c521d684b4d67afef15d97e7018" rx=2 tx=1 engine_tx=1 rate=96000 encoding=24 latency_ns=10000000 link_mbit_s=0 gateway=false clock="system (test only)" timing=Normal windows_wait=Timer
+2026-11-29T16:04:06.788605Z  INFO dstack::host: listening on the interface's address arc=4441 cmc=8801 info=8700 info_shared=false flows=4456 process_id=1 info_group_port=8702 heartbeat_port=8708
+2026-11-29T16:04:06.788609Z  WARN dstack::clock::skewed: media clock: the TEST system clock; PTP time is this machine's clock, not the network's: never for a real Dante network
+2026-11-29T16:04:06.788611Z  WARN dstack::clock::skewed: media clock: the TEST system clock runs 6 ppm off this machine's clock (test_clock_ppm): a drift for tests, never for a real Dante network test_clock_ppm=6.0
+2026-11-29T16:04:06.789386Z  INFO dstack::media::tx: TX flow sockets bound ip=10.99.0.1 ports=29896-29927 fixed=true
+2026-11-29T16:04:06.789489Z  WARN dstack::media::bypass: audio TX goes through the qdisc: the direct socket was refused (it needs CAP_NET_RAW) nic=dante0 error=Operation not permitted (os error 1) kind=PermissionDenied
+2026-11-29T16:04:06.790826Z  INFO dstack::qdisc: the Dante NIC sends without a queue qdisc=noqueue
+2026-11-29T16:04:06.791150Z  INFO dstack::host: local status endpoint on 127.0.0.1 (dtray reads it) port=39803
+2026-11-29T16:04:06.791330Z  INFO dstack::discover::senders: mDNS meter: started on the Dante leg (passive, nothing sent)
+2026-11-29T16:04:06.791334Z  INFO dstack::announce::mdns: mDNS: one socket on the address's interface, shared by its devices meter=true bound=false
+2026-11-29T16:04:06.791374Z  INFO dstack::embed: embedded device serving, its pump running block=128 playout=960 margin=576 app_reads_rx=false tx_thread_fills=false lead=0
+2026-11-29T16:04:06.791378Z  INFO dstack::peer: dstack-dev peer: running; the status once a second status=/home/runner/work/_temp/peer.json
+2026-11-29T16:04:06.791928Z  INFO dstack::daemon: mDNS records announced records=4 queue_waits=0
+2026-11-29T16:04:06.792085Z  INFO dstack::media::tx::priority: runs at normal priority (the normal timing profile) thread="RX thread"
+2026-11-29T16:04:06.792101Z  INFO dstack::media::rx: RX flow sockets' receive buffer bytes=8388608 asked=4194304 pump_writes=true app_writes=false
+2026-11-29T16:04:06.794096Z  INFO dstack::media::tx::priority: engine pump runs with a short EEVDF slice: 200 us asked, 200 us read back (dstack #302)
+2026-11-29T16:04:06.794109Z  INFO dstack::media::tx::priority: runs at normal priority (the normal timing profile) thread="engine pump"
+2026-11-29T16:04:06.794147Z  INFO dstack::media::tx::priority: TX thread runs with a short EEVDF slice: 200 us asked, 200 us read back (dstack #302)
+2026-11-29T16:04:06.794149Z  INFO dstack::media::tx::priority: runs at normal priority (the normal timing profile) thread="TX thread"
+2026-11-29T16:04:06.794151Z  INFO dstack::media::tx::thread: TX flow sockets' send buffer bytes=2097152 asked=1048576
+2026-11-29T16:04:06.794154Z  INFO dstack::media::tx::thread: TX path: UDP socket on 10.99.0.1 (multicast and unresolved receivers on the UDP socket)
+2026-11-29T16:04:07.043608Z  INFO dstack::daemon: direct instance queries of channel records started
+2026-11-29T16:04:07.043685Z  INFO dstack::daemon: direct queries of the ARC and flow-control records and the ARC reader started
+2026-11-29T16:04:08.111232Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:04:08.133176Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:04:08.543706Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=0 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:04:08.793677Z  INFO dstack::media::rx::publish: RX flow destinations changed generation=1 count=1 pairs=[10.99.0.1:29864]
+2026-11-29T16:04:08.793698Z  INFO dstack::daemon::media: RX flow requested device=obs-ci to=10.99.0.1:4455 peer=1 flow=1 channels=2 fpp=32
+2026-11-29T16:04:08.794490Z  INFO dstack::daemon::media: RX flow granted device=obs-ci flow=1 latency=960 playout=960 delay=0 advertised=803
+2026-11-29T16:04:08.856984Z  INFO dstack::flows::server: TX flow started slot=0 slots=1 fpp=32 bits=24 receiver_latency_from_us=10000
+2026-11-29T16:04:09.792451Z  INFO dstack::flows::receivers: a TX flow's receiver states its latency slot=0 latency_us=8364
+2026-11-29T16:05:07.044039Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=174710 wake_delay_p50_us=700 wake_delay_p99_us=1100 wake_delay_p999_us=1150 wake_delay_max_us=1326 write_delay_p999_us=1150 write_delay_max_us=1329 network_latency_min_us=590 network_latency_p99_us=680 network_latency_max_us=994
+2026-11-29T16:05:07.547708Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=2
+2026-11-29T16:05:08.310169Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:05:08.331106Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:05:08.792916Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:06:07.292965Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180748 wake_delay_p50_us=700 wake_delay_p99_us=1100 wake_delay_p999_us=1150 wake_delay_max_us=1338 write_delay_p999_us=1150 write_delay_max_us=1341 network_latency_min_us=586 network_latency_p99_us=680 network_latency_max_us=982
+2026-11-29T16:06:07.796925Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:06:08.511186Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:06:08.532123Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:06:08.793124Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:07:07.293117Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180004 wake_delay_p50_us=500 wake_delay_p99_us=1100 wake_delay_p999_us=1150 wake_delay_max_us=1317 write_delay_p999_us=1150 write_delay_max_us=1321 network_latency_min_us=588 network_latency_p99_us=680 network_latency_max_us=4722
+2026-11-29T16:07:07.797032Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:07:08.711178Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:07:08.733130Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:07:08.793535Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:08:07.543426Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180752 wake_delay_p50_us=700 wake_delay_p99_us=1100 wake_delay_p999_us=1150 wake_delay_max_us=1341 write_delay_p999_us=1150 write_delay_max_us=1345 network_latency_min_us=578 network_latency_p99_us=680 network_latency_max_us=1027
+2026-11-29T16:08:07.797518Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:08:08.910291Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:08:08.931124Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:08:09.043548Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:09:07.793661Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180752 wake_delay_p50_us=700 wake_delay_p99_us=1100 wake_delay_p999_us=1150 wake_delay_max_us=1380 write_delay_p999_us=1150 write_delay_max_us=1383 network_latency_min_us=586 network_latency_p99_us=680 network_latency_max_us=902
+2026-11-29T16:09:08.047613Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:09:09.110204Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:09:09.131157Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:09:09.293542Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:09:49.676085Z  WARN dstack::peer::tone: dstack-dev peer: its own reads jumped; the tone check re-locks frames=640 own_skips=1
+2026-11-29T16:09:50.293165Z  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="ci-peer" rebootstraps=1 missed=5 overruns=0 writes_after_send=0 max_process_us=52 media=true block=128 margin=576 playout=960 offset=1664 cause=late behind_max_us=6031 oversleep_max_us=6039 drain_max_us=58 drain_max_datagrams=24 max_process_cpu_us=52 pass_max_us=113 pass_max_cpu_us=113
+2026-11-29T16:10:08.042890Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180748 wake_delay_p50_us=550 wake_delay_p99_us=1100 wake_delay_p999_us=1150 wake_delay_max_us=7753 write_delay_p999_us=1150 write_delay_max_us=7760 network_latency_min_us=585 network_latency_p99_us=680 network_latency_max_us=6516
+2026-11-29T16:10:08.297489Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:10:09.310206Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:10:09.331143Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:10:09.543465Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:11:08.293263Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180752 wake_delay_p50_us=700 wake_delay_p99_us=1100 wake_delay_p999_us=1150 wake_delay_max_us=1360 write_delay_p999_us=1150 write_delay_max_us=1363 network_latency_min_us=588 network_latency_p99_us=680 network_latency_max_us=908
+2026-11-29T16:11:08.547584Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:11:09.510204Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:11:09.532149Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:11:09.792907Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:12:08.294135Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180004 wake_delay_p50_us=700 wake_delay_p99_us=1100 wake_delay_p999_us=1150 wake_delay_max_us=1309 write_delay_p999_us=1150 write_delay_max_us=1312 network_latency_min_us=588 network_latency_p99_us=680 network_latency_max_us=939
+2026-11-29T16:12:08.797024Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:12:09.710183Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:12:09.731116Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:12:09.793731Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:13:08.543567Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180748 wake_delay_p50_us=700 wake_delay_p99_us=1150 wake_delay_p999_us=1150 wake_delay_max_us=1366 write_delay_p999_us=1150 write_delay_max_us=1371 network_latency_min_us=580 network_latency_p99_us=680 network_latency_max_us=3431
+2026-11-29T16:13:08.797803Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:13:09.910200Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:13:09.931121Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:13:10.043288Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:14:08.793114Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=0 packets=180748 wake_delay_p50_us=650 wake_delay_p99_us=1150 wake_delay_p999_us=1150 wake_delay_max_us=3092 write_delay_p999_us=1150 write_delay_max_us=3101 network_latency_min_us=589 network_latency_p99_us=680 network_latency_max_us=4745
+2026-11-29T16:14:09.047315Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:14:10.110236Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:14:10.131145Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:14:10.293531Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:14:27.051807Z  INFO dstack::flows::server: TX flow stopped by its receiver slot=0
+2026-11-29T16:14:28.419108Z  INFO dstack::flows::server: TX flow started slot=1 slots=1 fpp=32 bits=24 receiver_latency_from_us=10000
+2026-11-29T16:14:28.839626Z  INFO dstack::flows::receivers: a TX flow's receiver states its latency slot=1 latency_us=8364
+2026-11-29T16:14:29.293473Z  INFO dstack::media::rx::publish: RX flow destinations changed generation=2 count=1 pairs=[10.99.0.1:29865]
+2026-11-29T16:14:29.293523Z  INFO dstack::daemon::media: RX flow stop sent device=obs-ci to=10.99.0.1:4455 peer=1
+2026-11-29T16:14:29.293534Z  INFO dstack::daemon::media: RX flow requested device=obs-ci to=10.99.0.1:4455 peer=1 flow=2 channels=2 fpp=32
+2026-11-29T16:14:29.294378Z  WARN dstack::daemon::media: an RX flow stop was not answered device=obs-ci to=10.99.0.1:4455 peer=1 error=refused with status 0x0103
+2026-11-29T16:14:29.294440Z  INFO dstack::daemon::media: RX flow granted device=obs-ci flow=2 latency=960 playout=960 delay=0 advertised=803
+2026-11-29T16:14:29.307681Z  WARN dstack::peer::tone: dstack-dev peer: a tone break rx_channel=1 samples=217677 ms=2267.46875 gaps=1 kind=silence
+2026-11-29T16:14:29.307713Z  WARN dstack::peer::tone: dstack-dev peer: a tone break rx_channel=2 samples=217677 ms=2267.46875 gaps=1 kind=silence
+2026-11-29T16:15:06.516781Z  WARN dstack::peer::tone: dstack-dev peer: a tone break rx_channel=1 samples=98023 ms=1021.0729166666666 gaps=2 kind=silence
+2026-11-29T16:15:06.516820Z  WARN dstack::peer::tone: dstack-dev peer: a tone break rx_channel=2 samples=98023 ms=1021.0729166666666 gaps=2 kind=silence
+2026-11-29T16:15:09.043647Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=- source=- slot=0 packets=54780 wake_delay_p50_us=500 wake_delay_p99_us=1100 wake_delay_p999_us=1141 wake_delay_max_us=1141 write_delay_p999_us=1145 write_delay_max_us=1145 network_latency_min_us=589 network_latency_p99_us=680 network_latency_max_us=855
+2026-11-29T16:15:09.043690Z  INFO dstack::media::late: RX holes in the last minute device=obs-ci source=10.99.0.1:29832 slot=1 holes=428480 written_late=0 rx_late=0 rebootstraps=0
+2026-11-29T16:15:09.043692Z  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=obs-ci source=10.99.0.1:29832 slot=1 packets=119227 wake_delay_p50_us=700 wake_delay_p99_us=1050 wake_delay_p999_us=1100 wake_delay_max_us=1370 write_delay_p999_us=1100 write_delay_max_us=1375 network_latency_min_us=4312 network_latency_p99_us=4400 network_latency_max_us=4602
+2026-11-29T16:15:09.297472Z  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+2026-11-29T16:15:10.293793Z  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+2026-11-29T16:15:10.311183Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:15:10.332122Z  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+2026-11-29T16:15:47.516380Z  INFO dstack::flows::server: TX flow stopped by its receiver slot=1
+2026-11-29T16:15:47.813919Z  INFO dstack::host::signals: the device's stop was asked
+2026-11-29T16:15:47.813956Z  INFO dstack::media::rx::publish: RX flow destinations changed generation=3 count=0 pairs=[]
+2026-11-29T16:15:47.813970Z  INFO dstack::daemon::media: RX flow stop sent device=obs-ci to=10.99.0.1:4455 peer=1
+2026-11-29T16:15:47.814142Z  WARN dstack::daemon::media: an RX flow stop was not answered device=obs-ci to=10.99.0.1:4455 peer=1 error=socket: Connection refused (os error 111)
+2026-11-29T16:15:47.814159Z  INFO dstack::daemon::media: RX flows stopped at their transmitters flows=1 answered=true
+2026-11-29T16:15:47.841437Z  INFO dstack::host: mDNS records withdrawn (goodbyes sent)
