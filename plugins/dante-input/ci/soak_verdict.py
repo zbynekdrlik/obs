@@ -144,6 +144,11 @@ def split_verdict(fields, host_stalls=()):
         f"cause={cause} behind={behind} us oversleep={over} us process={proc} us "
         f"cpu={fields.get('max_process_cpu_us', '?')} us drain={drain} us ({dgrams} datagrams)"
     )
+    # dlink v0.6.236 (dstack#408, obs#112): the second's longest pass, clock read to sleep ask, and
+    # its thread CPU (`-` unmeasured), at the line's end. Shown for the reader; the verdict is
+    # unchanged.
+    if "pass_max_us" in fields:
+        facts += f" pass={fields['pass_max_us']} us (cpu {fields.get('pass_max_cpu_us', '?')} us)"
     words = []
     if "late" in cause.split("+"):
         if behind is None or over is None:
