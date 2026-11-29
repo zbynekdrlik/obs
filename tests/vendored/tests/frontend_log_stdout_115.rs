@@ -167,6 +167,8 @@ int main(int argc, char **argv)
 	base_set_log_handler(libobs_def_log_handler, nullptr);
 	if (mode != "off")
 		cb_log_stdout::quiet_after_open.store(true);
+	if (mode == "verbose")
+		log_verbose = true;
 
 	blog(LOG_INFO, "line before the open");
 	blog(LOG_ERROR, "error before the open");
@@ -175,6 +177,12 @@ int main(int argc, char **argv)
 	blog(LOG_WARNING, "warning after the open");
 	blog(LOG_ERROR, "error after the open");
 	blog(LOG_DEBUG, "debug after the open");
+	if (mode == "repeat") {
+		/* 35 of one ERROR: the file's repeat filter keeps 31, stderr gets all */
+		for (int i = 0; i < 35; i++)
+			blog(LOG_ERROR, "repeated error");
+		blog(LOG_INFO, "info after the repeats");
+	}
 	if (mode == "write-error") {
 		/* a later write error: the stream now writes to /dev/full (ENOSPC on endl's flush) */
 		logFile.close();
@@ -376,6 +384,29 @@ fn on_a_later_write_error_puts_the_log_back_on_stdout_115() {
             "error after the open"
         ]
     );
+}
+
+#[test]
+fn on_a_repeated_error_burst_reaches_stderr_whole_while_the_file_filters_it_115() {
+    let o = run("repeat", true);
+    assert_eq!(o.stderr.matches("error: repeated error\n").count(), 35);
+    assert!(!o.stdout.contains("info after the repeats"));
+    let lines = file_lines(o.file.as_deref().unwrap());
+    // MAX_REPEATED_LINES 30: the first + 30 repeats, then the summary when the next line differs
+    assert_eq!(lines.iter().filter(|l| *l == "repeated error").count(), 31);
+    assert!(lines.contains(&"Last log entry repeated for 4 more lines".to_string()));
+    assert_eq!(lines.last().unwrap(), "info after the repeats");
+}
+
+#[test]
+fn on_with_verbose_debug_lines_stay_in_the_file_115() {
+    let o = run("verbose", true);
+    assert_eq!(
+        o.stdout,
+        format!("info: line before the open\ninfo: {START_LINE}\n")
+    );
+    let lines = file_lines(o.file.as_deref().unwrap());
+    assert!(lines.contains(&"debug after the open".to_string()));
 }
 
 /// The switch is parsed as a command-line argument and documented in --help; it is off unless given.
