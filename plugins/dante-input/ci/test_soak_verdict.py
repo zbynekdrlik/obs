@@ -94,6 +94,30 @@ class SoakVerdict(unittest.TestCase):
         self.assertEqual(sv.num(f, "oversleep_max_us"), 8401)
         self.assertEqual(sv.num(f, "drain_max_datagrams"), 34)
 
+    def test_the_v0_6_236_line_with_the_pass_fields_at_its_end_still_parses(self):
+        # obs#112, dlink v0.6.236 (dstack#408): pass_max_us / pass_max_cpu_us after max_process_cpu_us,
+        # stream-pp 29.11.2026 08:56:28's figures
+        line = (
+            self.LATE.replace("behind_max_us=8552 oversleep_max_us=8401", "behind_max_us=20343 oversleep_max_us=129")
+            .replace("drain_max_us=80", "drain_max_us=1986")
+            .replace("max_process_us=57", "max_process_us=513")
+            + " pass_max_us=20210 pass_max_cpu_us=1890"
+        )
+        (f,) = sv.pump_seconds([line])
+        self.assertEqual(sv.num(f, "max_process_cpu_us"), 49)
+        self.assertEqual(sv.num(f, "behind_max_us"), 20343)
+        self.assertEqual(sv.num(f, "pass_max_us"), 20210)
+        self.assertEqual(sv.num(f, "pass_max_cpu_us"), 1890)
+        v = sv.split_verdict(f)
+        self.assertTrue(v.startswith("OURS: the wake was late"), v)
+        self.assertIn("cpu=49 us drain=1986 us (34 datagrams) pass=20210 us (cpu 1890 us)", v)
+        # unmeasured CPU is `-`
+        (g,) = sv.pump_seconds([self.LATE + " pass_max_us=300 pass_max_cpu_us=-"])
+        self.assertIsNone(sv.num(g, "pass_max_cpu_us"))
+        self.assertIn("pass=300 us (cpu - us)", sv.split_verdict(g))
+        # a v0.6.159..v0.6.235 line has no pass part
+        self.assertNotIn("pass=", sv.split_verdict(sv.pump_seconds([self.LATE])[0]))
+
     def test_a_late_wake_whose_sleep_overslept_is_runner(self):
         line = sv.split_verdict(sv.pump_seconds([self.LATE])[0])
         self.assertTrue(line.startswith("RUNNER: the sleep returned late"), line)
