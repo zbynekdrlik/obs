@@ -7,6 +7,7 @@ flat. The peer's status is trimmed to its engine's re-bootstrap fields, kept whe
 """
 
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -28,10 +29,27 @@ def load(kind):
     return {n: lines(n + ".log") for n in ("soak", "peer", "peer-status", "stall")}
 
 
-def judge(ev, kind, **change):
+def judge(ev, kind, test_rc=1, **change):
     ev = {**ev, **change}
     a, b = WINDOWS[kind]
-    return sv.judge(ev["soak"], ev["peer"], ev["peer-status"], ev["stall"], a, b)
+    return sv.judge(ev["soak"], ev["peer"], ev["peer-status"], ev["stall"], a, b, test_rc)
+
+
+def with_fails(soak, extra=(), drop_fails=False):
+    """The soak log with FAIL lines added (or all dropped) and its summary line kept true."""
+    out = [l for l in soak if not (drop_fails and l.startswith("FAIL: ")) and not sv.SUMMARY.match(l)]
+    out += list(extra)
+    out.append(f"soak: {sum(1 for l in out if l.startswith('FAIL: '))} failure(s)")
+    return out
+
+
+def rise(soak, name, before, after):
+    return [
+        re.sub(rf"{name}(=?) did not rise \(\d+ then \d+", rf"{name}\1 did not rise ({before} then {after}", l)
+        if f"{name}= did not rise" in l or f"the peer's {name} did not rise" in l
+        else l
+        for l in soak
+    ]
 
 
 class Void(unittest.TestCase):
@@ -60,13 +78,13 @@ class Void(unittest.TestCase):
         self.assertIn("underruns rose 48, the re-bootstraps lost 47 blocks", why)
 
     def test_a_failure_that_is_not_a_counter_rise_stands(self):
-        void, why = judge(self.main, "main", soak=self.main["soak"] + ["FAIL: no status line after the window"])
+        void, why = judge(self.main, "main", soak=with_fails(self.main["soak"], ["FAIL: no status line after the window"]))
         self.assertFalse(void)
         self.assertIn("a failure that is not a counter rise", why)
 
     def test_a_rise_with_no_re_bootstrap_stands(self):
         soak = [l for l in self.tag["soak"] if "engine pump lost or overran" not in l]
-        soak.append("FAIL: soak: rx_holes= did not rise (0 then 3)")
+        soak = with_fails(soak, ["FAIL: soak: rx_holes= did not rise (0 then 3)"])
         flat = [self.tag["peer-status"][0], self.tag["peer-status"][0]]
         void, why = judge(self.tag, "tag", soak=soak, **{"peer-status": flat})
         self.assertFalse(void)
@@ -77,7 +95,7 @@ class Void(unittest.TestCase):
         status = [l.replace('"oversleep_us":', '"oversleep_was":') for l in self.tag["peer-status"]]
         void, why = judge(self.tag, "tag", stall=[], **{"peer-status": status})
         self.assertFalse(void)
-        self.assertIn("peer at 1795968589675: re-bootstrap (6031 us behind) with no runner evidence", why)
+        self.assertIn("peer at 1795968589675: re-bootstrap (6031 us behind, oversleep None us) not the scheduler's", why)
 
     def test_our_re_bootstrap_on_a_clock_event_stands(self):
         soak = [
@@ -104,9 +122,76 @@ class Void(unittest.TestCase):
         self.assertFalse(void)
         self.assertIn("tone break: OURS", why)
 
+    def test_a_counter_a_re_bootstrap_does_not_explain_stands(self):
+        extra = ["FAIL: soak: rx_holes= did not rise (0 then 500)", "FAIL: soak: tx_resyncs= did not rise (0 then 40)"]
+        void, why = judge(self.main, "main", soak=with_fails(self.main["soak"], extra))
+        self.assertFalse(void)
+        self.assertIn("risen counters a re-bootstrap does not explain: rx_holes, tx_resyncs", why)
+
+    def test_a_crash_is_never_void(self):
+        void, why = judge(self.main, "main", test_rc=139)
+        self.assertFalse(void)
+        self.assertEqual(why, "the module test exited 139, not 1 (failed checks): never void")
+        # an exit code of 1 but no summary line (a crash the shell turned into 1)
+        soak = [l for l in self.main["soak"] if not sv.SUMMARY.match(l)]
+        void, why = judge(self.main, "main", soak=soak + ["Segmentation fault"])
+        self.assertFalse(void)
+        self.assertIn("did not end normally", why)
+
+    def test_more_own_skips_than_peer_re_bootstraps_stand(self):
+        void, why = judge(self.main, "main", soak=rise(self.main["soak"], "own_skips", 0, 11))
+        self.assertFalse(void)
+        self.assertIn("own_skips rose more than the peer's 10 re-bootstrap(s)", why)
+
+    def test_a_peer_re_bootstrap_that_was_not_a_late_wake_stands(self):
+        status = [l.replace('"rebootstraps_late":1', '"rebootstraps_late":0') for l in self.tag["peer-status"]]
+        void, why = judge(self.tag, "tag", **{"peer-status": status})
+        self.assertFalse(void)
+        self.assertIn("peer: 1 of 1 re-bootstraps were not late wakes", why)
+
+    def test_a_peer_re_bootstrap_missing_from_its_late_wakes_stands(self):
+        status = [re.sub(r'"rebootstrap":1', '"rebootstrap":0', l) for l in self.tag["peer-status"]]
+        void, why = judge(self.tag, "tag", **{"peer-status": status})
+        self.assertFalse(void)
+        self.assertIn("peer: 1 re-bootstraps rose, 0 in its recent late wakes", why)
+
+    def test_a_peer_wake_its_sleep_does_not_explain_stands_though_the_witness_overlaps(self):
+        # the tag run's peer wake is in a witnessed stall; its own sleep returned on time
+        status = [l.replace('"oversleep_us":6039', '"oversleep_us":100') for l in self.tag["peer-status"]]
+        void, why = judge(self.tag, "tag", **{"peer-status": status})
+        self.assertFalse(void)
+        self.assertIn("not the scheduler's", why)
+
+    def test_our_lone_wake_whose_sleep_was_short_stands(self):
+        # 16:10:18's lone re-bootstrap: its oversleep cut to 6100 us: past the 6 ms margin but 660 us short of its lateness (time went to work before the
+        # sleep), no witness, no peer hold
+        soak = [l.replace("behind_max_us=6760 oversleep_max_us=6767", "behind_max_us=6760 oversleep_max_us=6100") for l in self.main["soak"]]
+        status = [l.replace('"oversleep_us":', '"oversleep_was":') for l in self.main["peer-status"]]
+        void, why = judge(self.main, "main", soak=soak, stall=[], **{"peer-status": status})
+        self.assertFalse(void)
+        self.assertIn("ours at 1795968618115: 1 re-bootstrap(s) (6760 us behind, oversleep 6100 us)", why)
+
+    def test_a_peer_wake_without_its_own_oversleep_holds_nothing_of_ours(self):
+        # 16:18:05.824: our second wake is explained only by the peer's wake at the same instant;
+        # with that wake's oversleep short it explains nothing
+        status = [l.replace('"oversleep_us":6271', '"oversleep_us":10') for l in self.main["peer-status"]]
+        void, why = judge(self.main, "main", **{"peer-status": status})
+        self.assertFalse(void)
+        self.assertIn("ours at 1795969085872: 2 re-bootstrap(s)", why)
+
+    def test_an_unmeasured_pump_second_stands(self):
+        soak = [l.replace(" oversleep_max_us=6767", "") for l in self.main["soak"]]
+        void, why = judge(self.main, "main", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("UNMEASURED late wake", why)
+
+    def test_a_window_across_utc_midnight_reads_its_after_midnight_evidence(self):
+        day = sv.day_of(1795968509847) + 86_400_000
+        self.assertEqual(sv.after_midnight(day - 86_400_000 + 1000, day - 5000), day + 1000)
+        self.assertEqual(sv.after_midnight(day - 3000, day - 5000), day - 3000)
+
     def test_nothing_rose_is_no_void(self):
-        soak = [l for l in self.tag["soak"] if not l.startswith("FAIL: ")]
-        void, why = judge(self.tag, "tag", soak=soak)
+        void, why = judge(self.tag, "tag", soak=with_fails(self.tag["soak"], drop_fails=True))
         self.assertFalse(void)
         self.assertEqual(why, "nothing rose: not a failed window")
 
@@ -118,7 +203,7 @@ class Void(unittest.TestCase):
                     "--peer-log", os.path.join(d, "missing.log"),
                     "--peer-status", os.path.join(d, "missing.log"),
                     "--stall-log", os.path.join(d, "missing.log"),
-                    "--from-ms", "0", "--to-ms", "1",
+                    "--from-ms", "0", "--to-ms", "1", "--test-rc", "1",
                 ]
             )
         self.assertEqual(rc, 2)

@@ -805,7 +805,7 @@ jobs:
             void_rc=0
             python3 -I ci/soak_void.py --obs-log "$RUNNER_TEMP/soak-$window.log" --peer-log "$RUNNER_TEMP/peer.log" \
               --peer-status "$RUNNER_TEMP/peer-status.log" --stall-log "$RUNNER_TEMP/stall.log" \
-              --from-ms "$soak_from" --to-ms "$soak_to" || void_rc=$?
+              --from-ms "$soak_from" --to-ms "$soak_to" --test-rc "$w_rc" || void_rc=$?
             if [ "$void_rc" != 0 ]; then
               echo "ERROR: soak window $window failed and is not a runner stall (soak_void exit $void_rc)"
               rc=1
