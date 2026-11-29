@@ -28,9 +28,10 @@ A window whose checks failed is VOID only when ALL of these hold:
    too: a witness overlap alone is a coincidence on a noisy runner), with the same evidence;
 5. `underruns` rose by exactly the blocks those re-bootstraps lost (the watch lines' `missed`),
    and the peer's `own_skips` by at most its re-bootstraps;
-6. no pump second of ours is judged OURS, UNPROVEN, UNMEASURED or UNCLASSIFIED and no peer tone
-   break OURS
-   (soak_verdict.py's rules).
+6. no pump second of ours is judged OURS, UNPROVEN, UNMEASURED or UNCLASSIFIED (soak_verdict.py's
+   rules); `tone_gaps` rose by at most the breaks the peer logged, and each break starts beside a
+   re-bootstrap (ours or the peer's, -50..+250 ms) or, a 2-sample `misplaced` one, the peer's own
+   pump skip. A late wake within the margin is no evidence for a break.
 Any doubt is "the rise stands" (exit 1). The window's evidence is kept either way.
 
 Usage: soak_void.py --obs-log soak-N.log --peer-log peer.log --peer-status peer-status.log
@@ -214,6 +215,17 @@ def peer_watch(peer_lines):
     return out
 
 
+def peer_wakes(statuses, from_ms, to_ms):
+    """The peer's late wakes in the window, the union (by time) over every status: each status
+    carries the pump's recent ring, so the union holds a wake the last ring dropped."""
+    seen_at = {}
+    for _, st in statuses:
+        for w in st["device"]["engine"].get("late_wakes_recent", []):
+            if from_ms - STATUS_AGE_MS <= w["unix_ms"] <= to_ms:
+                seen_at[w["unix_ms"]] = w
+    return [seen_at[k] for k in sorted(seen_at)]
+
+
 def peer_held(statuses, from_ms, to_ms):
     """The peer's late wakes in the window whose own sleep returned about that late (the
     scheduler held its pump), as (start_ms, end_ms)."""
@@ -237,14 +249,7 @@ def judge_peer(statuses, watch, seen, from_ms, to_ms):
     late = last.get("rebootstraps_late", 0) - first.get("rebootstraps_late", 0)
     if late != rise:
         return rise, [f"peer: {rise - late} of {rise} re-bootstraps were not late wakes"], []
-    # every status in the window carries the pump's recent late wakes: their union (by time) holds
-    # each re-bootstrap even when the ring of the last one dropped the early ones
-    seen_at = {}
-    for _, st in statuses:
-        for w in st["device"]["engine"].get("late_wakes_recent", []):
-            if w.get("rebootstrap") and from_ms - STATUS_AGE_MS <= w["unix_ms"] <= to_ms:
-                seen_at[w["unix_ms"]] = w
-    found = [seen_at[k] for k in sorted(seen_at)]
+    found = [w for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap")]
     if len(found) < late:
         return rise, [f"peer: {late} re-bootstraps rose, {len(found)} in its recent late wakes"], []
     problems, why = [], []
@@ -316,13 +321,26 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
         v = sv.split_verdict(f, host)
         if any(w.startswith(NOT_RUNNER) for w in verdict_words(v)):
             problems.append(f"pump second at {at}: {v}")
-    brk = sv.verdict(
-        sv.breaks(peer_lines, from_ms, to_ms),
-        sv.wakes(obs_lines),
-        sv.tx_restarts(obs_lines),
-        sv.peer_skips(peer_lines),
-    )
-    problems += [f"tone break: {v}" for v in brk if v.startswith("OURS")]
+    # Tone breaks: soak_verdict calls a break RUNNER next to ANY late wake, also one within the
+    # margin that lost nothing (17% of a noisy window). Here a break counts only beside a
+    # re-bootstrap (ours, or the peer's, each already required to have runner evidence) or, for a
+    # 2-sample `misplaced` one, the peer's own pump skip; and tone_gaps may rise by at most the
+    # breaks the peer logged.
+    brks = sv.breaks(peer_lines, from_ms, to_ms, with_kind=True)
+    if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > len(brks):
+        b, a = risen["tone_gaps"]
+        problems.append(f"tone_gaps rose {a - b}, the peer logged {len(brks)} tone break(s)")
+    reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2]]
+    reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap")]
+    skips = sv.peer_skips(peer_lines)
+    for at, ms, kind in brks:
+        start = at - round(ms)
+        if any(-sv.MATCH_BEFORE_MS <= start - t <= sv.MATCH_AFTER_MS for t in reb_at):
+            why.append(f"tone break at {at}: beside a re-bootstrap")
+        elif kind == "misplaced" and any(-sv.PEER_BEFORE_MS <= p - at <= sv.PEER_WATCH_MS for p in skips):
+            why.append(f"tone break at {at}: the peer's own pump skip")
+        else:
+            problems.append(f"tone break at {at} ({ms:.2f} ms, {kind}): no re-bootstrap or peer skip beside it")
     if problems:
         return False, "the rise stands: " + "; ".join(problems)
     rose = ", ".join(f"{k} {b}->{a}" for k, (b, a) in sorted(risen.items()))

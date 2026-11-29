@@ -120,7 +120,37 @@ class Void(unittest.TestCase):
         )
         void, why = judge(self.main, "main", peer=self.main["peer"] + [brk])
         self.assertFalse(void)
-        self.assertIn("tone break: OURS", why)
+        self.assertIn("tone break at 1795968780000 (50.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    @staticmethod
+    def brk(at_iso, ms):
+        return (
+            f"{at_iso}Z  WARN dstack::peer::tone: dstack-dev peer: a tone break rx_channel=1 "
+            f"samples={int(ms * 96)} ms={ms} gaps=1 kind=silence"
+        )
+
+    def test_a_tone_break_beside_a_late_wake_within_the_margin_stands(self):
+        # 16:08:42.499: our pump woke 1625 us late and lost nothing; a 50 ms silence starting
+        # 151 ms after it is no runner evidence
+        peer = self.main["peer"] + [self.brk("2026-11-29T16:08:42.700000", 50.0)]
+        void, why = judge(self.main, "main", peer=peer, soak=rise(with_fails(self.main["soak"], ["FAIL: soak: the peer's tone_gaps did not rise (0 then 1)"]), "tone_gaps", 0, 1))
+        self.assertFalse(void)
+        self.assertIn("no re-bootstrap or peer skip beside it", why)
+
+    def test_a_tone_break_beside_our_re_bootstrap_is_void(self):
+        # 16:10:17.339: our pump re-bootstrapped 6760 us late (its sleep the scheduler's); the
+        # peer hears the lost blocks as a silence starting just after
+        peer = self.main["peer"] + [self.brk("2026-11-29T16:10:17.400000", 30.0)]
+        soak = with_fails(self.main["soak"], ["FAIL: soak: the peer's tone_gaps did not rise (0 then 1)"])
+        void, why = judge(self.main, "main", peer=peer, soak=soak)
+        self.assertTrue(void, why)
+        self.assertIn("tone break at 1795968617400: beside a re-bootstrap", why)
+
+    def test_more_tone_gaps_than_logged_breaks_stand(self):
+        soak = with_fails(self.main["soak"], ["FAIL: soak: the peer's tone_gaps did not rise (0 then 99)"])
+        void, why = judge(self.main, "main", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("tone_gaps rose 99, the peer logged 0 tone break(s)", why)
 
     def test_a_counter_a_re_bootstrap_does_not_explain_stands(self):
         extra = ["FAIL: soak: rx_holes= did not rise (0 then 500)", "FAIL: soak: tx_resyncs= did not rise (0 then 40)"]
