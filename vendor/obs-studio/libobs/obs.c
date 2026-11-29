@@ -22,6 +22,7 @@
 
 #include "obs.h"
 #include "obs-internal.h"
+#include "obs-stall-probe.h"
 #include "obs-display-budget.h" /* camera-box #879: aux sender budget gate */
 #include "obs-drm-output.h"     /* camera-box #1152: DEFAULT-OFF in-OBS DRM-lease HDMI output */
 #include "obs-genlock-audio-buffering.h" /* camera-box issue 1367: the audio-buffering floor */
@@ -1372,6 +1373,9 @@ bool obs_startup(const char *locale, const char *module_config_path, profiler_na
 	 * cmake/os-linux.cmake). */
 	if (success)
 		obs_drm_output_maybe_autostart();
+	/* obs#110 (camera-box#1553): the stall probe's helper thread; log-only. */
+	if (success)
+		obs_stall_probe_start();
 #endif
 
 	return success;
@@ -1479,6 +1483,10 @@ void obs_shutdown(void)
 	obs_free_data();
 	obs_free_audio();
 	obs_free_video();
+#if defined(__linux__)
+	/* obs#110: after the graphics and video output threads are joined, before the log goes. */
+	obs_stall_probe_stop();
+#endif
 	os_task_queue_destroy(obs->destruction_task_thread);
 	obs_free_hotkeys();
 	obs_free_graphics();

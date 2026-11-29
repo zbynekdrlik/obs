@@ -37,6 +37,7 @@
 
 #include "obs.h"
 #include "obs-internal.h"
+#include "obs-stall-probe.h"
 #include "obs-genlock-grid.h" /* camera-box #1355: the ONE per-second genlock grid */
 #include "obs-genlock-wall-step.h" /* camera-box issue 1381: GENLOCK_WALL_STEP_MIN_NS for the audio skew hold */
 #include "obs-genlock-fifo-relabel.h" /* camera-box issue 1372 part B: the receive-FIFO relabel */
@@ -1398,7 +1399,14 @@ static void async_tick(obs_source_t *source)
 {
 	uint64_t sys_time = obs->video.video_time;
 
+#if defined(__linux__)
+	/* obs#110: the async_mutex wait vs hold on the graphics thread (clock reads only). */
+	const uint64_t sp_t0 = os_gettime_ns();
+#endif
 	pthread_mutex_lock(&source->async_mutex);
+#if defined(__linux__)
+	const uint64_t sp_t1 = os_gettime_ns();
+#endif
 
 	if (deinterlacing_enabled(source)) {
 		/* camera-box #70: deinterlaced sources take this path and never reach
@@ -1427,6 +1435,21 @@ static void async_tick(obs_source_t *source)
 		source->async_update_texture = set_async_texture_size(source, source->cur_async_frame);
 
 	pthread_mutex_unlock(&source->async_mutex);
+
+#if defined(__linux__)
+	const uint64_t sp_t2 = os_gettime_ns();
+	if (sp_t2 - sp_t0 >= obs_stall_probe_bar()) {
+		struct sp_record rec = {0};
+		struct sp_span span;
+		span.t0 = sp_t0;
+		span.ru_ok = false;
+		rec.kind = SP_KIND_ASYNC_TICK;
+		rec.phase_ns[SP_AT_LOCK_WAIT] = sp_t1 - sp_t0;
+		rec.phase_ns[SP_AT_LOCKED] = sp_t2 - sp_t1;
+		sp_record_set_name(&rec, obs_source_get_name(source));
+		obs_stall_probe_submit(&rec, &span, sp_t2);
+	}
+#endif
 }
 
 /* obs#30: whether this tick may run a new source's first deferred update: always outside
@@ -5001,12 +5024,23 @@ static void clean_cache(obs_source_t *source)
  * then clashes as a redefinition (C2371). */
 static size_t genlock_source_drop_cap(const obs_source_t *source);
 
+/* obs#110: where cache_video's time went, for the stall probe. Clock reads only (two under
+ * async_mutex); the record is built and pushed by the caller after both locks are released. */
+struct cache_video_times {
+	uint64_t locked_ns;   /* async_mutex taken */
+	uint64_t unlocked_ns; /* async_mutex released (copy_frame_data starts) */
+	uint64_t alloc_wh;    /* width << 32 | height of a frame allocated here, 0 = reused */
+	bool format_freed;    /* a format/size change freed the cache */
+};
+
 //if return value is not null then do (os_atomic_dec_long(&output->refs) == 0) && obs_source_frame_destroy(output)
-static inline struct obs_source_frame *cache_video(struct obs_source *source, const struct obs_source_frame *frame)
+static inline struct obs_source_frame *cache_video(struct obs_source *source, const struct obs_source_frame *frame,
+						   struct cache_video_times *times)
 {
 	struct obs_source_frame *new_frame = NULL;
 
 	pthread_mutex_lock(&source->async_mutex);
+	times->locked_ns = os_gettime_ns();
 
 	/* camera-box #97: the drop-cap is PER-SOURCE. A non-genlock source keeps the
 	 * fixed MAX_ASYNC_FRAMES; a genlock source the operator deliberately delays is
@@ -5039,10 +5073,12 @@ static inline struct obs_source_frame *cache_video(struct obs_source *source, co
 		 * (the post-drain re-bootstrap empties are excluded by last_frame_ts=0 anyway). */
 		source->genlock_empty_run = 0;
 		pthread_mutex_unlock(&source->async_mutex);
+		times->unlocked_ns = os_gettime_ns();
 		return NULL;
 	}
 
 	if (async_texture_changed(source, frame)) {
+		times->format_freed = true;
 		/* camera-box #1003: a format/size change re-allocs the cache and drops the
 		 * delay line with it -- the remembered age no longer describes anything. */
 		source->genlock_phase_anchor_ns = 0;
@@ -5073,6 +5109,7 @@ static inline struct obs_source_frame *cache_video(struct obs_source *source, co
 		struct async_frame new_af;
 
 		new_frame = obs_source_frame_create(format, frame->width, frame->height);
+		times->alloc_wh = ((uint64_t)frame->width << 32) | (uint64_t)frame->height;
 		new_af.frame = new_frame;
 		new_af.used = true;
 		new_af.unused_count = 0;
@@ -5084,6 +5121,7 @@ static inline struct obs_source_frame *cache_video(struct obs_source *source, co
 	os_atomic_inc_long(&new_frame->refs);
 
 	pthread_mutex_unlock(&source->async_mutex);
+	times->unlocked_ns = os_gettime_ns();
 
 	copy_frame_data(new_frame, frame);
 
@@ -5142,9 +5180,15 @@ static void obs_source_output_video_internal(obs_source_t *source, const struct 
 	 * log (>5ms total, max ~1 line/s) with a cumulative slow counter, so a systematic
 	 * ~3-4ms/frame stall (the 50-of-60fps pull-loop quantizer) is unmissable in the
 	 * imag OBS log within seconds. Pure diagnosis — remove after #797 closes. */
+#if defined(__linux__)
+	/* obs#110: the stall probe's span over this whole call (one thread getrusage + a clock read). */
+	struct sp_span sp_span;
+	sp_span_begin(&sp_span);
+#endif
 	uint64_t iv797_t0 = os_gettime_ns();
 
-	struct obs_source_frame *output = cache_video(source, frame);
+	struct cache_video_times cv_times = {0};
+	struct obs_source_frame *output = cache_video(source, frame, &cv_times);
 
 	uint64_t iv797_t1 = os_gettime_ns();
 	/* ------------------------------------------- */
@@ -5219,6 +5263,24 @@ static void obs_source_output_video_internal(obs_source_t *source, const struct 
 				     iv797_slow_count);
 			}
 		}
+#if defined(__linux__)
+		/* obs#110: a call over the probe's bar hands its phases to the probe thread. Both
+		 * async_mutex sections are released; nothing here formats or blocks. */
+		if (iv797_t3 - sp_span.t0 >= obs_stall_probe_bar()) {
+			struct sp_record rec = {0};
+			rec.kind = SP_KIND_OUTPUT_VIDEO;
+			rec.phase_ns[SP_OV_LOCK_WAIT] = cv_times.locked_ns > iv797_t0 ? cv_times.locked_ns - iv797_t0 : 0;
+			rec.phase_ns[SP_OV_LOCKED] = cv_times.unlocked_ns > cv_times.locked_ns
+							     ? cv_times.unlocked_ns - cv_times.locked_ns
+							     : 0;
+			rec.phase_ns[SP_OV_COPY] = iv797_t1 > cv_times.unlocked_ns ? iv797_t1 - cv_times.unlocked_ns : 0;
+			rec.phase_ns[SP_OV_QUEUE] = iv797_t3 > iv797_t1 ? iv797_t3 - iv797_t1 : 0;
+			rec.value[0] = cv_times.alloc_wh;
+			rec.value[1] = cv_times.format_freed ? 1 : 0;
+			sp_record_set_name(&rec, obs_source_get_name(source));
+			obs_stall_probe_submit(&rec, &sp_span, iv797_t3);
+		}
+#endif
 	}
 }
 

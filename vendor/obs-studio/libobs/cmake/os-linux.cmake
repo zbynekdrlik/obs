@@ -38,6 +38,9 @@ target_sources(
     obs-nix-platform.h
     obs-nix-x11.c
     obs-nix.c
+    obs-stall-probe-core.h
+    obs-stall-probe.c
+    obs-stall-probe.h
     util/pipe-posix.c
     util/platform-nix.c
     util/threading-posix.c

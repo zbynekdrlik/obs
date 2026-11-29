@@ -11,3 +11,4 @@ The forked OBS. Start with `docs/HANDOVER.md`.
 - JPEG XS / the vstack pin → `.claude/rules/jxs-vstack.md`
 - libobs audio mixer (obs-audio.c lifts, mix exclusions) → `.claude/rules/libobs-audio.md`
 - A/V-sync dock (LOCK-CORRECT, text anchors) → `.claude/rules/av-sync-dock.md`
+- libobs stall probe (render/receive stall lines) → `.claude/rules/libobs-stall-probe.md`
