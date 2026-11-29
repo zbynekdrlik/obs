@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""Whether a failed soak window is VOID: a runner stall, not obs or dlink (obs#114).
+
+A GitHub runner is a shared VM: now and then the host does not run it for several ms. The
+soak's pumps (ours, obs-ci, and the test peer's, ci-peer) then wake late; one more than its
+margin W late re-bootstraps and the counters rise. Until obs#114 any rise failed the whole job
+and a person reran it (most releases since 19.11, obs#1). This is dstack's CI peer gate
+(tools/linux/tests/ci_peer_gate.py, dstack #305/#339/#370) on the soak's own evidence, with
+stricter accounting for obs's counters:
+
+A window whose checks failed is VOID only when ALL of these hold:
+0. the module test exited 1 (failed checks) and printed its summary `soak: N failure(s)` with N
+   its FAIL lines: a crash, a signal or a hang is never void;
+1. every failed check is a counter that did not stay flat (`FAIL: soak: ... did not rise (A then B)`);
+   any other failure (a missing line, a dead device, a tone level) stands, and so does a risen
+   counter a re-bootstrap does not explain: only `underruns`, `own_skips` and `tone_gaps` may
+   rise (bounded in 5 and 6);
+2. at least one pump re-bootstrapped in the window, ours or the peer's;
+3. every re-bootstrap of ours (dlink's pump watch line in the soak log, once a second) was caused
+   by a late wake and has runner evidence: the stall witness (a third process with no Dante code)
+   saw a stall in that second, or the line counts that one re-bootstrap alone and its sleep
+   returned past the margin and within 500 us of the wake's whole lateness (`oversleep_max_us`
+   vs `behind_max_us`: the thread was not run when its timer fired; dstack #339). Thread CPU
+   against wall is no evidence on these VMs (host steal counts as CPU, dstack#354);
+4. every re-bootstrap of the peer's (its status: `engine.rebootstraps`, `rebootstraps_late` and
+   `late_wakes_recent` with each wake's own `oversleep_us`, unioned over the window's statuses)
+   was a late wake whose own sleep returned at least half its lateness late (the peer runs dlink
+   too: a witness overlap alone is a coincidence on a noisy runner), with the same evidence;
+5. `underruns` rose by exactly the blocks those re-bootstraps lost (the watch lines' `missed`),
+   and the peer's `own_skips` by at most its re-bootstraps;
+6. no pump second of ours is judged OURS, UNPROVEN, UNMEASURED or UNCLASSIFIED (soak_verdict.py's
+   rules); `tone_gaps` rose by at most the breaks the peer logged, and each break starts beside a
+   re-bootstrap (ours or the peer's, -50..+250 ms) or, a 2-sample `misplaced` one, the peer's own
+   pump skip. A late wake within the margin is no evidence for a break.
+Any doubt is "the rise stands" (exit 1). The window's evidence is kept either way.
+
+Usage: soak_void.py --obs-log soak-N.log --peer-log peer.log --peer-status peer-status.log
+                    --stall-log stall.log --from-ms A --to-ms B --test-rc RC
+Exit 0 VOID, 1 the rise stands, 2 a usage or read error; the reason on stdout.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
+
+# run with `python3 -I` (CI): the script's own dir is not on the path then
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import soak_verdict as sv  # noqa: E402
+
+# dante-input's device and the test peer run at 96 kHz (the soak step); the watch line's margin
+# is in samples at that rate.
+RATE_HZ = 96000
+# How far the sleep's oversleep may fall short of the wake's whole lateness, us (dstack #339).
+OVERSLEEP_SLACK_US = 500
+# A watch line is logged at the end of its second; the stall it reports lies in the 2 s before.
+WATCH_SPAN_MS = 2000
+# How far before the window's first status a peer re-bootstrap may lie (the status is rewritten
+# once a second), and how long after a peer wake its own watch line may come, ms.
+STATUS_AGE_MS = 1500
+WATCH_AFTER_MS = 2000
+# Slack between a pump's and the witness's stall intervals, ms.
+SLACK_MS = 2
+# The longest tone break a runner re-bootstrap explains, ms: it loses at most ~10 blocks (13 ms at
+# 128 frames / 96 kHz) and the peer hears up to one OBS audio tick of silence around it (~24 ms,
+# obs#56); a longer break is a dropout of its own.
+RUNNER_BREAK_MAX_MS = 100
+
+SUMMARY = re.compile(r"^soak: (\d+) failure\(s\)")
+# The counters a runner re-bootstrap may raise, each bounded below in judge(): our pump's lost
+# blocks, the peer's own skips and the tone gaps it heard (every break judged RUNNER/PEER). Any
+# other risen counter (holes, loss, TX resyncs, stamp jumps, ...) stands.
+EXPLAINED = ("underruns", "own_skips", "tone_gaps")
+RISE = re.compile(r"^FAIL: soak: (?:the peer's )?([a-z_]+)=? did not rise \((\d+) then (\d+)")
+FAIL = re.compile(r"^FAIL: ")
+PEER_STATUS = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\.(\d+) (\{.*\})\s*$")
+
+
+def day_of(ms):
+    """UTC midnight of `ms`, ms."""
+    d = datetime.datetime.fromtimestamp(ms / 1000, tz=datetime.timezone.utc)
+    return int(datetime.datetime(d.year, d.month, d.day, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+
+
+def failures(obs_lines):
+    """(risen counters {name: (before, after)}, other failure lines). The module test must have
+    ended with its summary (`soak: N failure(s)`, N the FAIL lines): a crash or a hang has none."""
+    risen, other = {}, []
+    fails = sum(1 for line in obs_lines if FAIL.match(line))
+    summary = [int(m.group(1)) for line in obs_lines for m in [SUMMARY.match(line)] if m]
+    if summary != [fails]:
+        other.append(f"the module test's summary reads {summary}, {fails} FAIL line(s): it did not end normally")
+    for line in obs_lines:
+        if not FAIL.match(line):
+            continue
+        m = RISE.match(line)
+        if m and int(m.group(3)) > int(m.group(2)):
+            risen[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+        else:
+            other.append(line.strip())
+    return risen, other
+
+
+def witnessed(start_ms, end_ms, seen):
+    """[start_ms, end_ms] overlaps a witness stall (start, end), within SLACK_MS."""
+    return any(s - SLACK_MS <= end_ms and start_ms <= e + SLACK_MS for s, e in seen)
+
+
+def after_midnight(at_ms, from_ms):
+    """A time-of-day read on the window's first day: past UTC midnight when it lands over 12 h
+    before the window."""
+    return at_ms + 86_400_000 if at_ms < from_ms - 43_200_000 else at_ms
+
+
+def stall_intervals(stall_lines, day_ms, from_ms):
+    """The witness's stalls as (start_ms, end_ms): a line is the wake after the stall."""
+    out = []
+    for at, ms in sv.stalls(stall_lines, day_ms):
+        at = after_midnight(at, from_ms)
+        out.append((at - ms, at))
+    return out
+
+
+def our_watch(obs_lines, from_ms, to_ms):
+    """Our pump watch lines in the window: (at_ms, fields), fields as soak_verdict reads them."""
+    return [
+        (f["_ms"], f)
+        for f in sv.pump_seconds(obs_lines)
+        if f.get("_ms") is not None and from_ms <= f["_ms"] <= to_ms + WATCH_SPAN_MS
+    ]
+
+
+def evidenced(behind_us, oversleep_us, margin, alone):
+    """A late wake's own sleep returned past the margin and about the whole lateness."""
+    return (
+        alone
+        and behind_us is not None
+        and oversleep_us is not None
+        and margin is not None
+        and oversleep_us * RATE_HZ > margin * 1_000_000
+        and oversleep_us >= behind_us - OVERSLEEP_SLACK_US
+    )
+
+
+def judge_ours(watch, seen, wake_list=(), peer_held=()):
+    """(re-bootstraps, blocks lost, problems, reasons) of our watch lines. `wake_list` is
+    dante-input's own late wakes (UTC ms at the wake, us behind, note): a re-bootstrap is matched
+    to its wake by time, and the witness must overlap that wake's own late interval, or the
+    peer's pump (another process) was held at the same instant (`peer_held`: its late wakes whose
+    own sleep returned that late, as (start_ms, end_ms))."""
+    reb = lost = 0
+    problems, why = [], []
+    used = set()
+    for at, f in watch:
+        n = sv.num(f, "rebootstraps") or 0
+        if n == 0:
+            continue
+        reb += n
+        lost += sv.num(f, "missed") or 0
+        cause = f.get("cause", "")
+        if "late" not in cause.split("+") or any(c not in ("late", "none") for c in cause.split("+")):
+            problems.append(f"ours at {at}: {n} re-bootstrap(s) not caused by a late wake alone (cause={cause})")
+            continue
+        # this line's re-bootstrapping wakes: logged in the 2 s before it, each matched once
+        mine = [
+            w
+            for w in wake_list
+            if at - WATCH_SPAN_MS < w[0] <= at and "re-bootstrapped" in w[2] and w[0] not in used
+        ][:n]
+        def held(w):
+            return witnessed(w[0] - w[1] / 1000, w[0], seen) or witnessed(w[0] - w[1] / 1000, w[0], peer_held)
+
+        if len(mine) == n and all(held(w) for w in mine):
+            used.update(w[0] for w in mine)
+            why.append(
+                f"ours at {at}: {n} re-bootstrap(s), each wake in a witnessed host stall or with the "
+                "peer's pump held at the same instant"
+            )
+            continue
+        behind, over = sv.num(f, "behind_max_us"), sv.num(f, "oversleep_max_us")
+        if evidenced(behind, over, sv.num(f, "margin"), alone=(n == 1 and cause == "late")):
+            why.append(f"ours at {at}: {behind} us behind, its sleep returned {over} us late (the scheduler's)")
+            continue
+        problems.append(
+            f"ours at {at}: {n} re-bootstrap(s) ({behind} us behind, oversleep {over} us) with no runner "
+            f"evidence ({len(mine)} of its wakes listed)"
+        )
+    return reb, lost, problems, why
+
+
+def peer_statuses(status_lines, day_ms, from_ms, to_ms):
+    """The peer's status objects in the window, as (at_ms, status)."""
+    out = []
+    for line in status_lines:
+        m = PEER_STATUS.match(line)
+        if not m:
+            continue
+        h, mi, s = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        at = after_midnight(day_ms + ((h * 60 + mi) * 60 + s) * 1000 + int((m.group(4) + "000")[:3]), from_ms)
+        if from_ms <= at <= to_ms:
+            try:
+                out.append((at, json.loads(m.group(5))))
+            except json.JSONDecodeError:
+                continue
+    return out
+
+
+def peer_watch(peer_lines):
+    """The peer's pump watch lines: (at_ms, fields)."""
+    out = []
+    for line in peer_lines:
+        if sv.PUMP_WARNING not in line:
+            continue
+        at = sv.line_ms(line, sv.PEER_TIME)
+        if at is not None:
+            out.append((at, dict(sv.FIELD.findall(line.split(sv.PUMP_WARNING, 1)[1]))))
+    return out
+
+
+def peer_wakes(statuses, from_ms, to_ms):
+    """The peer's late wakes in the window, the union (by time) over every status: each status
+    carries the pump's recent ring, so the union holds a wake the last ring dropped."""
+    seen_at = {}
+    for _, st in statuses:
+        for w in st["device"]["engine"].get("late_wakes_recent", []):
+            if from_ms - STATUS_AGE_MS <= w["unix_ms"] <= to_ms:
+                seen_at[w["unix_ms"]] = w
+    return [seen_at[k] for k in sorted(seen_at)]
+
+
+def peer_held(statuses, from_ms, to_ms):
+    """The peer's late wakes in the window whose own sleep returned about that late (the
+    scheduler held its pump), as (start_ms, end_ms)."""
+    out = {}
+    for _, st in statuses:
+        for w in st["device"]["engine"].get("late_wakes_recent", []):
+            over = w.get("oversleep_us")
+            if over is not None and over >= w["behind_us"] - OVERSLEEP_SLACK_US and from_ms - STATUS_AGE_MS <= w["unix_ms"] <= to_ms:
+                out[w["unix_ms"]] = (w["unix_ms"] - w["behind_us"] / 1000, w["unix_ms"])
+    return [out[k] for k in sorted(out)]
+
+
+def judge_peer(statuses, watch, seen, from_ms, to_ms):
+    """(re-bootstraps, problems, reasons) of the peer in the window."""
+    if len(statuses) < 2:
+        return 0, ["the peer's status was not read twice in the window"], []
+    first, last = statuses[0][1]["device"]["engine"], statuses[-1][1]["device"]["engine"]
+    rise = last["rebootstraps"] - first["rebootstraps"]
+    if rise == 0:
+        return 0, [], []
+    late = last.get("rebootstraps_late", 0) - first.get("rebootstraps_late", 0)
+    if late != rise:
+        return rise, [f"peer: {rise - late} of {rise} re-bootstraps were not late wakes"], []
+    found = [w for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap")]
+    if len(found) < late:
+        return rise, [f"peer: {late} re-bootstraps rose, {len(found)} in its recent late wakes"], []
+    problems, why = [], []
+    for w in found:
+        at, behind = w["unix_ms"], w["behind_us"]
+        over = w.get("oversleep_us")
+        # the peer runs dlink too: its wake counts only when its own sleep returned at least half
+        # the lateness late (the scheduler's), whatever the witness saw (cf. soak_verdict's rule)
+        if over is None or over * 2 < behind:
+            problems.append(f"peer at {at}: re-bootstrap ({behind} us behind, oversleep {over} us) not the scheduler's")
+            continue
+        if witnessed(at - behind / 1000, at, seen):
+            why.append(f"peer at {at}: re-bootstrap in a witnessed host stall")
+            continue
+        margin = next(
+            (sv.num(f, "margin") for t, f in watch if at < t <= at + WATCH_AFTER_MS and sv.num(f, "margin")),
+            None,
+        )
+        if evidenced(behind, w.get("oversleep_us"), margin, alone=True):
+            why.append(f"peer at {at}: {behind} us behind, its sleep returned {w['oversleep_us']} us late")
+            continue
+        problems.append(f"peer at {at}: re-bootstrap ({behind} us behind) with no runner evidence")
+    return rise, problems, why
+
+
+# A pump second's verdict words that are not runner evidence.
+NOT_RUNNER = ("OURS", "UNPROVEN", "UNMEASURED", "UNCLASSIFIED")
+
+
+def verdict_words(v):
+    """A split_verdict line's words: `[HH:MM:SS.mmm ]word; word [facts]` -> [word, word]."""
+    head = v.split(" [", 1)[0]
+    words = [w.strip() for w in head.split(";")]
+    if words and re.match(r"^\d{2}:\d{2}:\d{2}\.\d{3} ", words[0]):
+        words[0] = words[0].split(" ", 1)[1]
+    return words
+
+
+def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test_rc=1):
+    """(void, reason) for one soak window; `test_rc` the module test's exit code (1: failed
+    checks; anything else is a crash or a signal, never void)."""
+    if test_rc != 1:
+        return False, f"the module test exited {test_rc}, not 1 (failed checks): never void"
+    risen, other = failures(obs_lines)
+    if other:
+        return False, "a failure that is not a counter rise: " + " | ".join(other[:3])
+    if not risen:
+        return False, "nothing rose: not a failed window"
+    day = day_of(from_ms)
+    seen = stall_intervals(stall_lines, day, from_ms)
+    ours = our_watch(obs_lines, from_ms, to_ms)
+    statuses = peer_statuses(status_lines, day, from_ms, to_ms)
+    reb, lost, problems, why = judge_ours(ours, seen, sv.wakes(obs_lines), peer_held(statuses, from_ms, to_ms))
+    peer_rise, peer_problems, peer_why = judge_peer(statuses, peer_watch(peer_lines), seen, from_ms, to_ms)
+    problems += peer_problems
+    why += peer_why
+    if reb + peer_rise == 0:
+        return False, "no pump re-bootstrapped: the rise is not a runner stall"
+    unexplained = sorted(k for k in risen if k not in EXPLAINED)
+    if unexplained:
+        problems.append("risen counters a re-bootstrap does not explain: " + ", ".join(unexplained))
+    if "underruns" in risen and risen["underruns"][1] - risen["underruns"][0] != lost:
+        b, a = risen["underruns"]
+        problems.append(f"underruns rose {a - b}, the re-bootstraps lost {lost} blocks")
+    if "own_skips" in risen and risen["own_skips"][1] - risen["own_skips"][0] > peer_rise:
+        problems.append(f"own_skips rose more than the peer's {peer_rise} re-bootstrap(s)")
+    host = [(after_midnight(at, from_ms), ms) for at, ms in sv.stalls(stall_lines, day)]
+    for at, f in ours:
+        v = sv.split_verdict(f, host)
+        if any(w.startswith(NOT_RUNNER) for w in verdict_words(v)):
+            problems.append(f"pump second at {at}: {v}")
+    # Tone breaks: soak_verdict calls a break RUNNER next to ANY late wake, also one within the
+    # margin that lost nothing (17% of a noisy window). Here a break counts only beside a
+    # re-bootstrap (ours, or the peer's, each already required to have runner evidence) or, for a
+    # 2-sample `misplaced` one, the peer's own pump skip; and tone_gaps may rise by at most the
+    # breaks the peer logged.
+    # every channel's own break line (tone_gaps sums the peer's RX channels): judged one by one,
+    # never merged, so a long break on one channel is not hidden behind the other's short one
+    brks = [
+        (sv.utc_ms(m.group(1)), float(m.group(3)), m.group(4))
+        for line in peer_lines
+        for m in [sv.BREAK.search(line)]
+        if m and from_ms <= sv.utc_ms(m.group(1)) <= to_ms
+    ]
+    lines_in = len(brks)
+    if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > lines_in:
+        b, a = risen["tone_gaps"]
+        problems.append(f"tone_gaps rose {a - b}, the peer logged {lines_in} channel tone break line(s)")
+    reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2]]
+    reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap")]
+    skips = sv.peer_skips(peer_lines)
+    for at, ms, kind in brks:
+        start = at - round(ms)
+        if ms > RUNNER_BREAK_MAX_MS:
+            problems.append(f"tone break at {at}: {ms:.2f} ms, longer than a re-bootstrap explains ({RUNNER_BREAK_MAX_MS} ms)")
+            continue
+        if any(-sv.MATCH_BEFORE_MS <= start - t <= sv.MATCH_AFTER_MS for t in reb_at):
+            why.append(f"tone break at {at}: beside a re-bootstrap")
+        elif kind == "misplaced" and any(-sv.PEER_BEFORE_MS <= p - at <= sv.PEER_WATCH_MS for p in skips):
+            why.append(f"tone break at {at}: the peer's own pump skip")
+        else:
+            problems.append(f"tone break at {at} ({ms:.2f} ms, {kind}): no re-bootstrap or peer skip beside it")
+    if problems:
+        return False, "the rise stands: " + "; ".join(problems)
+    rose = ", ".join(f"{k} {b}->{a}" for k, (b, a) in sorted(risen.items()))
+    return True, f"VOID ({rose}): " + "; ".join(why)
+
+
+def main(argv):
+    p = argparse.ArgumentParser()
+    p.add_argument("--obs-log", required=True)
+    p.add_argument("--peer-log", required=True)
+    p.add_argument("--peer-status", required=True)
+    p.add_argument("--stall-log", required=True)
+    p.add_argument("--from-ms", type=int, required=True)
+    p.add_argument("--to-ms", type=int, required=True)
+    p.add_argument("--test-rc", type=int, required=True, help="the module test's exit code")
+    a = p.parse_args(argv)
+    try:
+
+        def lines(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read().splitlines()
+
+        is_void, reason = judge(
+            lines(a.obs_log), lines(a.peer_log), lines(a.peer_status), lines(a.stall_log), a.from_ms, a.to_ms, a.test_rc
+        )
+    except Exception as e:  # noqa: BLE001 -- any read error is 2, never "void"
+        print(f"soak_void error: {e!r}")
+        return 2
+    print(reason)
+    return 0 if is_void else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

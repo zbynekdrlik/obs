@@ -1,0 +1,900 @@
+[300] 2026-11-29T16:08:29.847Z CPU Name: AMD EPYC 7763 64-Core Processor
+[300] 2026-11-29T16:08:29.847Z CPU Speed: 3237.770MHz
+[300] 2026-11-29T16:08:29.847Z Physical Cores: 2, Logical Cores: 4
+[300] 2026-11-29T16:08:29.847Z Physical Memory: 15983MB Total, 3318MB Free
+[300] 2026-11-29T16:08:29.847Z Kernel Version: Linux 7.0.0-1020-azure
+[300] 2026-11-29T16:08:29.847Z Distribution: "Ubuntu" "26.04"
+[300] 2026-11-29T16:08:29.847Z Unable to open X display
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 62 for OBS_KEY_SHIFT which already has keycode 50
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 105 for OBS_KEY_CONTROL which already has keycode 37
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 108 for OBS_KEY_ALT which already has keycode 64
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 129 for OBS_KEY_NUMPERIOD which already has keycode 91
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 190 for OBS_KEY_REDO which already has keycode 137
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 208 for OBS_KEY_VK_MEDIA_PLAY_PAUSE which already has keycode 172
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 215 for OBS_KEY_VK_MEDIA_PLAY_PAUSE which already has keycode 172
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 218 for OBS_KEY_PRINT which already has keycode 107
+[400] 2026-11-29T16:08:29.848Z found alternate keycode 231 for OBS_KEY_CANCEL which already has keycode 136
+[400] 2026-11-29T16:08:29.848Z canvas 'Main' (6c69626f-6273-4c00-9d88-c5136d61696e) created
+[300] 2026-11-29T16:08:29.848Z drm-output: autostart disabled (no config at /home/runner/work/_temp/home-soak/.camera-box/drm-output.json) — module present, dormant
+[300] 2026-11-29T16:08:29.848Z ---------------------------------
+[300] 2026-11-29T16:08:29.848Z audio settings reset:
+	samples per sec: 48000
+	speakers:        2
+	max buffering:   960 milliseconds
+	buffering type:  dynamically increasing from 0 ms (genlock floor, issue 1425)
+[300] 2026-11-29T16:08:29.848Z genlock-audio-buffering: FIXED 0 ms (0 ticks) from ~/.camera-box/genlock-audio-buffering-ms (issue 1425)
+OK: obs_reset_audio 48 kHz stereo
+OK: OBS runs the box's FIXED audio buffering (DANTE_SOAK_BUFFERING_MS)
+[400] 2026-11-29T16:08:29.849Z ---------------------------------
+[400] 2026-11-29T16:08:29.850Z Loading module: dante-input.so
+OK: obs_open_module
+[300] 2026-11-29T16:08:29.850Z stall-probe: started (obs#110): slow >= 20.0 ms, queue 256, sample every 100 ms, max 20 lines/s; getrusage(RUSAGE_THREAD) p50 0.49 us p99 0.70 us max 25.76 us over 2000 calls; psi mem=yes cpu=yes io=yes vmstat=yes
+[300] 2026-11-29T16:08:29.850Z dante-input start: OBS audio runs at 48000 Hz
+[300] 2026-11-29T16:08:29.850Z dante-input start: config=/home/runner/work/_temp/home-soak/.camera-box/dante-input.toml name=obs-ci iface=dante0 network_latency_ms=None receive_buffer_ms=None obs_rate=48000 sample_rate=48000 device_rate=96000 converts=true rx=["In 1"] tx=["Out 1", "Out 2"] tx_track=1 ports=None/None/None rx_port_base=None tx_port_base=None subscriptions=1 state_file=/home/runner/work/_temp/home-soak/.camera-box/dante-input.state.toml
+[300] 2026-11-29T16:08:29.850Z dante-input start: latency split dante_latency_ns=8364583 rx_path_ns=10322916 tx_path_ns=14999999
+[200] 2026-11-29T16:08:29.850Z dante-input start: TEST CLOCK: the device runs on the system clock skewed 6 ppm, not PTP (test_clock_ppm, DANTE_INPUT_TEST_CLOCK=1; the CI soak only, obs#57)
+[300] 2026-11-29T16:08:29.850Z dante-input start: RX stamps play_at: each chunk's play time from dlink (rx_stamps; obs#53, obs#56)
+[300] 2026-11-29T16:08:29.855Z dante-input start: TX of OBS track 1 on ["Out 1", "Out 2"]: OBS 48000 Hz into a FIFO held at 22.666666 ms (the app buffer) by dlink's ASRC player, read at 48000 Hz; tx_path_ns=14999999 obs_to_wire_ns=37666665
+[300] 2026-11-29T16:08:29.855Z dante-input dlink:  INFO dlink: dlink latency: Dante latency P 8.364583 ms = network latency (a) 1 ms (default) + receive buffer (b) 7.364583 ms (default) device=obs-ci
+[300] 2026-11-29T16:08:29.855Z dante-input dlink:  INFO dlink: dlink latency: RX app hand-off (c) 1.958333 ms = block 1.333333 ms + converter 0.625 ms; RX path P + (c) 10.322916 ms; hand-off lead H 2.5 ms (30 % of P, from (b)): each block reaches the app H before its play_at device=obs-ci
+[300] 2026-11-29T16:08:29.855Z dante-input dlink:  INFO dlink: dlink latency: TX app hand-off (c) 6.635416 ms = work margin W 6 ms (default) + converter 0.635416 ms; TX path (c) + P 14.999999 ms device=obs-ci
+[300] 2026-11-29T16:08:29.855Z dante-input dlink:  INFO dlink: dlink latency: app buffer (bridge FIFO target) 22.666666 ms = app chunk 21.333333 ms + pump block 1.333333 ms (default) device=obs-ci
+[300] 2026-11-29T16:08:29.855Z dante-input dlink:  INFO dlink: dlink: the device runs at the network's rate, the app at its own (converted on the device's clock) device_rate=96000 app_rate=48000
+[300] 2026-11-29T16:08:29.856Z dante-input dlink:  INFO dstack::device: RX subscriptions taken from the config channels=1
+[300] 2026-11-29T16:08:29.856Z dante-input dlink:  INFO dstack::host: the device's flow ports: fixed, its slot's block in the dstack range unless configured slot=Some(0) rx_ports="29800-29831" tx_ports="29832-29863"
+[300] 2026-11-29T16:08:29.856Z dante-input dlink:  INFO dstack::host: Dante device starting (no PTP sent) version="0.6.236" build="824c9d999d3294ebde0a0233d5144953f409a79d" rx=1 tx=2 engine_tx=2 rate=96000 encoding=24 latency_ns=8364583 link_mbit_s=0 gateway=false clock="system (test only)" timing=Normal windows_wait=Timer
+[300] 2026-11-29T16:08:29.857Z dante-input dlink:  INFO dstack::host: the info port is held on this address: a member of its manager port=8700
+[300] 2026-11-29T16:08:29.857Z dante-input dlink:  INFO dstack::host: listening on the interface's address arc=4440 cmc=8800 info=8700 info_shared=true flows=4455 process_id=0 info_group_port=8702 heartbeat_port=8708
+[200] 2026-11-29T16:08:29.857Z dante-input dlink:  WARN dstack::clock::skewed: media clock: the TEST system clock; PTP time is this machine's clock, not the network's: never for a real Dante network
+[200] 2026-11-29T16:08:29.857Z dante-input dlink:  WARN dstack::clock::skewed: media clock: the TEST system clock runs 6 ppm off this machine's clock (test_clock_ppm): a drift for tests, never for a real Dante network test_clock_ppm=6.0
+[300] 2026-11-29T16:08:29.858Z dante-input dlink:  INFO dstack::media::tx: TX flow sockets bound ip=10.99.0.1 ports=29832-29863 fixed=true
+[200] 2026-11-29T16:08:29.858Z dante-input dlink:  WARN dstack::media::bypass: audio TX goes through the qdisc: the direct socket was refused (it needs CAP_NET_RAW) nic=dante0 error=Operation not permitted (os error 1) kind=PermissionDenied
+[300] 2026-11-29T16:08:29.860Z dante-input dlink:  INFO dstack::qdisc: the Dante NIC sends without a queue qdisc=noqueue
+[300] 2026-11-29T16:08:29.860Z dante-input dlink:  INFO dstack::host: local status endpoint on 127.0.0.1 (dtray reads it) port=40357
+[300] 2026-11-29T16:08:29.861Z dante-input dlink:  INFO dstack::discover::senders: mDNS meter: started on the Dante leg (passive, nothing sent)
+[300] 2026-11-29T16:08:29.861Z dante-input dlink:  INFO dstack::announce::mdns: mDNS: one socket on the address's interface, shared by its devices meter=true bound=false
+[300] 2026-11-29T16:08:29.861Z dante-input dlink:  INFO dstack::embed: embedded device serving, its pump running block=128 playout=803 margin=576 app_reads_rx=false tx_thread_fills=true lead=240
+[300] 2026-11-29T16:08:29.861Z dante-input start: device obs-ci running on dante0, 1 RX channels, 2 TX channels
+[300] 2026-11-29T16:08:29.861Z dante-input dlink:  INFO dstack::daemon::media::app: the app's status thread started
+[300] 2026-11-29T16:08:29.861Z dante-input start: dtray shows the OBS hand-off (error on a dropped frame, warn after 2 s without audio)
+[300] 2026-11-29T16:08:29.861Z dante-input dlink:  INFO dstack::media::tx::priority: engine pump runs with a short EEVDF slice: 200 us asked, 200 us read back (dstack #302)
+[300] 2026-11-29T16:08:29.861Z dante-input dlink:  INFO dstack::media::tx::priority: runs at normal priority (the normal timing profile) thread="engine pump"
+[300] 2026-11-29T16:08:29.861Z dante-input start: the pump queues into a 1 s ring; dante-input-obs hands each block to OBS as the pump writes it (woken, obs#96), at least every 2 ms
+[300] 2026-11-29T16:08:29.861Z dante-input start: /home/runner/work/obs/obs/plugins/dante-input/build_ubuntu/dante-input.so held loaded for the process
+[300] 2026-11-29T16:08:29.861Z dante-input start: TX taps OBS track 1 (mix 0) at 48000 Hz
+[300] 2026-11-29T16:08:29.861Z dante-input start: source kind dante_input registered (device running)
+OK: obs_init_module
+OK: DANTE_LIBOBS_DATA names libobs's data dir (the effects)
+[300] 2026-11-29T16:08:29.863Z dante-input dlink:  INFO dstack::daemon: mDNS records announced records=5 queue_waits=0
+[300] 2026-11-29T16:08:29.863Z dante-input timing: chunks carry dlink's play time from here on (0 chunk(s) before it were stamped by the system clock) (obs#53)
+[300] 2026-11-29T16:08:29.863Z dante-input dlink:  INFO dstack::media::tx::priority: TX thread runs with a short EEVDF slice: 200 us asked, 200 us read back (dstack #302)
+[300] 2026-11-29T16:08:29.863Z dante-input dlink:  INFO dstack::media::tx::priority: runs at normal priority (the normal timing profile) thread="TX thread"
+[300] 2026-11-29T16:08:29.863Z dante-input dlink:  INFO dstack::media::tx::thread: TX flow sockets' send buffer bytes=2097152 asked=1048576
+[300] 2026-11-29T16:08:29.863Z dante-input dlink:  INFO dstack::media::tx::thread: TX path: UDP socket on 10.99.0.1 (multicast and unresolved receivers on the UDP socket)
+[300] 2026-11-29T16:08:29.863Z dante-input dlink:  INFO dstack::media::tx::priority: runs at normal priority (the normal timing profile) thread="RX thread"
+[300] 2026-11-29T16:08:29.863Z dante-input dlink:  INFO dstack::media::rx: RX flow sockets' receive buffer bytes=2097152 asked=4194304 pump_writes=true app_writes=false
+[300] 2026-11-29T16:08:29.863Z dante-input dlink:  INFO dstack::info::server: the info port is held: this device is a member of the address's manager port=18701
+[300] 2026-11-29T16:08:29.863Z ---------------------------------
+[300] 2026-11-29T16:08:29.863Z Initializing OpenGL...
+[300] 2026-11-29T16:08:29.870Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:08:29.870Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:08:29.870Z audio-stall #1367: tick_gap_max_ms=0.0 callback_max_ms=0.0 ticks=1 ticks_over=0 tick_ms=21.3 wake_late_max_ms=0.1 sleep_over_max_ms=0.1 lock_wait_max_ms=0.0 out_pass_max_ms=0.0 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.0 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.0 out_cb_mix=0 out_cb_kind=- out_cb_fn=0x0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+[400] 2026-11-29T16:08:30.011Z Created EGLDisplay 0x623ed4983230
+[200] 2026-11-29T16:08:30.028Z Unable to open DRM render node.
+[300] 2026-11-29T16:08:30.028Z Loading up OpenGL on adapter Mesa llvmpipe (LLVM 21.1.8, 256 bits)
+[300] 2026-11-29T16:08:30.028Z OpenGL loaded successfully, version 4.5 (Core Profile) Mesa 26.0.8-1ubuntu0.3, shading language 4.50
+[300] 2026-11-29T16:08:30.114Z dante-input dlink:  INFO dstack::daemon: direct instance queries of channel records started
+[300] 2026-11-29T16:08:30.115Z dante-input dlink:  INFO dstack::daemon: direct queries of the ARC and flow-control records and the ARC reader started
+[300] 2026-11-29T16:08:30.174Z ---------------------------------
+[300] 2026-11-29T16:08:30.174Z video settings reset:
+	base resolution:   64x64
+	output resolution: 64x64
+	downscale filter:  Bicubic
+	fps:               30/1
+	format:            NV12
+	YUV mode:          Rec. 709/Partial
+[300] 2026-11-29T16:08:30.175Z NV12 texture support enabled
+[300] 2026-11-29T16:08:30.175Z P010 texture support not available
+[300] 2026-11-29T16:08:30.175Z gpu-encode: canvas mix 64x64 starts its encode thread with the mix (obs#29)
+OK: obs_reset_video 64x64 (activates the sources)
+[300] 2026-11-29T16:08:30.175Z genlock: render-tick thread not pinned: no isolated cores (isolated=[] nohz_full=[]) -- it runs SCHED_OTHER on the process mask (issue 1357)
+[300] 2026-11-29T16:08:30.175Z genlock: FIFO depth auto-derived = 1 frame(s) (internal resilience buffer; the genlock latency knob holds the delay, not preload) (#235/#257)
+[400] 2026-11-29T16:08:30.175Z source 'soak tone' (soak_tone) created
+[300] 2026-11-29T16:08:30.175Z asrc: disabled for source 'soak tone' (#803)
+OK: the tone thread starts
+[300] 2026-11-29T16:08:30.176Z dante-input source: 'Dante soak' created (1 source(s) now; device running, 1 channels at 48000 Hz)
+[400] 2026-11-29T16:08:30.176Z source 'Dante soak' (dante_input) created
+OK: a dante_input source is created
+OK: the device runs
+[300] 2026-11-29T16:08:30.176Z dante-input source: first block delivered (64 frames, 1 channels at 48000 Hz, 1 source(s))
+[300] 2026-11-29T16:08:30.177Z genlock: wall-clock-slaved render tick ENABLED (build default, slew cap 2000000 ns/tick) (#257)
+[300] 2026-11-29T16:08:30.863Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=0 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=752 underruns=0 overruns=0 delivered_frames=48064 rx_holes=0 rx_written_late=0 late_blocks=0 rebootstraps=0 max_process_us=36 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=0 wake_delay_peak_us=0 tx_track=1 tx_played=48000 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=0 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21356 min_lead_us=2669 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:30.863Z dante-input TX: the TX thread pulls OBS's track; 0 OBS frames (0.0 ms) before its first pull were not written (the media clock was not ready; obs#80)
+OK: the TX player primed on OBS's tone
+[300] 2026-11-29T16:08:31.161Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:08:31.614Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=0 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:08:31.769Z dante-input dlink:  INFO dstack::flows::server: TX flow started slot=0 slots=2 fpp=32 bits=24 receiver_latency_from_us=8364
+[300] 2026-11-29T16:08:31.863Z dante-input dlink:  INFO dstack::flows::receivers: a TX flow's receiver states its latency slot=0 latency_us=10000
+[300] 2026-11-29T16:08:31.864Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=0 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=1502 underruns=0 overruns=0 delivered_frames=96128 rx_holes=0 rx_written_late=0 late_blocks=0 rebootstraps=0 max_process_us=36 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=0 wake_delay_peak_us=0 tx_track=1 tx_played=96000 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=0 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21362 min_lead_us=3435 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:31.864Z dante-input dlink:  INFO dstack::media::rx::publish: RX flow destinations changed generation=1 count=1 pairs=[10.99.0.1:29800]
+[300] 2026-11-29T16:08:31.864Z dante-input dlink:  INFO dstack::daemon::media: RX flow requested device=ci-peer to=10.99.0.1:4456 peer=1 flow=1 channels=1 fpp=32
+[300] 2026-11-29T16:08:31.865Z dante-input dlink:  INFO dstack::daemon::media: RX flow granted device=ci-peer flow=1 latency=960 playout=1075 delay=512 advertised=960
+[300] 2026-11-29T16:08:31.865Z dante-input dlink:  INFO dstack::daemon::media: RX flow read later: its transmitter's latency is past P less the hand-off lead device=ci-peer flow=1 advertised=960 latency=803 lead=240 read_point=563 delay=512
+[300] 2026-11-29T16:08:32.865Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=2936 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=2253 underruns=0 overruns=0 delivered_frames=144128 rx_holes=0 rx_written_late=0 late_blocks=0 rebootstraps=0 max_process_us=36 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=0 wake_delay_peak_us=1692 tx_track=1 tx_played=144064 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21354 min_lead_us=3315 late_to_mix=1 mixed_late=0
+OK: the peer's RX channels all locked on dante-input's TX tone and dante-input receives the peer
+[300] 2026-11-29T16:08:33.865Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=5940 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=3003 underruns=0 overruns=0 delivered_frames=192192 rx_holes=0 rx_written_late=0 late_blocks=0 rebootstraps=0 max_process_us=36 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1351 wake_delay_peak_us=1692 tx_track=1 tx_played=192064 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21350 min_lead_us=2577 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:34.866Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=8940 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=3754 underruns=0 overruns=0 delivered_frames=240192 rx_holes=0 rx_written_late=0 late_blocks=0 rebootstraps=0 max_process_us=36 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1326 wake_delay_peak_us=1692 tx_track=1 tx_played=240128 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21377 min_lead_us=2480 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:35.233Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.10 lagged=0 total=151
+[300] 2026-11-29T16:08:35.867Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=11945 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=4504 underruns=0 overruns=0 delivered_frames=288256 rx_holes=0 rx_written_late=0 late_blocks=3 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=5618 wake_delay_peak_us=5618 tx_track=1 tx_played=288128 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21362 min_lead_us=3156 late_to_mix=1 mixed_late=0
+[200] 2026-11-29T16:08:35.867Z dante-input pump: a late wake at 2026-11-29T16:08:34.904Z behind 4395 us (within the margin) (obs#71)
+[300] 2026-11-29T16:08:36.867Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=14944 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=5255 underruns=0 overruns=0 delivered_frames=336256 rx_holes=0 rx_written_late=0 late_blocks=3 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1350 wake_delay_peak_us=5618 tx_track=1 tx_played=336192 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21365 min_lead_us=3463 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:37.868Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=17948 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=6005 underruns=0 overruns=0 delivered_frames=384320 rx_holes=0 rx_written_late=0 late_blocks=3 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1324 wake_delay_peak_us=5618 tx_track=1 tx_played=384192 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21364 min_lead_us=3686 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:38.868Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=20948 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=6756 underruns=0 overruns=0 delivered_frames=432320 rx_holes=0 rx_written_late=0 late_blocks=3 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1319 wake_delay_peak_us=5618 tx_track=1 tx_played=432256 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21359 min_lead_us=3689 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:39.869Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=23952 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=7506 underruns=0 overruns=0 delivered_frames=480384 rx_holes=0 rx_written_late=0 late_blocks=3 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1322 wake_delay_peak_us=5618 tx_track=1 tx_played=480256 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21357 min_lead_us=3568 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:40.266Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=151
+[300] 2026-11-29T16:08:40.869Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=26952 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=8257 underruns=0 overruns=0 delivered_frames=528384 rx_holes=0 rx_written_late=0 late_blocks=3 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1328 wake_delay_peak_us=5618 tx_track=1 tx_played=528320 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21371 min_lead_us=3081 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:41.870Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=29956 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=9007 underruns=0 overruns=0 delivered_frames=576448 rx_holes=0 rx_written_late=0 late_blocks=3 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1324 wake_delay_peak_us=5618 tx_track=1 tx_played=576320 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21370 min_lead_us=3702 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:42.871Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=32956 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=9758 underruns=0 overruns=0 delivered_frames=624448 rx_holes=0 rx_written_late=0 late_blocks=4 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=2834 wake_delay_peak_us=5618 tx_track=1 tx_played=624384 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21977 min_lead_us=2152 late_to_mix=1 mixed_late=0
+[200] 2026-11-29T16:08:42.871Z dante-input pump: a late wake at 2026-11-29T16:08:42.499Z behind 1625 us (within the margin) (obs#71)
+[300] 2026-11-29T16:08:43.871Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=35960 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=10508 underruns=0 overruns=0 delivered_frames=672512 rx_holes=0 rx_written_late=0 late_blocks=4 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1323 wake_delay_peak_us=5618 tx_track=1 tx_played=672384 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21378 min_lead_us=3698 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:44.872Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=38960 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=11258 underruns=0 overruns=0 delivered_frames=720512 rx_holes=0 rx_written_late=0 late_blocks=4 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1352 wake_delay_peak_us=5618 tx_track=1 tx_played=720448 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21368 min_lead_us=3657 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:45.266Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=150
+[300] 2026-11-29T16:08:45.873Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=41964 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=12009 underruns=0 overruns=0 delivered_frames=768576 rx_holes=0 rx_written_late=0 late_blocks=4 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1414 wake_delay_peak_us=5618 tx_track=1 tx_played=768448 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21354 min_lead_us=3468 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:46.873Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=44964 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=12759 underruns=0 overruns=0 delivered_frames=816576 rx_holes=0 rx_written_late=0 late_blocks=4 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1517 wake_delay_peak_us=5618 tx_track=1 tx_played=816512 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=-0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21355 min_lead_us=3485 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:47.874Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=47968 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=13510 underruns=0 overruns=0 delivered_frames=864640 rx_holes=0 rx_written_late=0 late_blocks=4 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1328 wake_delay_peak_us=5618 tx_track=1 tx_played=864512 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21351 min_lead_us=3697 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:48.875Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=50968 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=14260 underruns=0 overruns=0 delivered_frames=912640 rx_holes=0 rx_written_late=0 late_blocks=4 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1404 wake_delay_peak_us=5618 tx_track=1 tx_played=912576 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21373 min_lead_us=3588 late_to_mix=1 mixed_late=0
+OK: a status line after the settle
+OK: the status line carries tx_underruns=
+OK: the status line carries tx_recentres=
+OK: the status line carries tx_resyncs=
+OK: the status line carries rx_holes=
+OK: the status line carries rx_loss=
+OK: the status line carries rx_gaps=
+OK: the status line carries underruns=
+OK: the status line carries play_at_steps=
+OK: the status line carries stamp_jumps=
+OK: the status line carries gaps_unfilled=
+OK: the peer's status carries tone_gaps at the start of the window
+OK: the peer's status carries own_skips at the start of the window (dstack#358)
+soak: 600 s from here (skew 6.0 ppm)
+[300] 2026-11-29T16:08:49.875Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=53972 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=15011 underruns=0 overruns=0 delivered_frames=960704 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=3121 wake_delay_peak_us=5618 tx_track=1 tx_played=960576 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21433 min_lead_us=1867 late_to_mix=1 mixed_late=0
+[200] 2026-11-29T16:08:49.875Z dante-input pump: a late wake at 2026-11-29T16:08:49.273Z behind 1927 us (within the margin) (obs#71)
+[300] 2026-11-29T16:08:50.300Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:08:50.876Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=56972 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=15761 underruns=0 overruns=0 delivered_frames=1008704 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1405 wake_delay_peak_us=5618 tx_track=1 tx_played=1008640 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21379 min_lead_us=3429 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:51.877Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=59976 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=16512 underruns=0 overruns=0 delivered_frames=1056704 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1430 wake_delay_peak_us=5618 tx_track=1 tx_played=1056640 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21345 min_lead_us=3511 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:52.877Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=62976 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=17262 underruns=0 overruns=0 delivered_frames=1104768 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1351 wake_delay_peak_us=5618 tx_track=1 tx_played=1104704 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21390 min_lead_us=2446 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:53.878Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=65980 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=18013 underruns=0 overruns=0 delivered_frames=1152832 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1410 wake_delay_peak_us=5618 tx_track=1 tx_played=1152704 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21976 min_lead_us=3598 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:54.879Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=68980 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=18763 underruns=0 overruns=0 delivered_frames=1200832 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1326 wake_delay_peak_us=5618 tx_track=1 tx_played=1200768 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21358 min_lead_us=3574 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:55.333Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:08:55.879Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=71981 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=19514 underruns=0 overruns=0 delivered_frames=1248832 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1401 wake_delay_peak_us=5618 tx_track=1 tx_played=1248768 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21357 min_lead_us=2630 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:56.880Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=74984 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=20264 underruns=0 overruns=0 delivered_frames=1296896 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=2354 wake_delay_peak_us=5618 tx_track=1 tx_played=1296768 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21369 min_lead_us=2608 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:57.881Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=77984 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=21015 underruns=0 overruns=0 delivered_frames=1344896 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=2347 wake_delay_peak_us=5618 tx_track=1 tx_played=1344832 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21355 min_lead_us=2663 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:58.881Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=80988 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=21765 underruns=0 overruns=0 delivered_frames=1392960 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1323 wake_delay_peak_us=5618 tx_track=1 tx_played=1392896 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21355 min_lead_us=3681 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:08:59.882Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=83988 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=22516 underruns=0 overruns=0 delivered_frames=1440960 rx_holes=0 rx_written_late=0 late_blocks=5 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1327 wake_delay_peak_us=5618 tx_track=1 tx_played=1440896 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.1 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21345 min_lead_us=3593 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:09:00.333Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:09:05.333Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:09:09.882Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=113992 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=30016 underruns=0 overruns=0 delivered_frames=1921024 rx_holes=0 rx_written_late=0 late_blocks=15 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1326 wake_delay_peak_us=5618 tx_track=1 tx_played=1920896 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=24987 min_lead_us=885 late_to_mix=1 mixed_late=0
+[200] 2026-11-29T16:09:09.882Z dante-input pump: a late wake at 2026-11-29T16:09:00.581Z behind 2906 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:09.882Z dante-input pump: a late wake at 2026-11-29T16:09:01.639Z behind 3156 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:09.882Z dante-input pump: a late wake at 2026-11-29T16:09:01.642Z behind 2104 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:09.882Z dante-input pump: a late wake at 2026-11-29T16:09:01.662Z behind 2250 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:09.882Z dante-input pump: a late wake at 2026-11-29T16:09:02.589Z behind 1510 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:09.882Z dante-input pump: a late wake at 2026-11-29T16:09:03.479Z behind 1458 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:09.882Z dante-input pump: a late wake at 2026-11-29T16:09:04.596Z behind 1916 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:09.882Z dante-input pump: a late wake at 2026-11-29T16:09:08.402Z behind 1354 us (within the margin) (obs#71)
+[300] 2026-11-29T16:09:10.366Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:09:15.400Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:09:19.883Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=143996 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=37517 underruns=0 overruns=0 delivered_frames=2401088 rx_holes=0 rx_written_late=0 late_blocks=15 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=1331 wake_delay_peak_us=5618 tx_track=1 tx_played=2400960 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21534 min_lead_us=2714 late_to_mix=1 mixed_late=0
+[300] 2026-11-29T16:09:20.433Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:09:25.433Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.10 lagged=0 total=150
+[300] 2026-11-29T16:09:29.881Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:09:29.881Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:09:29.881Z audio-stall #1367: tick_gap_max_ms=25.0 callback_max_ms=0.1 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=3.7 sleep_over_max_ms=3.7 lock_wait_max_ms=0.0 out_pass_max_ms=0.0 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.0 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+[300] 2026-11-29T16:09:29.881Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=24 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:09:29.881Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=46 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:09:29.884Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=173996 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=45017 underruns=0 overruns=0 delivered_frames=2881088 rx_holes=0 rx_written_late=0 late_blocks=16 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=222 wire_late=0 wake_delay_us=2271 wake_delay_peak_us=5618 tx_track=1 tx_played=2881024 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.4 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21407 min_lead_us=2141 late_to_mix=1 mixed_late=0
+[200] 2026-11-29T16:09:29.884Z dante-input pump: a late wake at 2026-11-29T16:09:24.673Z behind 1635 us (within the margin) (obs#71)
+[300] 2026-11-29T16:09:30.115Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=174692 wake_delay_p50_us=650 wake_delay_p99_us=1300 wake_delay_p999_us=1350 wake_delay_max_us=5618 write_delay_p999_us=1350 write_delay_max_us=5628 network_latency_min_us=561 network_latency_p99_us=680 network_latency_max_us=5590
+[300] 2026-11-29T16:09:30.180Z asrc: source 'Dante soak' estimated=6.00ppm applied=0.00ppm outer_bias=0.00ppm cumulative_correction=0.000ms/60s starved_blocks=0 (#803/#806/#960) level=0.3ms target=0.0ms integral=0.000ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=0.34ms (#1367) recover_ms=0.0 (issue 1372) timecode=1 place_jumps=0 last_jump_ms=0.0 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:09:30.433Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=150
+[300] 2026-11-29T16:09:30.618Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=1
+[300] 2026-11-29T16:09:31.337Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:09:31.864Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:09:35.466Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:09:39.884Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=203999 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=52518 underruns=0 overruns=0 delivered_frames=3361088 rx_holes=0 rx_written_late=0 late_blocks=17 rebootstraps=0 max_process_us=93 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=1405 wake_delay_peak_us=5618 tx_track=1 tx_played=3361024 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.5 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21925 min_lead_us=3272 late_to_mix=1 mixed_late=0
+[200] 2026-11-29T16:09:39.884Z dante-input pump: a late wake at 2026-11-29T16:09:33.539Z behind 1822 us (within the margin) (obs#71)
+[300] 2026-11-29T16:09:39.884Z dante-input pump: the last minute's latest wake 4395 us behind (obs#71)
+[300] 2026-11-29T16:09:40.466Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:09:45.500Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:09:48.134Z asrc-booking: source 'Dante soak' jumps=1 booked_ms=+21.338 owed_ms=-21.338 owed_before_ms=+0.000 err_ms=+21.693 target_ms=+0.000 ema_ms=+0.632 appended=1 frames=64 audio_ts_age_ms=+13.644 buffered_ms=37.354 actual_minus_intended_ms=+21.693 intended_minus_raw_ms=-0.345 raw_age_ms=-2.361 basis=stamp (obs#96)
+[300] 2026-11-29T16:09:49.885Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=234000 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=60018 underruns=0 overruns=0 delivered_frames=3841152 rx_holes=0 rx_written_late=0 late_blocks=35 rebootstraps=0 max_process_us=95 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=2140 wake_delay_peak_us=6600 tx_track=1 tx_played=3841088 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.6 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22572 min_lead_us=-1676 late_to_mix=2 mixed_late=0
+[200] 2026-11-29T16:09:49.885Z dante-input pump: a late wake at 2026-11-29T16:09:41.471Z behind 1635 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:49.885Z dante-input pump: a late wake at 2026-11-29T16:09:43.543Z behind 5145 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:49.885Z dante-input pump: a late wake at 2026-11-29T16:09:46.912Z behind 1718 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:49.885Z dante-input pump: a late wake at 2026-11-29T16:09:47.141Z behind 5385 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:49.885Z dante-input pump: a late wake at 2026-11-29T16:09:47.534Z behind 4739 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:49.885Z dante-input pump: a late wake at 2026-11-29T16:09:47.614Z behind 2135 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:49.885Z dante-input pump: a late wake at 2026-11-29T16:09:48.794Z behind 1520 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:49.885Z dante-input pump: a late wake at 2026-11-29T16:09:49.289Z behind 5468 us (within the margin) (obs#71)
+[300] 2026-11-29T16:09:50.500Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:09:55.500Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:09:59.886Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=264004 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=67519 underruns=0 overruns=0 delivered_frames=4321216 rx_holes=0 rx_written_late=0 late_blocks=52 rebootstraps=0 max_process_us=112 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=1751 wake_delay_peak_us=6600 tx_track=1 tx_played=4321088 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.5 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=23470 min_lead_us=181 late_to_mix=2 mixed_late=0
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:50.579Z behind 1833 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:51.262Z behind 2135 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:53.406Z behind 4114 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:53.422Z behind 4104 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:53.520Z behind 2260 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:53.679Z behind 3572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:54.449Z behind 3843 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:54.781Z behind 2593 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:55.560Z behind 1833 us (within the margin) (obs#71)
+[200] 2026-11-29T16:09:59.886Z dante-input pump: a late wake at 2026-11-29T16:09:55.784Z behind 2947 us (within the margin) (obs#71)
+[300] 2026-11-29T16:10:00.533Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=151
+[300] 2026-11-29T16:10:05.566Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:10:09.886Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=294004 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=75020 underruns=0 overruns=0 delivered_frames=4801216 rx_holes=0 rx_written_late=0 late_blocks=56 rebootstraps=0 max_process_us=229 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=2309 wake_delay_peak_us=6600 tx_track=1 tx_played=4801152 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.6 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=25058 min_lead_us=1181 late_to_mix=2 mixed_late=0
+[200] 2026-11-29T16:10:09.886Z dante-input pump: a late wake at 2026-11-29T16:10:02.807Z behind 1937 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:09.886Z dante-input pump: a late wake at 2026-11-29T16:10:03.515Z behind 1937 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:09.886Z dante-input pump: a late wake at 2026-11-29T16:10:06.474Z behind 1552 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:09.886Z dante-input pump: a late wake at 2026-11-29T16:10:08.358Z behind 2604 us (within the margin) (obs#71)
+[300] 2026-11-29T16:10:10.600Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=151
+[300] 2026-11-29T16:10:15.633Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[200] 2026-11-29T16:10:17.341Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (384 frames, 8.000 ms in all; obs#53)
+[200] 2026-11-29T16:10:18.115Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=1 missed=6 overruns=0 writes_after_send=0 max_process_us=22 media=true block=128 margin=576 playout=803 offset=1267 cause=late behind_max_us=6760 oversleep_max_us=6767 drain_max_us=92 drain_max_datagrams=29 max_process_cpu_us=23 pass_max_us=108 pass_max_cpu_us=108
+[300] 2026-11-29T16:10:19.887Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=324008 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=82514 underruns=6 overruns=0 delivered_frames=5281280 rx_holes=0 rx_written_late=0 late_blocks=63 rebootstraps=1 max_process_us=229 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=2648 wake_delay_peak_us=9271 tx_track=1 tx_played=5281152 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.7 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=25777 min_lead_us=1195 late_to_mix=2 mixed_late=0
+[200] 2026-11-29T16:10:19.887Z dante-input pump: a late wake at 2026-11-29T16:10:10.907Z behind 2729 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:19.887Z dante-input pump: a late wake at 2026-11-29T16:10:11.373Z behind 2583 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:19.887Z dante-input pump: a late wake at 2026-11-29T16:10:12.340Z behind 2354 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:19.887Z dante-input pump: a late wake at 2026-11-29T16:10:13.155Z behind 1875 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:19.887Z dante-input pump: a late wake at 2026-11-29T16:10:13.918Z behind 1729 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:19.887Z dante-input pump: a late wake at 2026-11-29T16:10:17.339Z behind 6760 us (re-bootstrapped: blocks lost) (obs#71)
+[200] 2026-11-29T16:10:19.887Z dante-input pump: a late wake at 2026-11-29T16:10:19.398Z behind 1427 us (within the margin) (obs#71)
+[300] 2026-11-29T16:10:20.666Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:10:25.700Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=151
+[300] 2026-11-29T16:10:29.888Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=354008 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=90015 underruns=6 overruns=0 delivered_frames=5761280 rx_holes=0 rx_written_late=0 late_blocks=75 rebootstraps=1 max_process_us=421 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=3581 wake_delay_peak_us=9271 tx_track=1 tx_played=5761216 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.6 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22620 min_lead_us=1354 late_to_mix=2 mixed_late=0
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:20.058Z behind 2250 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:20.526Z behind 2145 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:20.701Z behind 3281 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:26.100Z behind 2208 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:28.785Z behind 1760 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:29.361Z behind 1427 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:29.668Z behind 2020 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:29.768Z behind 2364 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:29.835Z behind 2031 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:29.852Z behind 1677 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:29.888Z dante-input pump: a late wake at 2026-11-29T16:10:29.868Z behind 2427 us (within the margin) (obs#71)
+[300] 2026-11-29T16:10:29.891Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:10:29.892Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:10:29.892Z audio-stall #1367: tick_gap_max_ms=25.8 callback_max_ms=0.2 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=4.5 sleep_over_max_ms=4.5 lock_wait_max_ms=0.0 out_pass_max_ms=0.1 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.0 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+[300] 2026-11-29T16:10:29.892Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=25 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:10:29.892Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=45 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:10:30.181Z asrc: source 'Dante soak' estimated=6.00ppm applied=6.75ppm outer_bias=0.00ppm cumulative_correction=21.742ms/60s starved_blocks=0 (#803/#806/#960) level=0.3ms target=0.0ms integral=0.008ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=0.34ms (#1367) recover_ms=0.0 (issue 1372) timecode=1 place_jumps=1 last_jump_ms=21.3 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:10:30.364Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180748 wake_delay_p50_us=650 wake_delay_p99_us=1350 wake_delay_p999_us=2200 wake_delay_max_us=9271 write_delay_p999_us=2250 write_delay_max_us=9277 network_latency_min_us=0 network_latency_p99_us=700 network_latency_max_us=7267
+[300] 2026-11-29T16:10:30.733Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:10:30.869Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:10:31.522Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:10:31.864Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:10:35.733Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:10:39.888Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=384012 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=97515 underruns=6 overruns=0 delivered_frames=6241344 rx_holes=0 rx_written_late=0 late_blocks=93 rebootstraps=1 max_process_us=421 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=2684 wake_delay_peak_us=9271 tx_track=1 tx_played=6241216 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.6 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=23150 min_lead_us=1145 late_to_mix=2 mixed_late=0
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:29.968Z behind 2427 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:30.035Z behind 2312 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:30.085Z behind 1791 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:30.202Z behind 2583 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:30.419Z behind 1864 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:30.623Z behind 4781 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:30.802Z behind 2343 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:31.045Z behind 3104 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:31.085Z behind 1781 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:31.368Z behind 2385 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:34.702Z behind 2927 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:35.153Z behind 1854 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:35.202Z behind 2625 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:39.888Z dante-input pump: a late wake at 2026-11-29T16:10:39.459Z behind 1479 us (within the margin) (obs#71)
+[300] 2026-11-29T16:10:39.888Z dante-input pump: the last minute's latest wake 6760 us behind (obs#71)
+[300] 2026-11-29T16:10:40.733Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:10:45.766Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=151
+[300] 2026-11-29T16:10:49.889Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=414012 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=105016 underruns=6 overruns=0 delivered_frames=6721344 rx_holes=0 rx_written_late=0 late_blocks=131 rebootstraps=1 max_process_us=421 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=5123 wake_delay_peak_us=9271 tx_track=1 tx_played=6721280 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.6 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=25588 min_lead_us=-447 late_to_mix=3 mixed_late=0
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:40.727Z behind 2500 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:41.138Z behind 5583 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:42.401Z behind 4645 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:44.493Z behind 3322 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:44.801Z behind 1343 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:45.788Z behind 2260 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:45.852Z behind 3145 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:46.220Z behind 4656 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:46.273Z behind 2947 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:46.286Z behind 4187 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:46.455Z behind 1375 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:47.068Z behind 2479 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:47.268Z behind 1791 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:48.752Z behind 3416 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:48.768Z behind 2093 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: a late wake at 2026-11-29T16:10:48.836Z behind 3156 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:49.889Z dante-input pump: 5 more late wake(s) in this window not listed (obs#71)
+[300] 2026-11-29T16:10:49.981Z asrc-booking: source 'Dante soak' jumps=2 booked_ms=+21.330 owed_ms=-21.330 owed_before_ms=+0.000 err_ms=+21.679 target_ms=+0.000 ema_ms=+1.101 appended=1 frames=64 audio_ts_age_ms=+14.590 buffered_ms=38.312 actual_minus_intended_ms=+21.679 intended_minus_raw_ms=-0.334 raw_age_ms=-2.378 basis=stamp (obs#96)
+[300] 2026-11-29T16:10:50.766Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:10:55.800Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=151
+[300] 2026-11-29T16:10:59.890Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=444017 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=112516 underruns=6 overruns=0 delivered_frames=7201408 rx_holes=0 rx_written_late=0 late_blocks=197 rebootstraps=1 max_process_us=421 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=5360 wake_delay_peak_us=9271 tx_track=1 tx_played=7201280 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.5 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=25347 min_lead_us=-2048 late_to_mix=3 mixed_late=0
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:50.084Z behind 4510 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:50.420Z behind 4822 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:50.570Z behind 4625 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:50.737Z behind 4020 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:51.037Z behind 4666 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:51.078Z behind 5781 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:51.357Z behind 5406 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:51.437Z behind 4197 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:51.487Z behind 4989 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:51.818Z behind 3125 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:51.969Z behind 3270 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:52.217Z behind 1854 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:52.368Z behind 2520 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:52.402Z behind 2333 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:52.420Z behind 4802 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: a late wake at 2026-11-29T16:10:53.020Z behind 4958 us (within the margin) (obs#71)
+[200] 2026-11-29T16:10:59.890Z dante-input pump: 15 more late wake(s) in this window not listed (obs#71)
+[300] 2026-11-29T16:11:00.800Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:11:05.833Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=151
+[300] 2026-11-29T16:11:09.890Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=474016 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=120017 underruns=6 overruns=0 delivered_frames=7681408 rx_holes=0 rx_written_late=0 late_blocks=291 rebootstraps=1 max_process_us=731 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=3888 wake_delay_peak_us=9271 tx_track=1 tx_played=7681344 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.5 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=26705 min_lead_us=-1493 late_to_mix=3 mixed_late=0
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:03.466Z behind 1572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:03.636Z behind 5229 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:03.803Z behind 5218 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:03.950Z behind 1822 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:04.020Z behind 4885 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:04.036Z behind 3822 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:04.783Z behind 1510 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:04.950Z behind 1333 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:05.068Z behind 3666 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:05.100Z behind 2583 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:05.219Z behind 4302 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:05.284Z behind 1906 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:05.386Z behind 4312 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:05.700Z behind 2500 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:05.787Z behind 5239 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: a late wake at 2026-11-29T16:11:06.061Z behind 1593 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: 16 more late wake(s) in this window not listed (obs#71)
+[200] 2026-11-29T16:11:09.890Z dante-input pump: 20 late wake(s) left the pump's last 32 before they were read; their times are lost (obs#71)
+[300] 2026-11-29T16:11:10.866Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:11:14.514Z asrc-booking: source 'Dante soak' jumps=3 booked_ms=+21.200 owed_ms=-21.200 owed_before_ms=+0.000 err_ms=+21.673 target_ms=+0.000 ema_ms=+2.173 appended=1 frames=64 audio_ts_age_ms=+14.466 buffered_ms=38.146 actual_minus_intended_ms=+21.673 intended_minus_raw_ms=-0.348 raw_age_ms=-2.354 basis=stamp (obs#96)
+[200] 2026-11-29T16:11:15.372Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=0 missed=0 overruns=1 writes_after_send=0 max_process_us=1897 media=true block=128 margin=576 playout=803 offset=1267 cause=none behind_max_us=4489 oversleep_max_us=4494 drain_max_us=590 drain_max_datagrams=18 max_process_cpu_us=1810 pass_max_us=1914 pass_max_cpu_us=1825
+[300] 2026-11-29T16:11:15.866Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[200] 2026-11-29T16:11:16.555Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (704 frames, 14.667 ms in all; obs#53)
+[200] 2026-11-29T16:11:16.621Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=1 missed=5 overruns=0 writes_after_send=0 max_process_us=445 media=true block=128 margin=576 playout=803 offset=1267 cause=late behind_max_us=6125 oversleep_max_us=6133 drain_max_us=959 drain_max_datagrams=25 max_process_cpu_us=446 pass_max_us=975 pass_max_cpu_us=975
+[200] 2026-11-29T16:11:18.872Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=0 missed=0 overruns=1 writes_after_send=0 max_process_us=3387 media=true block=128 margin=576 playout=803 offset=1267 cause=none behind_max_us=4020 oversleep_max_us=4018 drain_max_us=58 drain_max_datagrams=16 max_process_cpu_us=3389 pass_max_us=3403 pass_max_cpu_us=3403
+[300] 2026-11-29T16:11:19.891Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=504020 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=127513 underruns=11 overruns=2 delivered_frames=8161472 rx_holes=0 rx_written_late=0 late_blocks=405 rebootstraps=2 max_process_us=3387 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=5951 wake_delay_peak_us=9271 tx_track=1 tx_played=8161408 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.5 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=25281 min_lead_us=-1059 late_to_mix=4 mixed_late=0
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:13.994Z behind 1500 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.083Z behind 1468 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.168Z behind 3937 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.201Z behind 3729 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.235Z behind 4187 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.352Z behind 3239 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.502Z behind 4489 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.505Z behind 1500 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.652Z behind 3260 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.702Z behind 4062 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:14.735Z behind 3697 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:15.304Z behind 2125 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:16.286Z behind 4552 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:16.320Z behind 4489 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:16.370Z behind 5125 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: a late wake at 2026-11-29T16:11:16.417Z behind 1864 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: 16 more late wake(s) in this window not listed (obs#71)
+[200] 2026-11-29T16:11:19.891Z dante-input pump: 30 late wake(s) left the pump's last 32 before they were read; their times are lost (obs#71)
+[300] 2026-11-29T16:11:20.900Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[200] 2026-11-29T16:11:22.372Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=0 missed=0 overruns=1 writes_after_send=0 max_process_us=2261 media=true block=128 margin=576 playout=803 offset=1267 cause=none behind_max_us=4572 oversleep_max_us=4572 drain_max_us=184 drain_max_datagrams=18 max_process_cpu_us=2263 pass_max_us=2290 pass_max_cpu_us=2290
+[300] 2026-11-29T16:11:25.933Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[200] 2026-11-29T16:11:26.674Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (1024 frames, 21.333 ms in all; obs#53)
+[200] 2026-11-29T16:11:27.122Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=1 missed=5 overruns=0 writes_after_send=0 max_process_us=39 media=true block=128 margin=576 playout=803 offset=1267 cause=late behind_max_us=6458 oversleep_max_us=6466 drain_max_us=999 drain_max_datagrams=25 max_process_cpu_us=51 pass_max_us=1047 pass_max_cpu_us=1047
+[300] 2026-11-29T16:11:29.892Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=534024 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=135008 underruns=16 overruns=3 delivered_frames=8641536 rx_holes=0 rx_written_late=0 late_blocks=453 rebootstraps=3 max_process_us=3387 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=3370 wake_delay_peak_us=9271 tx_track=1 tx_played=8641408 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.4 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=24498 min_lead_us=-1803 late_to_mix=4 mixed_late=0
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:20.421Z behind 1895 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:21.023Z behind 1541 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:21.286Z behind 4572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:21.342Z behind 1885 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:21.561Z behind 4552 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:23.029Z behind 1833 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:23.033Z behind 2291 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:23.049Z behind 3177 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:24.034Z behind 3447 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:24.051Z behind 1354 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:24.255Z behind 1354 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:24.453Z behind 5531 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:24.948Z behind 3635 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:25.220Z behind 2677 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:25.250Z behind 4354 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: a late wake at 2026-11-29T16:11:25.630Z behind 1958 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:29.892Z dante-input pump: 14 more late wake(s) in this window not listed (obs#71)
+[300] 2026-11-29T16:11:29.902Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:11:29.902Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:11:29.902Z audio-stall #1367: tick_gap_max_ms=26.7 callback_max_ms=0.3 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=5.4 sleep_over_max_ms=5.4 lock_wait_max_ms=0.0 out_pass_max_ms=0.3 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.3 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.1 order_max_ms=0.1 out_cb_name=''
+[300] 2026-11-29T16:11:29.902Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=30 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:11:29.902Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=44 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:11:30.182Z asrc: source 'Dante soak' estimated=6.00ppm applied=7.08ppm outer_bias=0.00ppm cumulative_correction=37.395ms/60s starved_blocks=0 (#803/#806/#960) level=6.8ms target=5.5ms integral=0.021ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=6.77ms (#1367) recover_ms=-5.5 (issue 1372) timecode=1 place_jumps=3 last_jump_ms=21.2 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:11:30.371Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180020 wake_delay_p50_us=650 wake_delay_p99_us=1400 wake_delay_p999_us=4900 wake_delay_max_us=7951 write_delay_p999_us=4900 write_delay_max_us=7962 network_latency_min_us=0 network_latency_p99_us=1840 network_latency_max_us=7691
+[300] 2026-11-29T16:11:30.869Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:11:30.966Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:11:31.705Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:11:31.871Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:11:36.000Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[200] 2026-11-29T16:11:37.290Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (1344 frames, 28.000 ms in all; obs#53)
+[200] 2026-11-29T16:11:37.372Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=1 missed=5 overruns=0 writes_after_send=0 max_process_us=182 media=true block=128 margin=576 playout=803 offset=1267 cause=late behind_max_us=6520 oversleep_max_us=6526 drain_max_us=171 drain_max_datagrams=25 max_process_cpu_us=184 pass_max_us=203 pass_max_cpu_us=203
+[300] 2026-11-29T16:11:39.893Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=564024 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=142504 underruns=21 overruns=3 delivered_frames=9121536 rx_holes=0 rx_written_late=0 late_blocks=479 rebootstraps=4 max_process_us=3387 obs_dropped=0 max_obs_us=803 wire_late=0 wake_delay_us=1600 wake_delay_peak_us=9271 tx_track=1 tx_played=9121472 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.5 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=26723 min_lead_us=-1778 late_to_mix=4 mixed_late=0
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:30.481Z behind 3614 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:30.664Z behind 2489 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:30.997Z behind 3708 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:31.095Z behind 5020 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:31.280Z behind 2187 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:31.607Z behind 2572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:32.701Z behind 3218 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:36.069Z behind 2468 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:36.099Z behind 5562 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:36.538Z behind 3187 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:37.183Z behind 1812 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:37.289Z behind 6520 us (re-bootstrapped: blocks lost) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:37.577Z behind 2145 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:37.719Z behind 1458 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:37.793Z behind 1760 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: a late wake at 2026-11-29T16:11:38.256Z behind 2114 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:39.893Z dante-input pump: 2 more late wake(s) in this window not listed (obs#71)
+[300] 2026-11-29T16:11:39.893Z dante-input pump: the last minute's latest wake 6458 us behind (obs#71)
+[300] 2026-11-29T16:11:41.033Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[200] 2026-11-29T16:11:45.621Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=0 missed=0 overruns=1 writes_after_send=0 max_process_us=1693 media=true block=128 margin=576 playout=803 offset=1267 cause=none behind_max_us=1802 oversleep_max_us=1807 drain_max_us=166 drain_max_datagrams=7 max_process_cpu_us=1694 pass_max_us=1728 pass_max_cpu_us=1728
+[300] 2026-11-29T16:11:46.033Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:11:49.893Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=594028 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=150004 underruns=21 overruns=4 delivered_frames=9601600 rx_holes=0 rx_written_late=0 late_blocks=490 rebootstraps=4 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=4429 wake_delay_peak_us=9271 tx_track=1 tx_played=9601536 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.5 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=24022 min_lead_us=1926 late_to_mix=4 mixed_late=0
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:40.057Z behind 1791 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:41.447Z behind 1604 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:44.571Z behind 1802 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:45.804Z behind 2166 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:46.262Z behind 1500 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:47.645Z behind 1854 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:47.658Z behind 1625 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:47.748Z behind 1447 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:47.900Z behind 2114 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:49.894Z dante-input pump: a late wake at 2026-11-29T16:11:49.510Z behind 3218 us (within the margin) (obs#71)
+[300] 2026-11-29T16:11:51.033Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[200] 2026-11-29T16:11:52.372Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=0 missed=0 overruns=1 writes_after_send=0 max_process_us=1747 media=true block=128 margin=576 playout=803 offset=1267 cause=none behind_max_us=4125 oversleep_max_us=4124 drain_max_us=79 drain_max_datagrams=15 max_process_cpu_us=1748 pass_max_us=1763 pass_max_cpu_us=1763
+[300] 2026-11-29T16:11:56.066Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:11:59.894Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=624032 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=157505 underruns=21 overruns=5 delivered_frames=10081664 rx_holes=0 rx_written_late=0 late_blocks=506 rebootstraps=4 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=2192 wake_delay_peak_us=9271 tx_track=1 tx_played=10081536 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.5 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=26352 min_lead_us=-400 late_to_mix=4 mixed_late=0
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:51.447Z behind 4125 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:51.590Z behind 1625 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:52.132Z behind 2677 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:52.814Z behind 2812 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:53.482Z behind 2979 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:53.629Z behind 2114 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:55.734Z behind 1468 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:55.758Z behind 2166 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:57.700Z behind 1520 us (within the margin) (obs#71)
+[200] 2026-11-29T16:11:59.894Z dante-input pump: a late wake at 2026-11-29T16:11:58.122Z behind 3385 us (within the margin) (obs#71)
+[300] 2026-11-29T16:12:01.066Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:12:06.100Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=151
+[300] 2026-11-29T16:12:09.895Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=654032 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=165005 underruns=21 overruns=5 delivered_frames=10561664 rx_holes=0 rx_written_late=0 late_blocks=506 rebootstraps=4 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1331 wake_delay_peak_us=9271 tx_track=1 tx_played=10561600 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.4 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21431 min_lead_us=2506 late_to_mix=4 mixed_late=0
+[300] 2026-11-29T16:12:11.133Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:12:16.166Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.10 lagged=0 total=151
+[300] 2026-11-29T16:12:19.895Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=684036 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=172506 underruns=21 overruns=5 delivered_frames=11041728 rx_holes=0 rx_written_late=0 late_blocks=506 rebootstraps=4 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1372 wake_delay_peak_us=9271 tx_track=1 tx_played=11041600 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.4 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21420 min_lead_us=2424 late_to_mix=4 mixed_late=0
+[300] 2026-11-29T16:12:21.031Z asrc-booking: source 'Dante soak' jumps=4 booked_ms=+21.336 owed_ms=-21.336 owed_before_ms=+0.000 err_ms=+21.831 target_ms=+0.000 ema_ms=+1.383 appended=1 frames=64 audio_ts_age_ms=+14.015 buffered_ms=37.917 actual_minus_intended_ms=+21.831 intended_minus_raw_ms=-0.336 raw_age_ms=-2.406 basis=stamp (obs#96)
+[300] 2026-11-29T16:12:21.166Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=150
+[300] 2026-11-29T16:12:26.200Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=151
+[400] 2026-11-29T16:12:27.139Z Audio timestamp for 'Dante soak' exceeded TS_SMOOTHING_THRESHOLD, diff=70011194 ns, expected 1306580112563, input 1306650123757
+[300] 2026-11-29T16:12:29.896Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=714036 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=180007 underruns=21 overruns=5 delivered_frames=11521728 rx_holes=0 rx_written_late=0 late_blocks=515 rebootstraps=4 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1337 wake_delay_peak_us=9271 tx_track=1 tx_played=11521664 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.4 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22016 min_lead_us=-1611 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:12:29.896Z dante-input pump: a late wake at 2026-11-29T16:12:20.036Z behind 5354 us (within the margin) (obs#71)
+[200] 2026-11-29T16:12:29.896Z dante-input pump: a late wake at 2026-11-29T16:12:21.810Z behind 2041 us (within the margin) (obs#71)
+[200] 2026-11-29T16:12:29.896Z dante-input pump: a late wake at 2026-11-29T16:12:23.167Z behind 4677 us (within the margin) (obs#71)
+[200] 2026-11-29T16:12:29.896Z dante-input pump: a late wake at 2026-11-29T16:12:26.056Z behind 1770 us (within the margin) (obs#71)
+[300] 2026-11-29T16:12:29.913Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:12:29.913Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:12:29.913Z audio-stall #1367: tick_gap_max_ms=26.7 callback_max_ms=0.2 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=6.1 sleep_over_max_ms=6.1 lock_wait_max_ms=0.0 out_pass_max_ms=0.1 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.1 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.1 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.1 order_max_ms=0.1 out_cb_name=''
+[300] 2026-11-29T16:12:29.913Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=24 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:12:29.913Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=44 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:12:30.185Z asrc: source 'Dante soak' estimated=6.00ppm applied=6.03ppm outer_bias=0.00ppm cumulative_correction=12.057ms/60s starved_blocks=0 (#803/#806/#960) level=-0.0ms target=0.0ms integral=0.031ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=-0.01ms (#1367) recover_ms=0.0 (issue 1372) timecode=1 place_jumps=4 last_jump_ms=21.3 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:12:30.621Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180752 wake_delay_p50_us=650 wake_delay_p99_us=1350 wake_delay_p999_us=2250 wake_delay_max_us=7958 write_delay_p999_us=2250 write_delay_max_us=7981 network_latency_min_us=463 network_latency_p99_us=720 network_latency_max_us=7091
+[300] 2026-11-29T16:12:30.875Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:12:31.233Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:12:31.889Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:12:32.122Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:12:36.233Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:12:39.897Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=744040 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=187507 underruns=21 overruns=5 delivered_frames=12001792 rx_holes=0 rx_written_late=0 late_blocks=515 rebootstraps=4 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1323 wake_delay_peak_us=9271 tx_track=1 tx_played=12001664 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.4 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21396 min_lead_us=2922 late_to_mix=5 mixed_late=0
+[300] 2026-11-29T16:12:39.897Z dante-input pump: the last minute's latest wake 6520 us behind (obs#71)
+[200] 2026-11-29T16:12:40.745Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (1664 frames, 34.667 ms in all; obs#53)
+[300] 2026-11-29T16:12:41.266Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.10 lagged=0 total=151
+[200] 2026-11-29T16:12:41.622Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=1 missed=5 overruns=0 writes_after_send=0 max_process_us=152 media=true block=128 margin=576 playout=803 offset=1267 cause=late behind_max_us=6489 oversleep_max_us=6490 drain_max_us=57 drain_max_datagrams=24 max_process_cpu_us=154 pass_max_us=203 pass_max_cpu_us=203
+[300] 2026-11-29T16:12:46.266Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=150
+[300] 2026-11-29T16:12:49.897Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=774040 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=195003 underruns=26 overruns=5 delivered_frames=12481792 rx_holes=0 rx_written_late=0 late_blocks=515 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1324 wake_delay_peak_us=9271 tx_track=1 tx_played=12481728 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21375 min_lead_us=2860 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:12:49.897Z dante-input pump: a late wake at 2026-11-29T16:12:40.745Z behind 6489 us (re-bootstrapped: blocks lost) (obs#71)
+[300] 2026-11-29T16:12:51.266Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.09 lagged=0 total=150
+[300] 2026-11-29T16:12:56.300Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.09 lagged=0 total=151
+[300] 2026-11-29T16:12:59.898Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=804044 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=202503 underruns=26 overruns=5 delivered_frames=12961856 rx_holes=0 rx_written_late=0 late_blocks=515 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1328 wake_delay_peak_us=9271 tx_track=1 tx_played=12961728 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21468 min_lead_us=2585 late_to_mix=5 mixed_late=0
+[300] 2026-11-29T16:13:01.300Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=150
+[300] 2026-11-29T16:13:06.333Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.09 lagged=0 total=151
+[300] 2026-11-29T16:13:09.899Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=834044 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=210004 underruns=26 overruns=5 delivered_frames=13441856 rx_holes=0 rx_written_late=0 late_blocks=515 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1324 wake_delay_peak_us=9271 tx_track=1 tx_played=13441792 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21403 min_lead_us=2974 late_to_mix=5 mixed_late=0
+[300] 2026-11-29T16:13:11.366Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:13:16.400Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:13:19.899Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=864048 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=217504 underruns=26 overruns=5 delivered_frames=13921920 rx_holes=0 rx_written_late=0 late_blocks=516 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1324 wake_delay_peak_us=9271 tx_track=1 tx_played=13921792 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21409 min_lead_us=2636 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:13:19.899Z dante-input pump: a late wake at 2026-11-29T16:13:17.159Z behind 1677 us (within the margin) (obs#71)
+[300] 2026-11-29T16:13:21.400Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:13:26.433Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=151
+[300] 2026-11-29T16:13:29.900Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=894048 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=225005 underruns=26 overruns=5 delivered_frames=14401920 rx_holes=0 rx_written_late=0 late_blocks=516 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1782 wake_delay_peak_us=9271 tx_track=1 tx_played=14401856 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22241 min_lead_us=2483 late_to_mix=5 mixed_late=0
+[300] 2026-11-29T16:13:29.923Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:13:29.924Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:13:29.924Z audio-stall #1367: tick_gap_max_ms=22.2 callback_max_ms=0.1 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=1.0 sleep_over_max_ms=1.0 lock_wait_max_ms=0.0 out_pass_max_ms=0.1 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.1 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+[300] 2026-11-29T16:13:29.924Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=23 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:13:29.924Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=43 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:13:30.186Z asrc: source 'Dante soak' estimated=6.00ppm applied=6.04ppm outer_bias=0.00ppm cumulative_correction=0.361ms/60s starved_blocks=0 (#803/#806/#960) level=0.0ms target=0.0ms integral=0.031ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=0.01ms (#1367) recover_ms=0.0 (issue 1372) timecode=1 place_jumps=4 last_jump_ms=21.3 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:13:30.871Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180752 wake_delay_p50_us=650 wake_delay_p99_us=1300 wake_delay_p999_us=1350 wake_delay_max_us=7933 write_delay_p999_us=1350 write_delay_max_us=7939 network_latency_min_us=588 network_latency_p99_us=680 network_latency_max_us=3022
+[300] 2026-11-29T16:13:31.125Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:13:31.466Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=151
+[300] 2026-11-29T16:13:32.066Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:13:32.372Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:13:36.466Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:13:39.901Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=924052 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=232505 underruns=26 overruns=5 delivered_frames=14881984 rx_holes=0 rx_written_late=0 late_blocks=516 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=2133 wake_delay_peak_us=9271 tx_track=1 tx_played=14881856 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21376 min_lead_us=2839 late_to_mix=5 mixed_late=0
+[300] 2026-11-29T16:13:39.901Z dante-input pump: the last minute's latest wake 6489 us behind (obs#71)
+[300] 2026-11-29T16:13:41.500Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:13:46.533Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=151
+[300] 2026-11-29T16:13:49.901Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=954052 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=240006 underruns=26 overruns=5 delivered_frames=15361984 rx_holes=0 rx_written_late=0 late_blocks=519 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1323 wake_delay_peak_us=9271 tx_track=1 tx_played=15361920 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21385 min_lead_us=2318 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:13:49.901Z dante-input pump: a late wake at 2026-11-29T16:13:41.400Z behind 1885 us (within the margin) (obs#71)
+[200] 2026-11-29T16:13:49.901Z dante-input pump: a late wake at 2026-11-29T16:13:42.776Z behind 1791 us (within the margin) (obs#71)
+[200] 2026-11-29T16:13:49.901Z dante-input pump: a late wake at 2026-11-29T16:13:47.072Z behind 1468 us (within the margin) (obs#71)
+[300] 2026-11-29T16:13:51.533Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=150
+[300] 2026-11-29T16:13:56.566Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:13:59.902Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=984056 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=247506 underruns=26 overruns=5 delivered_frames=15842048 rx_holes=0 rx_written_late=0 late_blocks=521 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1327 wake_delay_peak_us=9271 tx_track=1 tx_played=15841984 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21518 min_lead_us=2407 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:13:59.902Z dante-input pump: a late wake at 2026-11-29T16:13:52.962Z behind 2687 us (within the margin) (obs#71)
+[300] 2026-11-29T16:14:01.566Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:14:06.600Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=151
+[300] 2026-11-29T16:14:09.903Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1014060 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=255007 underruns=26 overruns=5 delivered_frames=16322112 rx_holes=0 rx_written_late=0 late_blocks=523 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1742 wake_delay_peak_us=9271 tx_track=1 tx_played=16321984 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21386 min_lead_us=2526 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:14:09.903Z dante-input pump: a late wake at 2026-11-29T16:14:01.680Z behind 2135 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:09.903Z dante-input pump: a late wake at 2026-11-29T16:14:02.813Z behind 1541 us (within the margin) (obs#71)
+[300] 2026-11-29T16:14:11.633Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:14:16.666Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:14:19.903Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1044061 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=262508 underruns=26 overruns=5 delivered_frames=16802112 rx_holes=0 rx_written_late=0 late_blocks=531 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=2096 wake_delay_peak_us=9271 tx_track=1 tx_played=16802048 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21709 min_lead_us=-224 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:14:19.903Z dante-input pump: a late wake at 2026-11-29T16:14:14.642Z behind 2656 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:19.903Z dante-input pump: a late wake at 2026-11-29T16:14:17.828Z behind 2458 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:19.903Z dante-input pump: a late wake at 2026-11-29T16:14:17.867Z behind 4010 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:19.904Z dante-input pump: a late wake at 2026-11-29T16:14:17.960Z behind 3843 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:19.904Z dante-input pump: a late wake at 2026-11-29T16:14:17.976Z behind 1687 us (within the margin) (obs#71)
+[300] 2026-11-29T16:14:21.700Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:14:26.700Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:14:29.904Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1074064 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=270008 underruns=26 overruns=5 delivered_frames=17282176 rx_holes=0 rx_written_late=0 late_blocks=532 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1340 wake_delay_peak_us=9271 tx_track=1 tx_played=17282048 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21761 min_lead_us=2248 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:14:29.904Z dante-input pump: a late wake at 2026-11-29T16:14:20.853Z behind 1531 us (within the margin) (obs#71)
+[300] 2026-11-29T16:14:29.934Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:14:29.934Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:14:29.934Z audio-stall #1367: tick_gap_max_ms=21.8 callback_max_ms=0.1 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=0.5 sleep_over_max_ms=0.5 lock_wait_max_ms=0.0 out_pass_max_ms=0.1 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.1 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+[300] 2026-11-29T16:14:29.934Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=24 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:14:29.934Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=42 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:14:30.187Z asrc: source 'Dante soak' estimated=6.00ppm applied=6.07ppm outer_bias=0.00ppm cumulative_correction=0.363ms/60s starved_blocks=0 (#803/#806/#960) level=0.0ms target=0.0ms integral=0.031ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=0.02ms (#1367) recover_ms=0.0 (issue 1372) timecode=1 place_jumps=4 last_jump_ms=21.3 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:14:30.872Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180004 wake_delay_p50_us=650 wake_delay_p99_us=1300 wake_delay_p999_us=1350 wake_delay_max_us=5217 write_delay_p999_us=1350 write_delay_max_us=5227 network_latency_min_us=248 network_latency_p99_us=680 network_latency_max_us=6076
+[300] 2026-11-29T16:14:31.375Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:14:31.733Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:14:32.249Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:14:32.621Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:14:36.766Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:14:39.905Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1104064 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=277509 underruns=26 overruns=5 delivered_frames=17762176 rx_holes=0 rx_written_late=0 late_blocks=532 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1152 wire_late=0 wake_delay_us=1329 wake_delay_peak_us=9271 tx_track=1 tx_played=17762112 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21388 min_lead_us=2487 late_to_mix=5 mixed_late=0
+[300] 2026-11-29T16:14:39.905Z dante-input pump: the last minute's latest wake 4010 us behind (obs#71)
+[300] 2026-11-29T16:14:41.800Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:14:46.800Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:14:49.905Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1134068 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=285009 underruns=26 overruns=5 delivered_frames=18242240 rx_holes=0 rx_written_late=0 late_blocks=542 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=2460 wake_delay_peak_us=9271 tx_track=1 tx_played=18242112 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22793 min_lead_us=504 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:14:49.905Z dante-input pump: a late wake at 2026-11-29T16:14:45.216Z behind 3989 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:49.905Z dante-input pump: a late wake at 2026-11-29T16:14:46.408Z behind 2197 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:49.905Z dante-input pump: a late wake at 2026-11-29T16:14:46.740Z behind 3239 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:49.905Z dante-input pump: a late wake at 2026-11-29T16:14:47.437Z behind 2239 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:49.905Z dante-input pump: a late wake at 2026-11-29T16:14:47.798Z behind 1645 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:49.905Z dante-input pump: a late wake at 2026-11-29T16:14:48.069Z behind 1750 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:49.905Z dante-input pump: a late wake at 2026-11-29T16:14:48.099Z behind 2447 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:49.905Z dante-input pump: a late wake at 2026-11-29T16:14:49.410Z behind 1510 us (within the margin) (obs#71)
+[300] 2026-11-29T16:14:51.833Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:14:56.833Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:14:59.906Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1164068 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=292510 underruns=26 overruns=5 delivered_frames=18722240 rx_holes=0 rx_written_late=0 late_blocks=560 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=6922 wake_delay_peak_us=9271 tx_track=1 tx_played=18722176 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=23292 min_lead_us=-635 late_to_mix=5 mixed_late=0
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:50.043Z behind 1729 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:50.518Z behind 2822 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:50.897Z behind 1479 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:51.875Z behind 1729 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:53.929Z behind 2302 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:54.664Z behind 3843 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:54.876Z behind 1968 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:54.942Z behind 5906 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:56.958Z behind 1593 us (within the margin) (obs#71)
+[200] 2026-11-29T16:14:59.906Z dante-input pump: a late wake at 2026-11-29T16:14:59.467Z behind 5697 us (within the margin) (obs#71)
+[300] 2026-11-29T16:15:01.833Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:15:06.025Z asrc-booking: source 'Dante soak' jumps=5 booked_ms=+21.337 owed_ms=-21.337 owed_before_ms=+0.000 err_ms=+21.365 target_ms=+0.000 ema_ms=+1.360 appended=1 frames=64 audio_ts_age_ms=+16.062 buffered_ms=36.458 actual_minus_intended_ms=+21.365 intended_minus_raw_ms=-0.338 raw_age_ms=+0.631 basis=stamp (obs#96)
+[300] 2026-11-29T16:15:06.833Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:15:09.907Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1194072 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=300010 underruns=26 overruns=5 delivered_frames=19202304 rx_holes=0 rx_written_late=0 late_blocks=619 rebootstraps=5 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=6589 wake_delay_peak_us=9271 tx_track=1 tx_played=19202176 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=23780 min_lead_us=-747 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.238Z behind 5802 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.306Z behind 2135 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.316Z behind 2593 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.615Z behind 1583 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.624Z behind 1375 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.660Z behind 1385 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.702Z behind 2041 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.877Z behind 2302 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.975Z behind 3833 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:05.981Z behind 2270 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:06.025Z behind 3031 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:06.259Z behind 3760 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:06.313Z behind 1843 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:06.322Z behind 1489 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:06.924Z behind 3781 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: a late wake at 2026-11-29T16:15:06.971Z behind 2229 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: 16 more late wake(s) in this window not listed (obs#71)
+[200] 2026-11-29T16:15:09.907Z dante-input pump: 4 late wake(s) left the pump's last 32 before they were read; their times are lost (obs#71)
+[300] 2026-11-29T16:15:11.866Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:15:16.866Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[200] 2026-11-29T16:15:19.870Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (1984 frames, 41.333 ms in all; obs#53)
+[300] 2026-11-29T16:15:19.908Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1224076 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=307506 underruns=31 overruns=5 delivered_frames=19682304 rx_holes=0 rx_written_late=0 late_blocks=653 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=4381 wake_delay_peak_us=9271 tx_track=1 tx_played=19682240 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=23476 min_lead_us=644 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:11.771Z behind 1625 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:11.819Z behind 1354 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:11.992Z behind 1479 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.048Z behind 4937 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.155Z behind 2604 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.236Z behind 2583 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.315Z behind 1645 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.340Z behind 1895 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.465Z behind 1552 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.495Z behind 2541 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.507Z behind 1395 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.629Z behind 1812 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.654Z behind 2000 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.681Z behind 1656 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.770Z behind 1989 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: a late wake at 2026-11-29T16:15:12.917Z behind 2135 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:19.908Z dante-input pump: 15 more late wake(s) in this window not listed (obs#71)
+[200] 2026-11-29T16:15:20.872Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=1 missed=5 overruns=0 writes_after_send=0 max_process_us=108 media=true block=128 margin=576 playout=803 offset=1267 cause=late behind_max_us=6531 oversleep_max_us=6540 drain_max_us=752 drain_max_datagrams=25 max_process_cpu_us=110 pass_max_us=764 pass_max_cpu_us=763
+[300] 2026-11-29T16:15:21.866Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:15:26.900Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:15:29.909Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1254076 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=315007 underruns=31 overruns=5 delivered_frames=20162368 rx_holes=0 rx_written_late=0 late_blocks=668 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=2390 wake_delay_peak_us=9271 tx_track=1 tx_played=20162304 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.3 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=24200 min_lead_us=2019 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:20.611Z behind 1333 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:20.723Z behind 1520 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:21.678Z behind 1666 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:21.730Z behind 2218 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:21.738Z behind 1750 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:22.186Z behind 1739 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:22.318Z behind 1583 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:26.923Z behind 1833 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:27.318Z behind 1510 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:27.654Z behind 2875 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:27.656Z behind 1479 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:28.185Z behind 3281 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:29.909Z dante-input pump: a late wake at 2026-11-29T16:15:28.442Z behind 1552 us (within the margin) (obs#71)
+[300] 2026-11-29T16:15:29.945Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:15:29.945Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:15:29.945Z audio-stall #1367: tick_gap_max_ms=24.2 callback_max_ms=1.1 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=2.9 sleep_over_max_ms=2.9 lock_wait_max_ms=0.0 out_pass_max_ms=0.1 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.1 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+[300] 2026-11-29T16:15:29.945Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=24 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:15:29.945Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=42 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:15:30.188Z asrc: source 'Dante soak' estimated=6.00ppm applied=6.25ppm outer_bias=0.00ppm cumulative_correction=21.693ms/60s starved_blocks=0 (#803/#806/#960) level=0.0ms target=0.0ms integral=0.036ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=0.05ms (#1367) recover_ms=0.0 (issue 1372) timecode=1 place_jumps=5 last_jump_ms=21.3 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:15:31.122Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180752 wake_delay_p50_us=650 wake_delay_p99_us=1350 wake_delay_p999_us=3350 wake_delay_max_us=7964 write_delay_p999_us=3350 write_delay_max_us=7974 network_latency_min_us=0 network_latency_p99_us=860 network_latency_max_us=7316
+[300] 2026-11-29T16:15:31.625Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:15:31.900Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:15:32.425Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:15:32.622Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:15:36.900Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:15:39.909Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1284080 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=322507 underruns=31 overruns=5 delivered_frames=20642432 rx_holes=0 rx_written_late=0 late_blocks=685 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=3727 wake_delay_peak_us=9271 tx_track=1 tx_played=20642368 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=24629 min_lead_us=873 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:15:39.909Z dante-input pump: a late wake at 2026-11-29T16:15:29.954Z behind 4135 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.909Z dante-input pump: a late wake at 2026-11-29T16:15:29.987Z behind 2885 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.909Z dante-input pump: a late wake at 2026-11-29T16:15:30.271Z behind 1510 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.910Z dante-input pump: a late wake at 2026-11-29T16:15:30.649Z behind 1708 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.910Z dante-input pump: a late wake at 2026-11-29T16:15:32.983Z behind 3958 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.910Z dante-input pump: a late wake at 2026-11-29T16:15:34.367Z behind 5354 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.910Z dante-input pump: a late wake at 2026-11-29T16:15:34.444Z behind 1468 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.910Z dante-input pump: a late wake at 2026-11-29T16:15:35.409Z behind 2229 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.910Z dante-input pump: a late wake at 2026-11-29T16:15:36.086Z behind 2031 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:39.910Z dante-input pump: a late wake at 2026-11-29T16:15:39.484Z behind 2510 us (within the margin) (obs#71)
+[300] 2026-11-29T16:15:39.910Z dante-input pump: the last minute's latest wake 6531 us behind (obs#71)
+[300] 2026-11-29T16:15:41.933Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:15:46.966Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:15:49.910Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1314084 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=330008 underruns=31 overruns=5 delivered_frames=21122496 rx_holes=0 rx_written_late=0 late_blocks=688 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=2122 wake_delay_peak_us=9271 tx_track=1 tx_played=21122368 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21714 min_lead_us=2837 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:15:49.910Z dante-input pump: a late wake at 2026-11-29T16:15:43.010Z behind 1572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:49.910Z dante-input pump: a late wake at 2026-11-29T16:15:46.389Z behind 2229 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:49.910Z dante-input pump: a late wake at 2026-11-29T16:15:49.113Z behind 1406 us (within the margin) (obs#71)
+[300] 2026-11-29T16:15:51.966Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:15:56.966Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:15:59.911Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1344084 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=337509 underruns=31 overruns=5 delivered_frames=21602496 rx_holes=0 rx_written_late=0 late_blocks=695 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=1321 wake_delay_peak_us=9271 tx_track=1 tx_played=21602432 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22126 min_lead_us=72 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:15:59.911Z dante-input pump: a late wake at 2026-11-29T16:15:53.662Z behind 2135 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:59.911Z dante-input pump: a late wake at 2026-11-29T16:15:54.031Z behind 1625 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:59.911Z dante-input pump: a late wake at 2026-11-29T16:15:54.413Z behind 5000 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:59.911Z dante-input pump: a late wake at 2026-11-29T16:15:54.497Z behind 2375 us (within the margin) (obs#71)
+[200] 2026-11-29T16:15:59.911Z dante-input pump: a late wake at 2026-11-29T16:15:56.035Z behind 1343 us (within the margin) (obs#71)
+[300] 2026-11-29T16:16:02.000Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:16:07.000Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:16:09.911Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1374088 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=345009 underruns=31 overruns=5 delivered_frames=22082560 rx_holes=0 rx_written_late=0 late_blocks=698 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=1592 wake_delay_peak_us=9271 tx_track=1 tx_played=22082432 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22725 min_lead_us=2556 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:16:09.912Z dante-input pump: a late wake at 2026-11-29T16:16:06.994Z behind 2468 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:09.912Z dante-input pump: a late wake at 2026-11-29T16:16:06.998Z behind 2343 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:09.912Z dante-input pump: a late wake at 2026-11-29T16:16:07.069Z behind 2010 us (within the margin) (obs#71)
+[300] 2026-11-29T16:16:12.033Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:16:17.066Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:16:19.912Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1404088 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=352510 underruns=31 overruns=5 delivered_frames=22562560 rx_holes=0 rx_written_late=0 late_blocks=703 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=1345 wake_delay_peak_us=9271 tx_track=1 tx_played=22562496 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21421 min_lead_us=-2020 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:16:19.912Z dante-input pump: a late wake at 2026-11-29T16:16:14.647Z behind 5822 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:19.912Z dante-input pump: a late wake at 2026-11-29T16:16:18.077Z behind 1572 us (within the margin) (obs#71)
+[300] 2026-11-29T16:16:22.066Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:16:27.066Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:16:29.913Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1434092 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=360010 underruns=31 overruns=5 delivered_frames=23042624 rx_holes=0 rx_written_late=0 late_blocks=705 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=1987 wake_delay_peak_us=9271 tx_track=1 tx_played=23042496 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21999 min_lead_us=2230 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:16:29.913Z dante-input pump: a late wake at 2026-11-29T16:16:25.091Z behind 1531 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:29.913Z dante-input pump: a late wake at 2026-11-29T16:16:27.095Z behind 1375 us (within the margin) (obs#71)
+[300] 2026-11-29T16:16:29.955Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:16:29.956Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:16:29.956Z audio-stall #1367: tick_gap_max_ms=24.6 callback_max_ms=0.1 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=3.4 sleep_over_max_ms=3.4 lock_wait_max_ms=0.0 out_pass_max_ms=0.1 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.0 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+[300] 2026-11-29T16:16:29.956Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=23 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:16:29.956Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=51 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:16:30.189Z asrc: source 'Dante soak' estimated=6.00ppm applied=6.16ppm outer_bias=0.00ppm cumulative_correction=0.370ms/60s starved_blocks=0 (#803/#806/#960) level=0.1ms target=0.0ms integral=0.037ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=0.06ms (#1367) recover_ms=0.0 (issue 1372) timecode=1 place_jumps=5 last_jump_ms=21.3 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:16:31.371Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180748 wake_delay_p50_us=650 wake_delay_p99_us=1350 wake_delay_p999_us=1750 wake_delay_max_us=7049 write_delay_p999_us=1750 write_delay_max_us=7062 network_latency_min_us=546 network_latency_p99_us=700 network_latency_max_us=7349
+[300] 2026-11-29T16:16:31.626Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:16:32.066Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:16:32.602Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:16:32.871Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:16:37.100Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:16:39.914Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1464092 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=367511 underruns=31 overruns=5 delivered_frames=23522624 rx_holes=0 rx_written_late=0 late_blocks=710 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=5398 wake_delay_peak_us=9271 tx_track=1 tx_played=23522560 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21406 min_lead_us=-807 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:16:39.914Z dante-input pump: a late wake at 2026-11-29T16:16:32.774Z behind 3906 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:39.914Z dante-input pump: a late wake at 2026-11-29T16:16:38.907Z behind 4520 us (within the margin) (obs#71)
+[300] 2026-11-29T16:16:39.914Z dante-input pump: the last minute's latest wake 5822 us behind (obs#71)
+[300] 2026-11-29T16:16:42.133Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:16:47.133Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[200] 2026-11-29T16:16:49.122Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=0 missed=0 overruns=1 writes_after_send=0 max_process_us=1476 media=true block=128 margin=576 playout=803 offset=1267 cause=none behind_max_us=1572 oversleep_max_us=1579 drain_max_us=79 drain_max_datagrams=8 max_process_cpu_us=1477 pass_max_us=1510 pass_max_cpu_us=1498
+[300] 2026-11-29T16:16:49.914Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1494096 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=375011 underruns=31 overruns=6 delivered_frames=24002688 rx_holes=0 rx_written_late=0 late_blocks=718 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=1451 wire_late=0 wake_delay_us=2652 wake_delay_peak_us=9271 tx_track=1 tx_played=24002560 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22435 min_lead_us=1427 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:16:49.914Z dante-input pump: a late wake at 2026-11-29T16:16:40.403Z behind 1468 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:49.914Z dante-input pump: a late wake at 2026-11-29T16:16:41.016Z behind 2697 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:49.914Z dante-input pump: a late wake at 2026-11-29T16:16:41.129Z behind 2354 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:49.914Z dante-input pump: a late wake at 2026-11-29T16:16:42.133Z behind 2343 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:49.914Z dante-input pump: a late wake at 2026-11-29T16:16:47.892Z behind 1593 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:49.914Z dante-input pump: a late wake at 2026-11-29T16:16:48.907Z behind 1572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:49.914Z dante-input pump: a late wake at 2026-11-29T16:16:49.152Z behind 1437 us (within the margin) (obs#71)
+[300] 2026-11-29T16:16:52.166Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:16:57.166Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.16 lagged=0 total=150
+[300] 2026-11-29T16:16:59.915Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1524096 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=382512 underruns=31 overruns=6 delivered_frames=24482688 rx_holes=0 rx_written_late=0 late_blocks=726 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=4251 wake_delay_peak_us=9271 tx_track=1 tx_played=24482624 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=24589 min_lead_us=728 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:16:59.915Z dante-input pump: a late wake at 2026-11-29T16:16:50.274Z behind 3520 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:59.915Z dante-input pump: a late wake at 2026-11-29T16:16:50.805Z behind 3708 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:59.915Z dante-input pump: a late wake at 2026-11-29T16:16:56.478Z behind 2052 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:59.915Z dante-input pump: a late wake at 2026-11-29T16:16:58.896Z behind 2614 us (within the margin) (obs#71)
+[200] 2026-11-29T16:16:59.915Z dante-input pump: a late wake at 2026-11-29T16:16:58.929Z behind 3041 us (within the margin) (obs#71)
+[300] 2026-11-29T16:17:02.200Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=151
+[300] 2026-11-29T16:17:07.200Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=150
+[300] 2026-11-29T16:17:09.916Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1554100 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=390012 underruns=31 overruns=6 delivered_frames=24962752 rx_holes=0 rx_written_late=0 late_blocks=739 rebootstraps=6 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=3242 wake_delay_peak_us=9271 tx_track=1 tx_played=24962688 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=23786 min_lead_us=-1084 late_to_mix=6 mixed_late=0
+[200] 2026-11-29T16:17:09.916Z dante-input pump: a late wake at 2026-11-29T16:17:00.358Z behind 2208 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:09.916Z dante-input pump: a late wake at 2026-11-29T16:17:01.345Z behind 4520 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:09.916Z dante-input pump: a late wake at 2026-11-29T16:17:02.183Z behind 4833 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:09.916Z dante-input pump: a late wake at 2026-11-29T16:17:02.497Z behind 1614 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:09.916Z dante-input pump: a late wake at 2026-11-29T16:17:02.719Z behind 1697 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:09.916Z dante-input pump: a late wake at 2026-11-29T16:17:04.564Z behind 3062 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:09.916Z dante-input pump: a late wake at 2026-11-29T16:17:08.768Z behind 1843 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:09.916Z dante-input pump: a late wake at 2026-11-29T16:17:09.430Z behind 2041 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:10.528Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (2368 frames, 49.333 ms in all; obs#53)
+[200] 2026-11-29T16:17:11.122Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=1 missed=6 overruns=0 writes_after_send=0 max_process_us=115 media=true block=128 margin=576 playout=803 offset=1267 cause=late behind_max_us=6770 oversleep_max_us=6775 drain_max_us=174 drain_max_datagrams=29 max_process_cpu_us=136 pass_max_us=274 pass_max_cpu_us=274
+[300] 2026-11-29T16:17:12.233Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.15 lagged=0 total=151
+[300] 2026-11-29T16:17:12.253Z asrc-booking: source 'Dante soak' jumps=6 booked_ms=+21.337 owed_ms=-21.337 owed_before_ms=+0.000 err_ms=+21.408 target_ms=+0.000 ema_ms=+1.287 appended=1 frames=64 audio_ts_age_ms=+14.997 buffered_ms=38.396 actual_minus_intended_ms=+21.408 intended_minus_raw_ms=-0.353 raw_age_ms=-2.343 basis=stamp (obs#96)
+[300] 2026-11-29T16:17:17.266Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.16 lagged=0 total=151
+[300] 2026-11-29T16:17:19.916Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1584104 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=397507 underruns=37 overruns=6 delivered_frames=25442816 rx_holes=0 rx_written_late=0 late_blocks=766 rebootstraps=7 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=1953 wake_delay_peak_us=9284 tx_track=1 tx_played=25442688 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22529 min_lead_us=-372 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:10.454Z behind 2864 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:10.526Z behind 6770 us (re-bootstrapped: blocks lost) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:10.778Z behind 2156 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:10.884Z behind 3208 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:11.217Z behind 1885 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:11.252Z behind 1864 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:11.258Z behind 2208 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:11.326Z behind 2406 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:11.378Z behind 2895 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:11.381Z behind 1833 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:11.410Z behind 1479 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:11.644Z behind 1979 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:12.638Z behind 5479 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:13.237Z behind 2625 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:13.403Z behind 2604 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: a late wake at 2026-11-29T16:17:13.515Z behind 1781 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:19.916Z dante-input pump: 4 more late wake(s) in this window not listed (obs#71)
+[300] 2026-11-29T16:17:22.266Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.15 lagged=0 total=150
+[300] 2026-11-29T16:17:27.300Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=151
+[300] 2026-11-29T16:17:29.917Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1614104 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=405008 underruns=37 overruns=6 delivered_frames=25922816 rx_holes=0 rx_written_late=0 late_blocks=779 rebootstraps=7 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=2702 wake_delay_peak_us=9284 tx_track=1 tx_played=25922752 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22360 min_lead_us=-816 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:21.045Z behind 1572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:21.352Z behind 1375 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:21.896Z behind 4604 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:22.353Z behind 1802 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:22.430Z behind 2135 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:22.789Z behind 1875 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:25.033Z behind 2781 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:27.357Z behind 1364 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:28.590Z behind 2375 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:29.917Z dante-input pump: a late wake at 2026-11-29T16:17:28.878Z behind 1479 us (within the margin) (obs#71)
+[300] 2026-11-29T16:17:29.966Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:17:29.966Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:17:29.966Z audio-stall #1367: tick_gap_max_ms=24.6 callback_max_ms=0.2 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=3.3 sleep_over_max_ms=3.3 lock_wait_max_ms=0.0 out_pass_max_ms=0.1 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.0 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.1 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+[300] 2026-11-29T16:17:29.966Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=27 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:17:29.966Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=50 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:17:30.190Z asrc: source 'Dante soak' estimated=6.00ppm applied=6.48ppm outer_bias=0.00ppm cumulative_correction=18.303ms/60s starved_blocks=0 (#803/#806/#960) level=3.8ms target=3.4ms integral=0.042ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=3.77ms (#1367) recover_ms=-3.4 (issue 1372) timecode=1 place_jumps=6 last_jump_ms=21.3 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:17:31.621Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180752 wake_delay_p50_us=650 wake_delay_p99_us=1350 wake_delay_p999_us=2550 wake_delay_max_us=9284 write_delay_p999_us=2650 write_delay_max_us=9295 network_latency_min_us=0 network_latency_p99_us=820 network_latency_max_us=8194
+[300] 2026-11-29T16:17:31.875Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:17:32.333Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:17:32.790Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:17:32.872Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:17:37.366Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:17:39.918Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1644108 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=412508 underruns=37 overruns=6 delivered_frames=26402880 rx_holes=0 rx_written_late=0 late_blocks=793 rebootstraps=7 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=7090 wake_delay_peak_us=9284 tx_track=1 tx_played=26402752 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22331 min_lead_us=-814 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:17:39.918Z dante-input pump: a late wake at 2026-11-29T16:17:30.432Z behind 2927 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:39.918Z dante-input pump: a late wake at 2026-11-29T16:17:32.991Z behind 2166 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:39.918Z dante-input pump: a late wake at 2026-11-29T16:17:36.572Z behind 5593 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:39.918Z dante-input pump: a late wake at 2026-11-29T16:17:37.440Z behind 2000 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:39.918Z dante-input pump: a late wake at 2026-11-29T16:17:38.818Z behind 2406 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:39.918Z dante-input pump: a late wake at 2026-11-29T16:17:39.389Z behind 1635 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:39.918Z dante-input pump: a late wake at 2026-11-29T16:17:39.513Z behind 5875 us (within the margin) (obs#71)
+[300] 2026-11-29T16:17:39.918Z dante-input pump: the last minute's latest wake 6770 us behind (obs#71)
+[300] 2026-11-29T16:17:42.366Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.11 lagged=0 total=150
+[300] 2026-11-29T16:17:47.400Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:17:49.918Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1674108 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=420009 underruns=37 overruns=6 delivered_frames=26882880 rx_holes=0 rx_written_late=0 late_blocks=800 rebootstraps=7 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=1417 wake_delay_peak_us=9284 tx_track=1 tx_played=26882816 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22079 min_lead_us=774 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:17:49.918Z dante-input pump: a late wake at 2026-11-29T16:17:40.626Z behind 2833 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:49.918Z dante-input pump: a late wake at 2026-11-29T16:17:41.137Z behind 4270 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:49.918Z dante-input pump: a late wake at 2026-11-29T16:17:43.825Z behind 2875 us (within the margin) (obs#71)
+[300] 2026-11-29T16:17:52.433Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:17:57.433Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:17:59.919Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1704112 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=427509 underruns=37 overruns=6 delivered_frames=27362944 rx_holes=0 rx_written_late=0 late_blocks=805 rebootstraps=7 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=2608 wake_delay_peak_us=9284 tx_track=1 tx_played=27362816 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=23991 min_lead_us=1009 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:17:59.919Z dante-input pump: a late wake at 2026-11-29T16:17:53.302Z behind 2729 us (within the margin) (obs#71)
+[200] 2026-11-29T16:17:59.919Z dante-input pump: a late wake at 2026-11-29T16:17:56.042Z behind 5322 us (within the margin) (obs#71)
+[300] 2026-11-29T16:18:02.433Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[200] 2026-11-29T16:18:05.667Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (2688 frames, 56.000 ms in all; obs#53)
+[200] 2026-11-29T16:18:05.825Z dante-input timing: the device skipped blocks; 1 gap(s) filled with silence so OBS's timeline stays contiguous (3008 frames, 62.667 ms in all; obs#53)
+[200] 2026-11-29T16:18:05.872Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=2 missed=10 overruns=0 writes_after_send=0 max_process_us=38 media=true block=128 margin=576 playout=803 offset=1267 cause=late behind_max_us=6500 oversleep_max_us=6500 drain_max_us=1118 drain_max_datagrams=25 max_process_cpu_us=39 pass_max_us=1134 pass_max_cpu_us=1128
+[300] 2026-11-29T16:18:07.466Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.14 lagged=0 total=151
+[300] 2026-11-29T16:18:09.920Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1734112 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=435000 underruns=47 overruns=6 delivered_frames=27842944 rx_holes=0 rx_written_late=0 late_blocks=813 rebootstraps=9 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=1376 wake_delay_peak_us=9284 tx_track=1 tx_played=27842880 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22335 min_lead_us=1119 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:18:09.920Z dante-input pump: a late wake at 2026-11-29T16:18:01.450Z behind 1520 us (within the margin) (obs#71)
+[200] 2026-11-29T16:18:09.920Z dante-input pump: a late wake at 2026-11-29T16:18:01.688Z behind 1572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:18:09.920Z dante-input pump: a late wake at 2026-11-29T16:18:02.123Z behind 1927 us (within the margin) (obs#71)
+[200] 2026-11-29T16:18:09.920Z dante-input pump: a late wake at 2026-11-29T16:18:03.447Z behind 1885 us (within the margin) (obs#71)
+[200] 2026-11-29T16:18:09.920Z dante-input pump: a late wake at 2026-11-29T16:18:03.804Z behind 1572 us (within the margin) (obs#71)
+[200] 2026-11-29T16:18:09.920Z dante-input pump: a late wake at 2026-11-29T16:18:04.519Z behind 5302 us (within the margin) (obs#71)
+[200] 2026-11-29T16:18:09.920Z dante-input pump: a late wake at 2026-11-29T16:18:05.667Z behind 6500 us (re-bootstrapped: blocks lost) (obs#71)
+[200] 2026-11-29T16:18:09.920Z dante-input pump: a late wake at 2026-11-29T16:18:05.824Z behind 6395 us (re-bootstrapped: blocks lost) (obs#71)
+[300] 2026-11-29T16:18:12.500Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:18:17.533Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=151
+[300] 2026-11-29T16:18:19.920Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1764116 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=442500 underruns=47 overruns=6 delivered_frames=28323008 rx_holes=0 rx_written_late=0 late_blocks=813 rebootstraps=9 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=1722 wake_delay_peak_us=9284 tx_track=1 tx_played=28322944 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21395 min_lead_us=2842 late_to_mix=7 mixed_late=0
+[300] 2026-11-29T16:18:22.533Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.13 lagged=0 total=150
+[300] 2026-11-29T16:18:27.566Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:18:29.921Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1794116 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=450001 underruns=47 overruns=7 delivered_frames=28803008 rx_holes=0 rx_written_late=0 late_blocks=814 rebootstraps=9 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=1735 wake_delay_peak_us=9284 tx_track=1 tx_played=28802944 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21377 min_lead_us=2257 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:18:29.921Z dante-input pump: a late wake at 2026-11-29T16:18:28.498Z behind 1593 us (within the margin) (obs#71)
+[300] 2026-11-29T16:18:29.977Z audio-telemetry #800: total_buffering=0 ms (ticks=0/45) buffering_source=-
+[300] 2026-11-29T16:18:29.977Z audio-telemetry #800 mix: frozen=1 mixed_late=0
+[300] 2026-11-29T16:18:29.977Z audio-stall #1367: tick_gap_max_ms=24.0 callback_max_ms=0.3 ticks=2813 ticks_over=0 tick_ms=21.3 wake_late_max_ms=3.6 sleep_over_max_ms=3.6 lock_wait_max_ms=0.0 out_pass_max_ms=0.1 tail_max_ms=0.0 late_slept=1 late_prev_busy_ms=0.1 late_prev_mix_ms=0.1 late_prev_pass_ms=0.0 late_prev_lock_ms=0.0 late_prev_tail_ms=0.0 out_cb_max_ms=0.1 out_cb_mix=0 out_cb_kind=unlisted out_cb_fn=0x7d1c77a559d0 out_cb_param=0x0 mixes_wait_max_ms=0.0 order_max_ms=0.0 out_cb_name=''
+[300] 2026-11-29T16:18:29.977Z audio-telemetry #800 'Dante soak': ts_lag_ms=21 buffered_ms=24 pending=0 timing_adjust_ms=0 mixed_late=0
+[300] 2026-11-29T16:18:29.977Z audio-telemetry #800 'soak tone': ts_lag_ms=21 buffered_ms=50 pending=0 timing_adjust_ms=0 mixed_late=0
+[200] 2026-11-29T16:18:30.122Z dante-input dlink:  WARN dstack::stream::watch: engine pump lost or overran blocks this second device="obs-ci" rebootstraps=0 missed=0 overruns=1 writes_after_send=0 max_process_us=1498 media=true block=128 margin=576 playout=803 offset=1267 cause=none behind_max_us=520 oversleep_max_us=524 drain_max_us=28 drain_max_datagrams=6 max_process_cpu_us=1499 pass_max_us=1514 pass_max_cpu_us=1514
+[300] 2026-11-29T16:18:30.191Z asrc: source 'Dante soak' estimated=6.00ppm applied=6.24ppm outer_bias=0.00ppm cumulative_correction=3.772ms/60s starved_blocks=0 (#803/#806/#960) level=0.1ms target=0.0ms integral=0.043ppm (#1335) steps=0 last_step_ms=0.0 restore=0 (#1335) level_avg=0.10ms (#1367) recover_ms=0.0 (issue 1372) timecode=1 place_jumps=6 last_jump_ms=21.3 (issue 1367) basis=stamp (issue 1425)
+[300] 2026-11-29T16:18:31.872Z dante-input dlink:  INFO dstack::media::late: RX flow timing in the last minute: the RX thread's wake delay and the measured network latency device=ci-peer source=10.99.0.1:29896 slot=0 packets=180752 wake_delay_p50_us=650 wake_delay_p99_us=1350 wake_delay_p999_us=1600 wake_delay_max_us=7951 write_delay_p999_us=1600 write_delay_max_us=7960 network_latency_min_us=0 network_latency_p99_us=700 network_latency_max_us=7405
+[300] 2026-11-29T16:18:31.875Z dante-input dlink:  INFO dstack::subscribe::directory: ARC directory reads in a minute reads=0 failed=0 no_reply=0 refused=0 malformed=0 socket=0 requests=1 not_listed=0 unknown_device=0
+[300] 2026-11-29T16:18:32.600Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:18:32.961Z dante-input dlink:  INFO dstack::subscribe::instance: a channel record read by a direct instance query
+[300] 2026-11-29T16:18:33.121Z dante-input dlink:  INFO dstack::subscribe::directory::flows: a transmitter's TX flows read through its ARC peer=1 op=0x2600 flows=1 multicast=0 unread=0 requests=1 ms=0
+[300] 2026-11-29T16:18:37.600Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=150
+[300] 2026-11-29T16:18:39.922Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1824120 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=457502 underruns=47 overruns=7 delivered_frames=29283072 rx_holes=0 rx_written_late=0 late_blocks=817 rebootstraps=9 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=1708 wake_delay_peak_us=9284 tx_track=1 tx_played=29283008 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=22169 min_lead_us=2693 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:18:39.922Z dante-input pump: a late wake at 2026-11-29T16:18:33.134Z behind 3031 us (within the margin) (obs#71)
+[200] 2026-11-29T16:18:39.922Z dante-input pump: a late wake at 2026-11-29T16:18:34.997Z behind 2260 us (within the margin) (obs#71)
+[300] 2026-11-29T16:18:39.922Z dante-input pump: the last minute's latest wake 6500 us behind (obs#71)
+[300] 2026-11-29T16:18:42.633Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:18:47.666Z program-render-audit: render_fps=30.0 target_fps=30.0 avg_frame_ms=0.12 lagged=0 total=151
+[300] 2026-11-29T16:18:49.923Z dante-input status: clock=media holdover=0 gm=none polls=0 re_anchors=0 rx_packets=1854124 rx_loss=0 rx_gaps=0 rx_late=0 socket_drops=0 blocks=465002 underruns=47 overruns=7 delivered_frames=29763136 rx_holes=0 rx_written_late=0 late_blocks=818 rebootstraps=9 max_process_us=3387 obs_dropped=0 max_obs_us=2658 wire_late=0 wake_delay_us=1352 wake_delay_peak_us=9284 tx_track=1 tx_played=29763008 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=6.2 tx_priming=0 rx_reordered=0 start_holes=2944 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=21893 min_lead_us=2255 late_to_mix=7 mixed_late=0
+[200] 2026-11-29T16:18:49.923Z dante-input pump: a late wake at 2026-11-29T16:18:41.379Z behind 1531 us (within the margin) (obs#71)
+OK: a status line after the window
+OK: soak: tx_underruns= did not rise (0 then 0)
+OK: soak: tx_recentres= did not rise (0 then 0)
+OK: soak: tx_resyncs= did not rise (0 then 0)
+OK: soak: rx_holes= did not rise (0 then 0)
+OK: soak: rx_loss= did not rise (0 then 0)
+OK: soak: rx_gaps= did not rise (0 then 0)
+FAIL: soak: underruns= did not rise (0 then 47)
+OK: soak: play_at_steps= did not rise (0 then 0)
+OK: soak: stamp_jumps= did not rise (0 then 0)
+OK: soak: gaps_unfilled= did not rise (0 then 0)
+OK: the status line carries the TX writer's cadence
+soak: TX writer: tx_late_pushes 0 then 0, the largest push gap 26723 us
+OK: soak: play_at_max_dev_us 0 under 1000
+OK: the status line carries the deviation and tx_ppm
+OK: soak: tx_ppm's last-minute median 6.2 within ±(skew + 2) = ±8.0
+OK: soak: the peer's tone_gaps did not rise (0 then 0)
+FAIL: soak: the peer's own_skips did not rise (0 then 10; a peer or runner stall, dstack#358)
+OK: soak: the peer's RX still locked at the end
+OK: soak: the peer ran through the window (blocks 14251 then 464950)
+OK: soak: the peer's play_at_ppm 6.00 within the skew 6.0 ± 2
+[400] 2026-11-29T16:18:49.986Z source 'soak tone' destroyed
+[300] 2026-11-29T16:18:49.986Z dante-input source: destroyed (0 source(s) left)
+[400] 2026-11-29T16:18:49.986Z source 'Dante soak' destroyed
+[300] 2026-11-29T16:18:50.052Z dante-input stop: TX untapped OBS mix 0
+[300] 2026-11-29T16:18:50.054Z dante-input dlink:  INFO dstack::host::signals: the device's stop was asked
+[300] 2026-11-29T16:18:50.054Z dante-input dlink:  INFO dstack::media::rx::publish: RX flow destinations changed generation=2 count=0 pairs=[]
+[300] 2026-11-29T16:18:50.054Z dante-input dlink:  INFO dstack::daemon::media: RX flow stop sent device=ci-peer to=10.99.0.1:4456 peer=1
+[300] 2026-11-29T16:18:50.054Z dante-input dlink:  INFO dstack::daemon::media: RX flows stopped at their transmitters flows=1 answered=true
+[300] 2026-11-29T16:18:50.088Z dante-input dlink:  INFO dstack::host: mDNS records withdrawn (goodbyes sent)
+[300] 2026-11-29T16:18:50.338Z dante-input stop: device stopped (Done)
+[300] 2026-11-29T16:18:50.338Z dante-input stop: module unloaded
+[300] 2026-11-29T16:18:50.338Z Freeing OBS context data
+[400] 2026-11-29T16:18:50.338Z canvas 'Main' (6c69626f-6273-4c00-9d88-c5136d61696e) destroyed
+[300] 2026-11-29T16:18:50.338Z stall-probe: 0 slow records, 0 dropped (queue full), 0 not logged (over 20 lines/s) since start
+OK: the module unloads
+soak: 2 failure(s)
