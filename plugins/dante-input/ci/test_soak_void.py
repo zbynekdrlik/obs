@@ -162,6 +162,17 @@ class Void(unittest.TestCase):
         void, why = judge(self.main, "main", peer=peer, soak=soak)
         self.assertTrue(void, why)
 
+    def test_a_long_break_on_one_channel_is_not_hidden_by_the_other_channel_s_short_one(self):
+        peer = self.main["peer"] + [
+            # reported together, 30 us apart: a merge by time would judge only the first's 50 ms
+            self.brk("2026-11-29T16:10:17.450000", 50.0, 1),
+            self.brk("2026-11-29T16:10:17.450030", 2000.0, 2),
+        ]
+        soak = with_fails(self.main["soak"], ["FAIL: soak: the peer's tone_gaps did not rise (0 then 2)"])
+        void, why = judge(self.main, "main", peer=peer, soak=soak)
+        self.assertFalse(void)
+        self.assertIn("2000.00 ms, longer than a re-bootstrap explains", why)
+
     def test_a_long_break_beside_a_re_bootstrap_stands(self):
         # a 1 s silence starting 100 ms after the 16:10:17.339 re-bootstrap: a dropout of its own
         peer = self.main["peer"] + [self.brk("2026-11-29T16:10:18.439000", 1000.0)]

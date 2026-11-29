@@ -330,11 +330,15 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     # re-bootstrap (ours, or the peer's, each already required to have runner evidence) or, for a
     # 2-sample `misplaced` one, the peer's own pump skip; and tone_gaps may rise by at most the
     # breaks the peer logged.
-    brks = sv.breaks(peer_lines, from_ms, to_ms, with_kind=True)
-    # tone_gaps sums the peer's RX channels; each channel logs its own break line
-    lines_in = sum(
-        1 for line in peer_lines for m in [sv.BREAK.search(line)] if m and from_ms <= sv.utc_ms(m.group(1)) <= to_ms
-    )
+    # every channel's own break line (tone_gaps sums the peer's RX channels): judged one by one,
+    # never merged, so a long break on one channel is not hidden behind the other's short one
+    brks = [
+        (sv.utc_ms(m.group(1)), float(m.group(3)), m.group(4))
+        for line in peer_lines
+        for m in [sv.BREAK.search(line)]
+        if m and from_ms <= sv.utc_ms(m.group(1)) <= to_ms
+    ]
+    lines_in = len(brks)
     if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > lines_in:
         b, a = risen["tone_gaps"]
         problems.append(f"tone_gaps rose {a - b}, the peer logged {lines_in} channel tone break line(s)")
