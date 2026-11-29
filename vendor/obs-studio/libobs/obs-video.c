@@ -28,6 +28,7 @@
 
 #include "obs.h"
 #include "obs-internal.h"
+#include "obs-stall-probe.h"
 #include <string.h> /* obs#30: the tick audit's strrchr and strcmp */
 #if !defined(_WIN32)
 #include <dlfcn.h> /* obs#30: the tick audit names a tick callback by its symbol */
@@ -1154,6 +1155,13 @@ static uint64_t genlock_next_deadline(uint64_t cur_time, uint64_t interval_ns)
 
 /* ---- end genlock --------------------------------------------------------- */
 
+#if defined(__linux__)
+/* obs#110: video_sleep's wake-up lateness and lag count for the graphics loop's stall-probe
+ * record (graphics thread only). */
+static uint64_t stall_probe_wake_late_ns;
+static int stall_probe_sleep_count;
+#endif
+
 static inline void video_sleep(struct obs_core_video *video, uint64_t *p_time, uint64_t interval_ns)
 {
 	struct obs_vframe_info vframe_info;
@@ -1169,6 +1177,11 @@ static inline void video_sleep(struct obs_core_video *video, uint64_t *p_time, u
 #endif
 	const bool slept = os_sleepto_ns(t);
 #if defined(__linux__) && !defined(_WIN32)
+	/* obs#110: how late the sleep woke against its deadline (graphics thread only). */
+	{
+		const uint64_t woke = os_gettime_ns();
+		stall_probe_wake_late_ns = woke > t ? woke - t : 0;
+	}
 	genlock_tick_pin_sleep_end(tick_pinned);
 #endif
 
@@ -1186,6 +1199,9 @@ static inline void video_sleep(struct obs_core_video *video, uint64_t *p_time, u
 
 	video->total_frames += count;
 	video->lagged_frames += count - 1;
+#if defined(__linux__)
+	stall_probe_sleep_count = count;
+#endif
 
 	vframe_info.timestamp = cur_time;
 	vframe_info.count = count;
@@ -1490,6 +1506,16 @@ static inline bool stop_requested(void)
 
 bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 {
+#if defined(__linux__)
+	/* obs#110: the whole iteration as one stall-probe span (one thread getrusage + clock reads
+	 * between the phases); a slow or lagged iteration hands its phases to the probe thread. */
+	struct sp_span sp_span;
+	sp_span_begin(&sp_span);
+	uint64_t sp_mark[8];
+#define SP_MARK(i) (sp_mark[i] = os_gettime_ns())
+#else
+#define SP_MARK(i) ((void)0)
+#endif
 	uint64_t frame_start = os_gettime_ns();
 	uint64_t frame_time_ns;
 
@@ -1507,9 +1533,11 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	gs_begin_frame();
 	gs_leave_context();
 
+	SP_MARK(0);
 	profile_start(tick_sources_name);
 	context->last_time = tick_sources(obs->video.video_time, context->last_time);
 	profile_end(tick_sources_name);
+	SP_MARK(1);
 
 #ifdef _WIN32
 	MSG msg;
@@ -1523,6 +1551,7 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	profile_start(output_frame_name);
 	output_frames();
 	profile_end(output_frame_name);
+	SP_MARK(2);
 
 #if defined(__linux__)
 	/* camera-box #1152 M2: hand the freshly-composited Program to the DRM-lease HDMI output
@@ -1531,11 +1560,13 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	 * monitoring displays' own render cost. */
 	obs_drm_output_on_frame();
 #endif
+	SP_MARK(3);
 
 	profile_start(render_displays_name);
 	render_displays();
 	profile_end(render_displays_name);
 	source_profiler_render_end();
+	SP_MARK(4);
 
 	execute_graphics_tasks();
 
@@ -1552,7 +1583,32 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 
 	profile_reenable_thread();
 
+	SP_MARK(5);
 	video_sleep(&obs->video, &obs->video.video_time, context->interval);
+	SP_MARK(6);
+
+#if defined(__linux__)
+	{
+		const uint64_t bar = obs_stall_probe_bar();
+		const uint64_t work = sp_mark[5] - sp_span.t0;
+		/* bar == UINT64_MAX: the probe is stopped or not armed yet, nothing is submitted */
+		if (bar != UINT64_MAX && (work >= bar || stall_probe_wake_late_ns >= bar || stall_probe_sleep_count > 1)) {
+			struct sp_record rec = {0};
+			rec.kind = SP_KIND_GRAPHICS;
+			rec.phase_ns[SP_GR_BEGIN] = sp_mark[0] - sp_span.t0;
+			rec.phase_ns[SP_GR_TICK] = sp_mark[1] - sp_mark[0];
+			rec.phase_ns[SP_GR_OUTPUT] = sp_mark[2] - sp_mark[1];
+			rec.phase_ns[SP_GR_DRM] = sp_mark[3] - sp_mark[2];
+			rec.phase_ns[SP_GR_DISPLAYS] = sp_mark[4] - sp_mark[3];
+			rec.phase_ns[SP_GR_TASKS] = sp_mark[5] - sp_mark[4];
+			rec.phase_ns[SP_GR_SLEEP] = sp_mark[6] - sp_mark[5];
+			rec.phase_ns[SP_GR_WAKE_LATE] = stall_probe_wake_late_ns;
+			rec.value[0] = stall_probe_sleep_count > 1 ? (uint64_t)(stall_probe_sleep_count - 1) : 0;
+			obs_stall_probe_submit(&rec, &sp_span, sp_mark[6]);
+		}
+	}
+#endif
+#undef SP_MARK
 
 	context->frame_time_total_ns += frame_time_ns;
 	context->fps_total_ns += (obs->video.video_time - context->last_time);

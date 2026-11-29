@@ -933,6 +933,22 @@ jobs:
           export LD_LIBRARY_PATH="$(dirname "$libobs")"
           xvfb-run -a build/deferred-update-test "$data/"
 
+      # obs#110 (camera-box#1553, strih-pp 28.11.2026: 'CG-obs' stalled ~100 ms twice and the log could
+      # not say where): the stall probe hands a slow receive / async_tick / graphics loop / video output
+      # span's phases and thread rusage to a helper thread that logs them with PSI / vmstat deltas.
+      - name: Test libobs's stall probe says where a slow frame went (obs#110)
+        working-directory: tests/stall-probe
+        run: |
+          set -euo pipefail
+          libobs="$(find "$GITHUB_WORKSPACE/obs-sdk" -name 'libobs.so*' -type f -print -quit)"
+          if [ -z "$libobs" ]; then echo "ERROR: no libobs.so in obs-sdk"; exit 1; fi
+          data="$GITHUB_WORKSPACE/obs-sdk/share/obs/libobs"
+          if [ ! -f "$data/default.effect" ]; then echo "ERROR: no libobs effects in $data"; exit 1; fi
+          cmake -B build -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/obs-sdk" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build
+          export LD_LIBRARY_PATH="$(dirname "$libobs")"
+          xvfb-run -a build/stall-probe-test "$data/"
+
       # camera-box issue 1495 (stream-snv 9.11.2026): the A/V-sync dock let go of a removed `mbc`
       # neither at its 5 s lookup nor at the removal, so it was never destroyed and CreateInput refused
       # the name until OBS restarted. The dock's hold (camera-box-measure-hold.hpp) through real libobs.

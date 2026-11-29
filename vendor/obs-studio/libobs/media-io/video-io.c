@@ -26,6 +26,7 @@
 
 #include "format-conversion.h"
 #include "video-io.h"
+#include "../obs-stall-probe.h"
 #include "video-frame.h"
 #include "video-scaler.h"
 
@@ -139,7 +140,20 @@ static inline bool video_output_cur_frame(struct video_output *video)
 
 	/* -------------------------------- */
 
+#if defined(__linux__)
+	/* obs#110: the raw callbacks of this frame (outputs' raw_video: NDI, the JPEG XS hand-off, encoders'
+	 * raw input) as one stall-probe span, the slowest one by its function. Clock reads per callback;
+	 * the record is pushed after input_mutex is released. */
+	struct sp_span sp_span;
+	sp_span_begin(&sp_span);
+	uint64_t sp_slowest_ns = 0;
+	uintptr_t sp_slowest_fn = 0;
+	uint64_t sp_callbacks = 0;
+#endif
 	pthread_mutex_lock(&video->input_mutex);
+#if defined(__linux__)
+	const uint64_t sp_cb_start = os_gettime_ns();
+#endif
 
 	for (size_t i = 0; i < video->inputs.num; i++) {
 		struct video_input *input = video->inputs.array + i;
@@ -155,11 +169,38 @@ static inline bool video_output_cur_frame(struct video_output *video)
 		if (skip)
 			continue;
 
-		if (scale_video_output(input, &frame))
+		if (scale_video_output(input, &frame)) {
+#if defined(__linux__)
+			const uint64_t sp_c0 = os_gettime_ns();
+#endif
 			input->callback(input->param, &frame);
+#if defined(__linux__)
+			const uint64_t sp_took = os_gettime_ns() - sp_c0;
+			sp_callbacks++;
+			if (sp_took > sp_slowest_ns) {
+				sp_slowest_ns = sp_took;
+				sp_slowest_fn = (uintptr_t)input->callback;
+			}
+#endif
+		}
 	}
 
+#if defined(__linux__)
+	const uint64_t sp_cb_end = os_gettime_ns();
+#endif
 	pthread_mutex_unlock(&video->input_mutex);
+
+#if defined(__linux__)
+	if (sp_cb_end - sp_span.t0 >= obs_stall_probe_bar()) {
+		struct sp_record rec = {0};
+		rec.kind = SP_KIND_VIDEO_OUT;
+		rec.phase_ns[SP_VO_CALLBACKS] = sp_cb_end - sp_cb_start;
+		rec.phase_ns[SP_VO_SLOWEST] = sp_slowest_ns;
+		rec.value[0] = sp_callbacks;
+		rec.value[1] = (uint64_t)sp_slowest_fn;
+		obs_stall_probe_submit(&rec, &sp_span, sp_cb_end);
+	}
+#endif
 
 	/* -------------------------------- */
 
