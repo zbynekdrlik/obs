@@ -22,6 +22,7 @@
 #include <dialogs/OBSPermissions.hpp>
 #endif
 #include <utility/BaseLexer.hpp>
+#include <utility/cb-log-stdout.hpp>
 #include <utility/OBSTranslator.hpp>
 #include <utility/platform.hpp>
 
@@ -122,6 +123,10 @@ static void LogString(fstream &logFile, const char *timeString, char *str, int l
 
 	logfile_mutex.lock();
 	logFile << msg << endl;
+	/* obs#115: a write the stream could not complete (endl flushes each line) puts the log back on
+	 * stdout (do_log reads file_ok). */
+	if (!logFile.good())
+		cb_log_stdout::file_ok.store(false);
 	logfile_mutex.unlock();
 
 	QMetaObject::invokeMethod(App(), "addLogLine", Qt::QueuedConnection, Q_ARG(int, log_level),
@@ -237,11 +242,26 @@ static void do_log(int log_level, const char *msg, va_list args, void *param)
 
 	if (log_level <= LOG_INFO || log_verbose) {
 #if !defined(_WIN32) && !defined(_DEBUG)
-		def_log_handler(log_level, msg, args2, nullptr);
+		/* obs#115: --quiet-stdout-after-log-open (off by default: the path below is unchanged). */
+		const bool quiet_stdout = cb_log_stdout::quiet_after_open.load();
+		if (!quiet_stdout)
+			def_log_handler(log_level, msg, args2, nullptr);
 #endif
 		if (!too_many_repeated_entries(logFile, msg, str)) {
 			LogStringChunk(logFile, str, log_level);
 		}
+#if !defined(_WIN32) && !defined(_DEBUG)
+		if (quiet_stdout) {
+			const bool file_ok = cb_log_stdout::file_ok.load();
+			if (!file_ok && !cb_log_stdout::write_error_noted.exchange(true)) {
+				fprintf(stderr, "error: log file write failed: copying the log to stdout again "
+						"(--quiet-stdout-after-log-open, obs#115)\n");
+				fflush(stderr);
+			}
+			if (cb_log_stdout::copy_to_stdout(log_level, true, file_ok, LOG_ERROR))
+				def_log_handler(log_level, msg, args2, nullptr);
+		}
+#endif
 	}
 
 #if defined(_WIN32) && defined(OBS_DEBUGBREAK_ON_ERROR)
@@ -419,7 +439,17 @@ static void create_log_file(fstream &logFile)
 
 	if (logFile.is_open()) {
 		delete_oldest_file(false, "obs-studio/logs");
+		cb_log_stdout::file_ok.store(true);
 		base_set_log_handler(do_log, &logFile);
+		if (cb_log_stdout::quiet_after_open.load()) {
+			/* obs#115: say so in the log and, once, on stdout (the launcher's check) */
+			static const char quiet_line[] =
+				"stdout: --quiet-stdout-after-log-open: INFO/WARNING lines go to the log file only "
+				"from here; ERROR lines still go to stderr";
+			blog(LOG_INFO, "%s", quiet_line);
+			fprintf(stdout, "info: %s\n", quiet_line);
+			fflush(stdout);
+		}
 	} else {
 		blog(LOG_ERROR, "Failed to open log file");
 	}
@@ -980,6 +1010,9 @@ int main(int argc, char *argv[])
 		} else if (arg_is(argv[i], "--always-on-top", nullptr)) {
 			opt_always_on_top = true;
 
+		} else if (arg_is(argv[i], "--quiet-stdout-after-log-open", nullptr)) {
+			cb_log_stdout::quiet_after_open.store(true);
+
 		} else if (arg_is(argv[i], "--unfiltered_log", nullptr)) {
 			unfiltered_log = true;
 
@@ -1050,6 +1083,8 @@ int main(int argc, char *argv[])
 				"--verbose: Make log more verbose.\n"
 				"--always-on-top: Start in 'always on top' mode.\n\n"
 				"--unfiltered_log: Make log unfiltered.\n\n"
+				"--quiet-stdout-after-log-open: Once the log file is open, copy only ERROR lines (to stderr), "
+				"not INFO/WARNING lines, to the console (Linux).\n\n"
 				"--disable-updater: Disable built-in updater (Windows/Mac only)\n\n"
 				"--disable-missing-files-check: Disable the missing files dialog which can appear on startup.\n\n";
 
