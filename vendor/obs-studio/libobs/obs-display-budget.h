@@ -122,6 +122,82 @@ static inline bool obs_display_should_skip(uint32_t render_divisor, uint32_t fra
 }
 
 /*
+ * obs#125 (camera-box#1569, strih-snv 1.12.2026) -- the Multiview projector never delays the
+ * program tick; it lowers its fps instead (owner rule 1.12: ~15 fps is fine, a few fps is not).
+ *
+ * On strih's 30 fps canvas the effective divisor is 1, so only the budget gate throttles the MV.
+ * Under obs_display_should_skip() with a 90 % budget, pre_mv ~7 ms + an MV EWMA of ~22 ms = 29 ms
+ * fit, so the MV rendered every tick. Its ~35 ms spikes then pushed the program 5-6 ms past its
+ * deadline, and every JXS input dropped a frame every ~3-4 min. The EWMA (alpha 1/4) hides the
+ * spikes, and a tick-count floor of 3 means 7.5 fps on a 30 fps canvas. So render_display() gates
+ * the projector with these pieces:
+ *   - the cost is max(EWMA, a decaying recent PEAK of the display's own render ns);
+ *   - the budget is 70 % of the interval, which keeps the program a real margin;
+ *   - the floor counts skips per canvas rate: at most round(66.7 ms / interval) - 1 skips in a row
+ *     (at least 1), so the MV renders at >= ~15 fps (30 fps canvas: 1; 60 fps: 3, as before);
+ *   - the floor beats the cadence skip, so a skip run never passes it.
+ * On strih the MV then renders on every other tick: each MV-free tick absorbs a spike's overrun.
+ * The aux senders (obs_aux_sender_should_skip, obs.c) keep obs_display_should_skip() unchanged.
+ */
+#define OBS_DISPLAY_MV_BUDGET_PCT 70u
+#define OBS_DISPLAY_MV_FLOOR_PERIOD_NS 66666667ULL /* 15 fps */
+
+static inline uint64_t obs_display_mv_budget_ns(uint64_t interval_ns)
+{
+	return interval_ns * OBS_DISPLAY_MV_BUDGET_PCT / 100u;
+}
+
+/* The longest skip run that still leaves the MV >= ~15 fps at this canvas rate (>= 1). */
+static inline uint32_t obs_display_max_consecutive_skips(uint64_t interval_ns)
+{
+	if (interval_ns == 0)
+		return OBS_DISPLAY_MAX_CONSECUTIVE_SKIPS;
+	const uint64_t ticks = (OBS_DISPLAY_MV_FLOOR_PERIOD_NS + interval_ns / 2) / interval_ns;
+	return ticks >= 2 ? (uint32_t)(ticks - 1) : 1u;
+}
+
+/* The peak after a render of dur ns: a new max at once, else a slow decay (1/16 per render,
+ * ~0.7 s half-life at 15 fps) that never falls below the render just measured. */
+static inline uint64_t obs_display_mv_peak_update(uint64_t peak_ns, uint64_t dur_ns)
+{
+	if (dur_ns >= peak_ns)
+		return dur_ns;
+	const uint64_t decayed = peak_ns - peak_ns / 16u;
+	return decayed > dur_ns ? decayed : dur_ns;
+}
+
+/* The cost the gate tests: the EWMA alone hides the spikes. 0 only while not warmed up. */
+static inline uint64_t obs_display_mv_cost_ns(uint64_t ewma_ns, uint64_t peak_ns)
+{
+	if (ewma_ns == 0)
+		return 0;
+	return peak_ns > ewma_ns ? peak_ns : ewma_ns;
+}
+
+/* obs_display_should_skip() with the floor as a parameter, and the floor checked before the
+ * cadence skip: a display already skipped max_skips ticks in a row renders now. */
+static inline bool obs_display_should_skip_k(uint32_t render_divisor, uint32_t frame_counter, uint64_t cost_ns,
+					     uint64_t elapsed_ns, uint64_t budget_ns, uint32_t consecutive_skips,
+					     uint32_t max_skips)
+{
+	if (render_divisor < 1) /* program output + preview: never throttled */
+		return false;
+	if (cost_ns == 0) /* not warmed up: render once to measure its cost */
+		return false;
+	if (consecutive_skips >= max_skips) /* the fps floor: never a few-fps MV */
+		return false;
+	if (render_divisor > 1 && (frame_counter % render_divisor) != 0)
+		return true;
+	return elapsed_ns + cost_ns > budget_ns;
+}
+
+/* The fps the floor guarantees: canvas fps / (max_skips + 1). */
+static inline double obs_display_guaranteed_fps(double canvas_fps, uint32_t max_skips)
+{
+	return canvas_fps / (double)(max_skips + 1u);
+}
+
+/*
  * camera-box #879 — canvas-rate EFFECTIVE render divisor for a throttleable surface.
  *
  * The frontend's configured divisor (2, OBSProjector.cpp; or the aux-sender default) is a

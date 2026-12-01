@@ -14,3 +14,4 @@ The forked OBS. Start with `docs/HANDOVER.md`.
 - libobs stall probe (render/receive stall lines) → `.claude/rules/libobs-stall-probe.md`
 - frontend log / console copy (do_log, --quiet-stdout-after-log-open) → `.claude/rules/frontend-log.md`
 - DistroAV GPU readback (NDI preview / filter stagesurface ring) → `.claude/rules/distroav-readback.md`
+- Multiview gate (render_display budget / fps floor) → `.claude/rules/mv-gate.md`
