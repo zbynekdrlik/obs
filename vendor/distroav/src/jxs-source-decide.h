@@ -71,7 +71,20 @@ struct cb_jxs_config {
 	 * they stay on the source thread's cores (no cbjxs_set_decoder_cores call). It takes effect at
 	 * a decoder open, so a changed list reopens the receiver. */
 	char decoder_cores[64];
+	/* obs#120 (vstack#38, ABI 7): the hold for the sender's resends, ms (0 = off, at most 1000).
+	 * cbjxs_set_hold_ms takes it only before the first datagram, so a change reopens the receiver. */
+	uint32_t hold_ms;
 };
+
+/* obs#120: the jxs_hold_ms setting: 0 (or below) = off, past the library's 1000 ms = 1000 (never a
+ * refused call). The sender's resend_hold_ms must carry the same value. */
+#define CB_JXS_HOLD_MS_MAX 1000
+static inline uint32_t cb_jxs_hold_ms(long long v)
+{
+	if (v <= 0)
+		return 0;
+	return v > CB_JXS_HOLD_MS_MAX ? CB_JXS_HOLD_MS_MAX : (uint32_t)v;
+}
 
 /* obs#100: store a cpulist (NULL = none). A list longer than the field holds is refused, never cut
  * (a cut prefix can still read as a valid, wrong cpulist): the field is left empty, so no pinning,
@@ -103,7 +116,8 @@ static inline uint32_t cb_jxs_late_ms(uint32_t latency_ms)
 
 static inline bool cb_jxs_reopen_needed(struct cb_jxs_config a, struct cb_jxs_config b)
 {
-	return a.port != b.port || a.camera != b.camera || strcmp(a.decoder_cores, b.decoder_cores) != 0;
+	return a.port != b.port || a.camera != b.camera || strcmp(a.decoder_cores, b.decoder_cores) != 0 ||
+	       a.hold_ms != b.hold_ms;
 }
 
 /* The average coded bits per pixel over a status window: payload bytes x 8 / (frames x pixels),

@@ -91,7 +91,7 @@ LIFTED
 int main()
 {
 	/* the decision: an empty list is no call; a changed list reopens; a copy truncates safely */
-	cb_jxs_config a = {5004, 1, 0, 100, {0}};
+	cb_jxs_config a = {5004, 1, 0, 100, {0}, 0};
 	cb_jxs_config b = a;
 	if (cb_jxs_decoder_cores_wanted(&a)) return 10;
 	if (cb_jxs_reopen_needed(a, b)) return 11;
