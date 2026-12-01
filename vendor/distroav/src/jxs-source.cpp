@@ -47,6 +47,8 @@
 #define PROP_JXS_MAX_BPP "jxs_max_bpp"
 /* obs#100: the decoder threads' cpulist ("" = the source thread's cores) */
 #define PROP_JXS_DECODER_CORES "jxs_decoder_cores"
+/* obs#120 (vstack#38, ABI 7): the hold for the sender's resends, ms (0 = off) */
+#define PROP_JXS_HOLD_MS "jxs_hold_ms"
 /* issue 1387 (owner 1.11.2026): the "Kamera" list, which camera this input shows (a view of the
  * jxs_port + jxs_camera pair, which is all the receiver reads) */
 #define PROP_JXS_PICK "jxs_pick"
@@ -107,7 +109,7 @@ struct jxs_source {
 	std::thread thread;
 	std::atomic<bool> running{false};
 	std::mutex config_mutex;
-	cb_jxs_config config = {CB_JXS_PORT_DEFAULT, 0, 0, CB_JXS_LATENCY_MS_MIN, {0}};
+	cb_jxs_config config = {CB_JXS_PORT_DEFAULT, 0, 0, CB_JXS_LATENCY_MS_MIN, {0}, 0};
 	std::atomic<uint64_t> config_gen{0};
 };
 
@@ -185,6 +187,27 @@ static void jxs_apply_decoder_cores(jxs_source *s, cbjxs_receiver *rx, const cb_
 		obs_source_get_name(s->source), cfg.decoder_cores, r, e);
 }
 
+/* obs#120 (vstack#38, ABI 7): right after cbjxs_open, before the first datagram, hold each frame up
+ * to the source's jxs_hold_ms for the sender's resends; 0 = no call (the library's default: no
+ * hold). A refusal is named and the source runs on without the hold: never a failed open. */
+static void jxs_apply_hold(jxs_source *s, cbjxs_receiver *rx, const cb_jxs_config &cfg)
+{
+	if (cfg.hold_ms == 0)
+		return;
+	const int r = cbjxs_set_hold_ms(rx, cfg.hold_ms);
+	if (r == 0) {
+		obs_log(LOG_INFO,
+			"jxs-source '%s': hold %u ms for the sender's resends (its resend_hold_ms must match) (vstack#38, obs#120)",
+			obs_source_get_name(s->source), (unsigned)cfg.hold_ms);
+		return;
+	}
+	char e[256] = "";
+	cbjxs_take_error(rx, e, sizeof e);
+	obs_log(LOG_WARNING,
+		"jxs-source '%s': hold %u ms refused (%d): %s -- every gap is concealed at once (obs#120)",
+		obs_source_get_name(s->source), (unsigned)cfg.hold_ms, r, e);
+}
+
 /* This source's row in the JPEG XS state table (the frontend indicator, issue 1387): its name
  * (refreshed: a rename) and what it listens on; `why` names why it cannot listen (a UDP port binds
  * one input, so a second input picked onto the same camera stays black and says so here). */
@@ -202,7 +225,8 @@ static void jxs_state_entry(jxs_source *s, const cb_jxs_config &cfg, const char 
 /* The 5 s status line: this window's deltas of the receiver counters (also the window the state
  * table publishes). */
 static void jxs_log_status(jxs_source *s, const cbjxs_stats &now, const cbjxs_stats &prev, double window_s,
-			   uint32_t width, uint32_t height, uint64_t reopens)
+			   uint32_t width, uint32_t height, uint64_t reopens, const cbjxs_hold_stats &hold,
+			   const cbjxs_hold_stats &hold_prev)
 {
 	const uint64_t frames = now.frames - prev.frames;
 	const uint64_t undecodable = now.undecodable_frames - prev.undecodable_frames;
@@ -211,13 +235,23 @@ static void jxs_log_status(jxs_source *s, const cbjxs_stats &now, const cbjxs_st
 		"jxs-source '%s': fps=%.2f frames=%" PRIu64 " lost_slices=%" PRIu64 " concealed=%" PRIu64
 		" undecodable=%" PRIu64 " reopens=%" PRIu64 " decoder_reopens=%" PRIu64 " bpp=%u.%02u"
 		" reports=%" PRIu64 " report_errors=%" PRIu64 " dropped_unread=%" PRIu64 " foreign=%" PRIu64
-		" camera=%u link_mbps=%u decoder_opens=%u fec_repaired=%" PRIu64 " (issue 1387)",
+		" camera=%u link_mbps=%u hold_ms=%u max_missing_dgrams=%u asked_datagrams=%" PRIu64
+		" asked_slices=%" PRIu64 " asked_again=%" PRIu64 " recovered=%" PRIu64 " too_late=%" PRIu64
+		" requests_sent=%" PRIu64 " frames_skipped=%" PRIu64
+		" decoder_opens=%u fec_repaired=%" PRIu64 " (issue 1387)",
 		obs_source_get_name(s->source), window_s > 0.0 ? (double)frames / window_s : 0.0, frames,
 		now.lost_slices - prev.lost_slices, now.concealed_frames - prev.concealed_frames, undecodable,
 		reopens, now.header_changes - prev.header_changes, bpp_x100 / 100u, bpp_x100 % 100u,
 		now.reports_sent - prev.reports_sent, now.report_errors - prev.report_errors,
 		now.dropped_unread - prev.dropped_unread, now.foreign - prev.foreign, (unsigned)now.camera_id,
 		(unsigned)now.link_mbps,
+		/* obs#120 (vstack#38, ABI 7): the hold's reserve, the most datagrams one frame missed this
+		 * window (held or not), and this window's deltas of the hold's counters */
+		(unsigned)hold.hold_ms, (unsigned)hold.max_missing_dgrams,
+		hold.asked_datagrams - hold_prev.asked_datagrams, hold.asked_slices - hold_prev.asked_slices,
+		hold.asked_again - hold_prev.asked_again, hold.recovered - hold_prev.recovered,
+		hold.too_late - hold_prev.too_late, hold.requests_sent - hold_prev.requests_sent,
+		hold.frames_skipped - hold_prev.frames_skipped,
 		/* obs#86, vstack#20 (ABI 5): decoders opened from a whole frame this window; a bpp swap
 		 * the receiver has seen in its last 2 levels opens none. Before fec_repaired, so the line
 		 * still ends in `fec_repaired=N (issue 1387)` for its readers. */
@@ -248,6 +282,7 @@ static void jxs_thread(jxs_source *s)
 	uint64_t open_gen = 0;
 	cb_jxs_config open_cfg = {};
 	cbjxs_stats prev = {};
+	cbjxs_hold_stats hold_prev = {};
 	uint64_t last_status_ns = 0;
 	uint64_t last_frame_ns = 0;
 	/* libobs starts every source as connected (obs_source_init), so start from true: the first
@@ -313,10 +348,14 @@ static void jxs_thread(jxs_source *s)
 			open_cfg = cfg;
 			jxs_apply_decoder_cores(s, rx, cfg);
 			cbjxs_set_late_ms(rx, cb_jxs_late_ms(cfg.latency_ms));
+			jxs_apply_hold(s, rx, cfg);
 			jxs_state_entry(s, cfg);
 			if (opens++ > 0)
 				reopens_window++;
 			cbjxs_get_stats(rx, &prev);
+			/* the hold's counters start at the open; this take also restarts max_missing_dgrams */
+			hold_prev = {};
+			cbjxs_take_hold_stats(rx, &hold_prev);
 			last_status_ns = os_gettime_ns();
 			obs_log(LOG_INFO,
 				"jxs-source '%s': listening on UDP %u (camera %u, 0 = the first heard; max bpp %u, 0 = no limit; receive buffer %" PRId64 " bytes) -- JPEG XS on the genlock FIFO, the receiver report back to the sender (ABI %u) (issue 1387)",
@@ -354,13 +393,17 @@ static void jxs_thread(jxs_source *s)
 		if (now - last_status_ns >= CB_JXS_STATUS_PERIOD_NS) {
 			cbjxs_stats st = {};
 			cbjxs_get_stats(rx, &st);
+			cbjxs_hold_stats hold = {};
+			cbjxs_take_hold_stats(rx, &hold);
 			jxs_state_entry(s, open_cfg);
-			jxs_log_status(s, st, prev, (double)(now - last_status_ns) / 1e9, width, height, reopens_window);
+			jxs_log_status(s, st, prev, (double)(now - last_status_ns) / 1e9, width, height, reopens_window, hold,
+				       hold_prev);
 			char e[256] = "";
 			if (cbjxs_take_error(rx, e, sizeof e) > 0)
 				obs_log(LOG_WARNING, "jxs-source '%s': last error: %s (issue 1387)",
 					obs_source_get_name(s->source), e);
 			prev = st;
+			hold_prev = hold;
 			reopens_window = 0;
 			last_status_ns = now;
 		}
@@ -461,6 +504,7 @@ static void jxs_source_getdefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, PROP_JXS_CAMERA, 0);
 	obs_data_set_default_int(settings, PROP_JXS_MAX_BPP, 0);
 	obs_data_set_default_string(settings, PROP_JXS_DECODER_CORES, "");
+	obs_data_set_default_int(settings, PROP_JXS_HOLD_MS, 0);
 	obs_data_set_default_bool(settings, PROP_GENLOCK_FIFO, true);
 	obs_data_set_default_int(settings, PROP_GENLOCK_LATENCY_MS_SRC, CB_JXS_LATENCY_MS_MIN);
 	obs_data_set_default_bool(settings, PROP_BURN, false);
@@ -483,6 +527,8 @@ static obs_properties_t *jxs_source_getproperties(void *data)
 			       CB_JXS_LATENCY_MS_MAX, 1);
 	obs_properties_add_text(props, PROP_JXS_DECODER_CORES, "Decoder cores (cpulist, e.g. 8-11; empty = the source thread's)",
 				OBS_TEXT_DEFAULT);
+	obs_properties_add_int(props, PROP_JXS_HOLD_MS, "Resend hold, ms (the sender's resend_hold_ms; 0 = off)", 0,
+			       CB_JXS_HOLD_MS_MAX, 1);
 	obs_properties_add_bool(props, PROP_BURN, "Measurement burn (test only)");
 	obs_properties_add_bool(props, PROP_GENLOCK_GRID, "Genlock fixed grid (camera)");
 	return props;
@@ -496,7 +542,8 @@ static void jxs_source_update(void *data, obs_data_t *settings)
 			     cb_jxs_camera(obs_data_get_int(settings, PROP_JXS_CAMERA)),
 			     cb_jxs_max_bpp(obs_data_get_int(settings, PROP_JXS_MAX_BPP)),
 			     cb_jxs_clamp_latency_ms(obs_data_get_int(settings, PROP_GENLOCK_LATENCY_MS_SRC)),
-			     {0}};
+			     {0},
+			     cb_jxs_hold_ms(obs_data_get_int(settings, PROP_JXS_HOLD_MS))};
 	const char *cores = obs_data_get_string(settings, PROP_JXS_DECODER_CORES);
 	if (!cb_jxs_set_decoder_cores(&cfg, cores))
 		obs_log(LOG_WARNING,

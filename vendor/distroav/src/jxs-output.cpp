@@ -74,6 +74,9 @@
 #define PROP_JXS_BPP_MAX "jxs_bpp_max"
 #define PROP_JXS_CORES "jxs_cores"
 #define PROP_JXS_PACE_MBPS "jxs_pace_mbps"
+/* obs#120 (vstack#38, send ABI 4): the resend reserve (jxs-output.json keys, 0 = off) */
+#define PROP_RESEND_HOLD_MS "resend_hold_ms"
+#define PROP_RESEND_CAP "resend_cap"
 
 /* camera-box#1387: true only on the supervisor's thread while it stops a dead sender. libobs runs
  * info.stop synchronously on the stopping thread for this raw output, so jxs_output_stop reads it
@@ -90,6 +93,8 @@ struct jxs_output {
 	uint8_t bpp_min = 0;
 	uint8_t bpp_max = 0;
 	uint32_t pace_mbps = CB_JXS_OUT_PACE_MBPS_DEFAULT;
+	uint16_t resend_hold_ms = 0;
+	uint16_t resend_cap = 0;
 	/* running state */
 	std::mutex tx_mutex;
 	cbjxs_sender *tx = nullptr;
@@ -123,12 +128,24 @@ struct jxs_output {
 	int64_t last_stamp_100ns = 0;
 };
 
+/* obs#120: the five resend words of the sender's last status line (cb_jxs_out_resend_words), for
+ * the output's own line; the one program output is the only sender in the process. */
+static std::mutex g_resend_words_mutex;
+static char g_resend_words[CB_JXS_OUT_RESEND_WORDS_LEN] = CB_JXS_OUT_RESEND_WORDS_NONE;
+
 /* The sender's own lines (link ON, encoder open, every bpp step, the wedge alarm) into the OBS
- * log; its 5 s status line is logged by the output itself (jxs_output_log_status). */
+ * log; its 5 s status line is logged by the output itself (jxs_output_log_status), which ends with
+ * the line's resend words kept here. */
 static void jxs_output_forward_log(int level, const char *message)
 {
-	if (!cb_jxs_out_forward_line(message))
+	if (!cb_jxs_out_forward_line(message)) {
+		char words[CB_JXS_OUT_RESEND_WORDS_LEN];
+		if (cb_jxs_out_resend_words(message, words, sizeof words)) {
+			std::lock_guard<std::mutex> lock(g_resend_words_mutex);
+			memcpy(g_resend_words, words, sizeof words);
+		}
 		return;
+	}
 	const int obs_level = level == CBJXS_SEND_LOG_ERROR  ? LOG_ERROR
 			      : level == CBJXS_SEND_LOG_WARN ? LOG_WARNING
 							     : LOG_INFO;
@@ -165,6 +182,8 @@ static void jxs_output_getdefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, PROP_JXS_BPP_MAX, 0);
 	obs_data_set_default_string(settings, PROP_JXS_CORES, "");
 	obs_data_set_default_int(settings, PROP_JXS_PACE_MBPS, CB_JXS_OUT_PACE_MBPS_DEFAULT);
+	obs_data_set_default_int(settings, PROP_RESEND_HOLD_MS, 0);
+	obs_data_set_default_int(settings, PROP_RESEND_CAP, 0);
 }
 
 static obs_properties_t *jxs_output_getproperties(void *)
@@ -178,6 +197,10 @@ static obs_properties_t *jxs_output_getproperties(void *)
 	obs_properties_add_text(props, PROP_JXS_CORES, "Encoder cores (cpulist, empty = all)", OBS_TEXT_DEFAULT);
 	obs_properties_add_int(props, PROP_JXS_PACE_MBPS, "Send pace, Mb/s of wire (0 = automatic from the receiver's link)", 0,
 			       CB_JXS_OUT_PACE_MBPS_MAX, 50);
+	obs_properties_add_int(props, PROP_RESEND_HOLD_MS,
+			       "Resend reserve, ms (the receiver's hold; 0 = off)", 0, CB_JXS_OUT_RESEND_HOLD_MS_MAX, 1);
+	obs_properties_add_int(props, PROP_RESEND_CAP, "Resend cap, datagrams per frame (0 = 64)", 0,
+			       CB_JXS_OUT_RESEND_CAP_MAX, 1);
 	return props;
 }
 
@@ -192,6 +215,8 @@ static void jxs_output_update(void *data, obs_data_t *settings)
 	o->bpp_min = cb_jxs_out_bpp(obs_data_get_int(settings, PROP_JXS_BPP_MIN));
 	o->bpp_max = cb_jxs_out_bpp(obs_data_get_int(settings, PROP_JXS_BPP_MAX));
 	o->pace_mbps = cb_jxs_out_pace_mbps(obs_data_get_int(settings, PROP_JXS_PACE_MBPS));
+	o->resend_hold_ms = cb_jxs_out_resend_hold_ms(obs_data_get_int(settings, PROP_RESEND_HOLD_MS));
+	o->resend_cap = cb_jxs_out_resend_cap(obs_data_get_int(settings, PROP_RESEND_CAP));
 }
 
 static void *jxs_output_create(obs_data_t *settings, obs_output_t *output)
@@ -256,6 +281,8 @@ static bool jxs_output_start(void *data)
 		cfg.bpp_min = o->bpp_min;
 		cfg.bpp_max = o->bpp_max;
 		cfg.pace_mbps = o->pace_mbps;
+		cfg.resend_hold_ms = o->resend_hold_ms;
+		cfg.resend_cap = o->resend_cap;
 	}
 	cfg.target = target.c_str();
 	cfg.cores = cores.c_str();
@@ -275,6 +302,11 @@ static bool jxs_output_start(void *data)
 		o->poisoned = false;
 		o->last_window_ns = os_gettime_ns();
 	}
+	{
+		/* a new sender's first status line brings its own words */
+		std::lock_guard<std::mutex> lock(g_resend_words_mutex);
+		strcpy(g_resend_words, CB_JXS_OUT_RESEND_WORDS_NONE);
+	}
 	o->dead = false;
 	o->started = true;
 	if (!obs_output_begin_data_capture(o->output, 0)) {
@@ -293,11 +325,11 @@ static bool jxs_output_start(void *data)
 	/* the JPEG XS indicator's row (issue 1387): published only while the output runs */
 	cb_jxs_state().set_entry(o, CB_JXS_STATE_OUTPUT, name, "to " + target);
 	obs_log(LOG_INFO,
-		"jxs-output '%s': started -- the program %ux%u %s at %.2f fps to %s (stream id %u, bpp %u..%u, 0 = the sender's default; cores '%s', empty = all; pace %u Mb/s, 0 = automatic from the receiver's link), each frame stamped with the genlock emit timecode of the NDI output, send ABI %u (issue 1387)",
+		"jxs-output '%s': started -- the program %ux%u %s at %.2f fps to %s (stream id %u, bpp %u..%u, 0 = the sender's default; cores '%s', empty = all; pace %u Mb/s, 0 = automatic from the receiver's link; resend reserve %u ms, 0 = off, cap %u datagrams per frame, 0 = 64), each frame stamped with the genlock emit timecode of the NDI output, send ABI %u (issue 1387)",
 		name, video_output_get_width(video), video_output_get_height(video),
 		get_video_format_name(video_output_get_format(video)), framerate, target.c_str(),
 		(unsigned)cfg.stream_id, (unsigned)cfg.bpp_min, (unsigned)cfg.bpp_max, cores.c_str(),
-		(unsigned)cfg.pace_mbps,
+		(unsigned)cfg.pace_mbps, (unsigned)cfg.resend_hold_ms, (unsigned)cfg.resend_cap,
 		cbjxs_send_abi_version());
 	return true;
 }
@@ -305,6 +337,13 @@ static bool jxs_output_start(void *data)
 /* The 5 s status line: the sender's window plus raw_video's own counters (tx_mutex held). */
 static void jxs_output_log_status(jxs_output *o, const cbjxs_send_stats &st)
 {
+	/* obs#120: the sender logs its status line before it publishes the window, so these words are
+	 * this window's (resend_* are not in cbjxs_send_stats) */
+	char resend_words[CB_JXS_OUT_RESEND_WORDS_LEN];
+	{
+		std::lock_guard<std::mutex> lock(g_resend_words_mutex);
+		memcpy(resend_words, g_resend_words, sizeof resend_words);
+	}
 	obs_log(LOG_INFO,
 		"jxs-output '%s': fps=%.2f frames=%" PRIu64 " dropped_busy=%" PRIu64
 		" offered=%" PRIu64 " taken=%" PRIu64 " not_taken=%" PRIu64 " refused=%" PRIu64
@@ -312,7 +351,7 @@ static void jxs_output_log_status(jxs_output *o, const cbjxs_send_stats &st)
 		" encode_ms_avg/max=%.2f/%.2f first_slice_ms_avg=%.2f copy_ms_avg/max=%.2f/%.2f bpp=%u auto=%s"
 		" reports=%" PRIu64 " report_age_s=%.1f send_errors=%" PRIu64 " encode_errors=%" PRIu64
 		" pace_mbps=%u wire_ms_avg/max=%.2f/%.2f pace_src=%s rx_link_mbps=%u tx_link_mbps=%u"
-		" path=%s cong_pct=%u queue_ms=%.1f fec_sent=%" PRIu64 " fec_repaired=%" PRIu64 " (issue 1387)",
+		" path=%s cong_pct=%u queue_ms=%.1f fec_sent=%" PRIu64 " fec_repaired=%" PRIu64 " %s (issue 1387)",
 		obs_output_get_name(o->output), st.window_s > 0.0 ? (double)st.frames / st.window_s : 0.0,
 		st.frames, st.dropped_busy, o->offered, o->taken, o->not_taken, o->refused, o->stamp_dup,
 		st.encode_ms_avg,
@@ -320,7 +359,8 @@ static void jxs_output_log_status(jxs_output *o, const cbjxs_send_stats &st)
 		st.auto_bpp ? "on" : "off", st.reports, st.report_age_s, st.send_errors, st.encode_errors,
 		st.pace_mbps, st.wire_ms_avg, st.wire_ms_max, cb_jxs_out_pace_source(st.pace_source), st.rx_link_mbps,
 		st.own_link_mbps, cb_jxs_out_path_state(st.path_state), st.congestion_pct,
-		st.queue_delay_us == UINT32_MAX ? -1.0 : st.queue_delay_us / 1000.0, st.fec_sent, st.fec_repaired);
+		st.queue_delay_us == UINT32_MAX ? -1.0 : st.queue_delay_us / 1000.0, st.fec_sent, st.fec_repaired,
+		resend_words);
 	const double fps = st.window_s > 0.0 ? (double)st.frames / st.window_s : 0.0;
 	/* the indicator's errors: encode_errors already counts a refused picture (send-ffi header) */
 	cb_jxs_state().publish_window(o, (uint32_t)(fps * 100.0 + 0.5), st.bpp * 100u, 0, 0, st.dropped_busy,

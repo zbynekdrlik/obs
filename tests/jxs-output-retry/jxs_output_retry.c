@@ -101,6 +101,47 @@ int main(void)
 	CHECK(!cb_jxs_out_retry_due(&rs, true, false, 51 * S) && cb_jxs_out_retry_due(&rs, true, false, 52 * S),
 	      "and starts the sender again 2 s later");
 
+	/* obs#120 (vstack#38): the resend settings clamp into the library's bounds, 0 = off */
+	CHECK(cb_jxs_out_resend_hold_ms(0) == 0 && cb_jxs_out_resend_hold_ms(-5) == 0, "resend hold 0 / below is off");
+	CHECK(cb_jxs_out_resend_hold_ms(33) == 33, "resend hold 33 ms is kept");
+	CHECK(cb_jxs_out_resend_hold_ms(5000) == 1000, "resend hold past 1000 ms is 1000 (never a failed open)");
+	CHECK(cb_jxs_out_resend_cap(0) == 0 && cb_jxs_out_resend_cap(-1) == 0, "resend cap 0 / below is the library's 64");
+	CHECK(cb_jxs_out_resend_cap(128) == 128, "resend cap 128 is kept");
+	CHECK(cb_jxs_out_resend_cap(100000) == 4096, "resend cap past 4096 is 4096");
+
+	/* obs#120: the five resend words come from the sender's own (dropped) status line; the tail is
+	 * vstack v0.1.25's jxs_link.rs test line */
+	{
+		const char *line =
+			"jxs send: fps=30.0 bpp=6 auto=on frames=150 slot_fills=0 enc_threads=7 probe_us_avg/max=4.0/5.0"
+			" resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4"
+			" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=- (issue 1387)";
+		char w[CB_JXS_OUT_RESEND_WORDS_LEN] = "x";
+		CHECK(!cb_jxs_out_forward_line(line), "the sender's status line is not forwarded");
+		CHECK(cb_jxs_out_resend_words(line, w, sizeof w) &&
+			      strcmp(w, "resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4") == 0,
+		      "the resend words are taken whole from the status line");
+		const char *off = "jxs send: fps=30.0 resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"
+				  " pace_credit_sends=- (issue 1387)";
+		CHECK(cb_jxs_out_resend_words(off, w, sizeof w) && strcmp(w, CB_JXS_OUT_RESEND_WORDS_NONE) == 0,
+		      "resends off reads five dashes");
+		const char *end = "jxs send: fps=1 resend_requests=9 resent=8 resend_missed=7 resend_capped=6 resend_fails=5";
+		CHECK(cb_jxs_out_resend_words(end, w, sizeof w) && strstr(w, "resend_fails=5") && w[strlen(w) - 1] == '5',
+		      "the words at the line's very end are taken");
+		strcpy(w, "kept");
+		CHECK(!cb_jxs_out_resend_words("jxs send: fps=30.0 bpp=6 (issue 1387)", w, sizeof w) && strcmp(w, "kept") == 0,
+		      "an older sender's line without them leaves the words untouched");
+		CHECK(!cb_jxs_out_resend_words("jxs send: fps=1 resend_requests=3 resent=1", w, sizeof w) &&
+			      strcmp(w, "kept") == 0,
+		      "a line cut before resend_fails takes nothing");
+		CHECK(!cb_jxs_out_resend_words("jxs send: fps=1 resend_requests=3 resend_fails= x", w, sizeof w),
+		      "an empty resend_fails value takes nothing");
+		char small[16] = "kept";
+		CHECK(!cb_jxs_out_resend_words(line, small, sizeof small) && strcmp(small, "kept") == 0,
+		      "an out too small takes nothing (never a cut word)");
+		CHECK(!cb_jxs_out_resend_words(NULL, w, sizeof w), "NULL line takes nothing");
+	}
+
 	printf("%s\n", failures ? "jxs-output-retry: FAILED" : "jxs-output-retry: all checks passed");
 	return failures ? 1 : 0;
 }

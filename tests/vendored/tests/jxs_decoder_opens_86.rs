@@ -79,17 +79,18 @@ int main()
 {
 	jxs_source s{nullptr};
 	cbjxs_stats prev{}, now{};
+	cbjxs_hold_stats hold{}, hold_prev{};
 	prev.frames = 1000;
 	now.frames = 1250;
 	prev.fec_repaired = 2;
 	now.fec_repaired = 9;
 	prev.decoder_opens = 4;
 	now.decoder_opens = 7;
-	jxs_log_status(&s, now, prev, 5.0, 1920, 1080, 0);
+	jxs_log_status(&s, now, prev, 5.0, 1920, 1080, 0, hold, hold_prev);
 	/* the u32 counter wraps: the window's delta is still 2 */
 	prev.decoder_opens = 0xFFFFFFFFu;
 	now.decoder_opens = 1;
-	jxs_log_status(&s, now, prev, 5.0, 1920, 1080, 0);
+	jxs_log_status(&s, now, prev, 5.0, 1920, 1080, 0, hold, hold_prev);
 	return 0;
 }
 "#;

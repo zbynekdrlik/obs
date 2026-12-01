@@ -51,6 +51,63 @@ static inline uint32_t cb_jxs_out_pace_mbps(long long v)
 	return (uint32_t)v;
 }
 
+/* ---- obs#120 (vstack#38, send ABI 4): the resend reserve ----
+ *
+ * resend_hold_ms = the receiver's hold (its jxs_hold_ms, the same value), 0 = off (the default:
+ * the sender keeps no history and ignores every request); resend_cap = the most datagrams resent
+ * for one frame, 0 = the library's 64. Clamped into the library's bounds, so a setting never makes
+ * the start fail. */
+#define CB_JXS_OUT_RESEND_HOLD_MS_MAX 1000
+#define CB_JXS_OUT_RESEND_CAP_MAX 4096
+
+static inline uint16_t cb_jxs_out_resend_hold_ms(long long v)
+{
+	if (v <= 0)
+		return 0;
+	return (uint16_t)(v > CB_JXS_OUT_RESEND_HOLD_MS_MAX ? CB_JXS_OUT_RESEND_HOLD_MS_MAX : v);
+}
+
+static inline uint16_t cb_jxs_out_resend_cap(long long v)
+{
+	if (v <= 0)
+		return 0;
+	return (uint16_t)(v > CB_JXS_OUT_RESEND_CAP_MAX ? CB_JXS_OUT_RESEND_CAP_MAX : v);
+}
+
+/* The resend counters are not in cbjxs_send_stats (v0.1.25): only the sender's own status line
+ * carries them, `... resend_requests=N resent=N resend_missed=N resend_capped=N resend_fails=N ...`
+ * (`-` each while resends are off). The output drops that line (cb_jxs_out_forward_line) and logs its
+ * own, so the forwarder keeps these five words for it. Copies from `resend_requests=` through the end
+ * of the `resend_fails=` value into out; false (out untouched) for a line without them or an out too
+ * small to hold them whole. */
+#define CB_JXS_OUT_RESEND_WORDS_LEN 160
+#define CB_JXS_OUT_RESEND_WORDS_NONE \
+	"resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"
+
+static inline bool cb_jxs_out_resend_words(const char *line, char *out, size_t len)
+{
+	if (!line || !out || len == 0)
+		return false;
+	const char *start = strstr(line, " resend_requests=");
+	if (!start)
+		return false;
+	start++;
+	const char *fails = strstr(start, " resend_fails=");
+	if (!fails)
+		return false;
+	const char *end = fails + strlen(" resend_fails=");
+	if (*end == ' ' || *end == '\0')
+		return false;
+	while (*end && *end != ' ')
+		end++;
+	const size_t n = (size_t)(end - start);
+	if (n + 1 > len)
+		return false;
+	memcpy(out, start, n);
+	out[n] = '\0';
+	return true;
+}
+
 /* The status line's word for cbjxs_send_stats.pace_source (CBJXS_SEND_PACE_*; the Rust
  * PaceSource tokens). */
 static inline const char *cb_jxs_out_pace_source(uint32_t code)
