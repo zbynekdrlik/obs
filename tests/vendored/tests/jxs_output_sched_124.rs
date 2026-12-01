@@ -130,7 +130,23 @@ fn the_clamped_settings_fit_the_abi5_config() {
 /// The settings reach the sender's config before the open, and the start line prints them.
 #[test]
 fn the_sched_settings_reach_the_sender_config() {
-    let src = repo(SOURCE);
+    // Line comments out, so a commented-out assignment does not count (the source has no `//`
+    // inside a string literal).
+    let src: String = repo(SOURCE)
+        .lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src = src.as_str();
+    // The config starts zeroed, so ABI 5's reserved[6] goes to the library as 0.
+    let start = lift(src, "static bool jxs_output_start(");
+    let zeroed = start
+        .find("cbjxs_send_config cfg = {};")
+        .expect("obs#124: jxs_output_start must zero cbjxs_send_config (`cfg = {}`)");
+    assert!(
+        start.find("cfg.").is_some_and(|first| zeroed < first),
+        "obs#124: cfg must be zeroed before its first field is set"
+    );
     for (key, prop) in [
         ("send_slice_100us", "PROP_SEND_SLICE_100US"),
         ("send_fifo_prio", "PROP_SEND_FIFO_PRIO"),
@@ -140,19 +156,19 @@ fn the_sched_settings_reach_the_sender_config() {
             src.contains(&format!("#define {prop} \"{key}\"")),
             "obs#124: the jxs-output.json key is {key}"
         );
-        let defaults = lift(&src, "static void jxs_output_getdefaults(");
+        let defaults = lift(src, "static void jxs_output_getdefaults(");
         assert!(
             defaults.contains(&format!("obs_data_set_default_int(settings, {prop}, 0);")),
             "obs#124: {key} must default to 0 (as before)"
         );
-        let update = lift(&src, "static void jxs_output_update(");
+        let update = lift(src, "static void jxs_output_update(");
         assert!(
             update.contains(&format!(
                 "o->{key} = cb_jxs_out_{key}(obs_data_get_int(settings, {prop}));"
             )),
             "obs#124: jxs_output_update does not read {key} through its clamp"
         );
-        let start = lift(&src, "static bool jxs_output_start(");
+        let start = lift(src, "static bool jxs_output_start(");
         let set = start
             .find(&format!("cfg.{key} = o->{key};"))
             .unwrap_or_else(|| panic!("obs#124: jxs_output_start does not put {key} into cfg"));
