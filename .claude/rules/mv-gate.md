@@ -22,3 +22,4 @@ paths:
 - A replay harness must count the warm-up render. Cost 0 renders on tick 1, before the cadence skip.
 - Syntax-check: `gcc -std=gnu11 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -I vendor/obs-studio/libobs -I vendor/obs-studio/deps/libcaption -I vendor/obs-studio/build_ubuntu/{config,libobs} vendor/obs-studio/libobs/obs-display.c`.
 - Not done (obs#125 decision): splitting one MV render's cells over two ticks. That needs a per-cell scheduler in the frontend Multiview.
+- Gotcha: the Windows workflows (`windows-genlock-fast.yml`, `windows-genlock.yml`) text-gate obs-display.c, the gate call and the budget line, after whitespace normalization. A gate change must update those `[regex]::Escape('...')` lines too, or Windows FAST fails in "Assert" (run 46716253370).
