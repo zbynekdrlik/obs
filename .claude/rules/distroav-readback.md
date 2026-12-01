@@ -1,0 +1,16 @@
+---
+paths:
+  - "vendor/distroav/src/stage-ring.hpp"
+  - "vendor/distroav/src/preview-output.cpp"
+  - "vendor/distroav/src/ndi-filter.cpp"
+  - "tests/vendored/tests/ndi_stage_ring_122.rs"
+---
+
+# DistroAV GPU readback (NDI preview output, ndi_filter senders)
+
+- Never `gs_stage_texture` + `gs_stagesurface_map` of the same surface in one tick, and never memcpy a frame out of a mapped stagesurface, on the graphics thread. On Linux/GL that is glGetTexImage into a PBO plus an immediate glMapBuffer: the map waits for the GPU, and the canvas memcpy runs inside the program render. On strih-snv it took the program to 23 ms of 33 ms (obs#122, camera-box#1569: perf showed 58 % `__memmove_avx512` on `libobs: graphic`).
+- A low-priority sender reads back through `cb_stage_ring` (`stage-ring.hpp`). Call `begin(video_out)` BEFORE the texrender: false means skip the tick, render included. Then call `stage(tex, ts)`. The ring maps a slot only once it is 2+ ticks old; its worker thread does the copy, and a later `begin()` unmaps the slot on the graphics thread.
+- Teardown order: remove the render callback, then `ring.destroy()` (inside the graphics context), then close the video_output. The worker copies into that video_output. A size change goes through `ring.resize()`, which drains the ring, before the video_output is closed and reopened.
+- The `ndi-stage-ring '<name>': staged= sent= skipped_busy= queue_full= map_fail= map_us_max= copy_us_max= (obs#122)` line is per sender, every 10 s. A rising skipped_busy means the copy worker is slower than the tick.
+- `tests/vendored/tests/ndi_stage_ring_122.rs` compiles the ring against stub gs_* with `-DCB_STAGE_RING_STUBS`. The stubs fail on a map less than 2 ticks after the stage, on a map, unmap or stage off the main thread, and on a copy on it.
+- Syntax-check a DistroAV file locally with `g++ -std=gnu++17 -fsyntax-only -fPIC -Wall -Wextra -Wno-missing-field-initializers -Werror $(pkg-config --cflags Qt6Core Qt6Widgets Qt6Gui) -I vendor/obs-studio/libobs -I vendor/obs-studio/build_ubuntu/config -I vendor/obs-studio/frontend/api -I vendor/distroav/src -I vendor/distroav/lib vendor/distroav/src/<file>.cpp`. The upstream `= {0}` initializers trip `-Wmissing-field-initializers`.

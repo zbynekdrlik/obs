@@ -13,3 +13,4 @@ The forked OBS. Start with `docs/HANDOVER.md`.
 - A/V-sync dock (LOCK-CORRECT, text anchors) → `.claude/rules/av-sync-dock.md`
 - libobs stall probe (render/receive stall lines) → `.claude/rules/libobs-stall-probe.md`
 - frontend log / console copy (do_log, --quiet-stdout-after-log-open) → `.claude/rules/frontend-log.md`
+- DistroAV GPU readback (NDI preview / filter stagesurface ring) → `.claude/rules/distroav-readback.md`
