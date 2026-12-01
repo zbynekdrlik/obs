@@ -18,6 +18,7 @@
 #include "preview-output.h"
 
 #include "plugin-main.h"
+#include "stage-ring.hpp"
 
 #include <util/platform.h>
 #include <media-io/video-frame.h>
@@ -32,14 +33,16 @@ struct preview_output {
 	video_t *video_queue;
 	audio_t *dummy_audio_queue; // unused for now
 	gs_texrender_t *texrender;
-	gs_stagesurf_t *stagesurface;
-	uint8_t *video_data;
-	uint32_t video_linesize;
 
 	obs_video_info ovi;
 };
 
 static struct preview_output context = {0};
+
+// obs#122 (camera-box#1569): the preview's GPU -> CPU readback. A ring of stagesurfaces
+// and a copy worker, so the graphics thread never waits for the readback or does the
+// canvas memcpy; a tick with no free slot skips the preview frame (stage-ring.hpp).
+static cb_stage_ring preview_ring;
 
 void on_preview_scene_changed(enum obs_frontend_event event, void *param);
 void render_preview_source(void *param, uint32_t cx, uint32_t cy);
@@ -66,17 +69,21 @@ void preview_output_stop()
 			QT_TO_UTF8(context.ndi_name));
 		obs_output_stop(context.output);
 
-		video_output_stop(context.video_queue);
-
+		// obs#122: no render callback runs after this returns, so the ring can stop its
+		// worker (which copies into video_queue) before the queue stops and closes.
 		obs_remove_main_render_callback(render_preview_source, &context);
 		obs_frontend_remove_event_callback(on_preview_scene_changed, &context);
 
-		obs_source_release(context.current_source);
-
 		obs_enter_graphics();
-		gs_stagesurface_destroy(context.stagesurface);
+		preview_ring.destroy();
 		gs_texrender_destroy(context.texrender);
+		context.texrender = nullptr;
 		obs_leave_graphics();
+
+		video_output_stop(context.video_queue);
+
+		obs_source_release(context.current_source);
+		context.current_source = nullptr;
 
 		video_output_close(context.video_queue);
 		audio_output_close(context.dummy_audio_queue);
@@ -108,7 +115,10 @@ void preview_output_start()
 
 		obs_enter_graphics();
 		context.texrender = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
-		context.stagesurface = gs_stagesurface_create(width, height, GS_BGRA);
+		preview_ring.set_name(QT_TO_UTF8(context.ndi_name));
+		if (!preview_ring.resize(width, height, GS_BGRA))
+			obs_log(LOG_WARNING, "preview_output_start: no %ux%u stagesurfaces for '%s' (obs#122)",
+				width, height, QT_TO_UTF8(context.ndi_name));
 		obs_leave_graphics();
 
 		const video_output_info *mainVOI = video_output_get_info(obs_get_video());
@@ -289,6 +299,11 @@ void render_preview_source(void *param, uint32_t, uint32_t)
 	uint32_t width = obs_source_get_base_width(ctx->current_source);
 	uint32_t height = obs_source_get_base_height(ctx->current_source);
 
+	// obs#122: hand an older staged frame to the copy worker; no free slot = the worker
+	// is still copying, so this tick's preview frame is skipped (render included).
+	if (!preview_ring.begin(ctx->video_queue))
+		return;
+
 	gs_texrender_reset(ctx->texrender);
 
 	if (gs_texrender_begin(ctx->texrender, width, height)) {
@@ -306,24 +321,6 @@ void render_preview_source(void *param, uint32_t, uint32_t)
 		gs_blend_state_pop();
 		gs_texrender_end(ctx->texrender);
 
-		struct video_frame output_frame;
-		if (video_output_lock_frame(ctx->video_queue, &output_frame, 1, os_gettime_ns())) {
-			gs_stage_texture(ctx->stagesurface, gs_texrender_get_texture(ctx->texrender));
-
-			if (gs_stagesurface_map(ctx->stagesurface, &ctx->video_data, &ctx->video_linesize)) {
-				uint32_t linesize = output_frame.linesize[0];
-				for (uint32_t i = 0; i < ctx->ovi.base_height; i++) {
-					uint32_t dst_offset = linesize * i;
-					uint32_t src_offset = ctx->video_linesize * i;
-					memcpy(output_frame.data[0] + dst_offset, ctx->video_data + src_offset,
-					       linesize);
-				}
-
-				gs_stagesurface_unmap(ctx->stagesurface);
-				ctx->video_data = nullptr;
-			}
-
-			video_output_unlock_frame(ctx->video_queue);
-		}
+		preview_ring.stage(gs_texrender_get_texture(ctx->texrender), os_gettime_ns());
 	}
 }
