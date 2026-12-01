@@ -1,0 +1,25 @@
+---
+paths:
+  - "vendor/obs-studio/libobs/obs-display-budget.h"
+  - "vendor/obs-studio/libobs/obs-display.c"
+  - "tests/vendored/tests/obs_display_budget.rs"
+  - "tests/vendored/tests/mv_gate_program_first_125.rs"
+  - "tests/vendored/tests/mv_audit_emit.rs"
+---
+
+# The Multiview gate (render_display, obs-display-budget.h)
+
+- Owner rule (1.12.2026, camera-box#1569): a low-priority branch (the Multiview projector, the aux senders) lowers its fps and never delays the program tick. ~15 fps is fine, a few fps is not.
+- The projector path (`render_display`) uses `obs_display_should_skip_k`, and four things feed it:
+  - the cost: `obs_display_mv_cost_ns(ewma, render_peak_ns)`;
+  - the budget: 70 % of the interval;
+  - the floor: `obs_display_max_consecutive_skips(interval)`, 1 on a 30 fps canvas and 3 on 60 fps, so the MV renders at >= ~15 fps;
+  - the floor is checked before the cadence skip.
+- The aux senders (`obs_aux_sender_should_skip*`, obs.c: ndi_filter, DRM output MV) still use the old `obs_display_should_skip` (EWMA, 90 %, K=3). Moving them needs their own peak field and a check of issue 1346's 30 fps HDMI MV.
+- The floor beats the budget too: a forced render can run its tick late (a 35 ms spike on a 33 ms tick), and the tick after it is always MV-free. That is the owner trade-off (~15 fps). Below 30 fps the floor is canvas / 2, so 12.5 fps at 25 fps. Only the Multiview sets a render divisor (`OBSProjector.cpp`, `if (isMultiview)`), so no other display takes this path.
+- Why the EWMA alone fails: on strih a 22 ms EWMA plus 7 ms pre_mv fit the 90 % budget, so the MV rendered every tick. Its 35 ms spikes then pushed the program late, and the JXS inputs logged dropped_due (obs#125).
+- The `multiview-audit:` line's `floor=` is `min(floor(target), floor(guaranteed))`, the guaranteed rate being canvas / (max skips + 1). camera-box's consumers classify `rendered_fps` against that value. New fields go at the END of the format string as a separate literal (`" mv_peak_ms=%.2f"`): `mv_audit_emit.rs` matches the old string up to its closing quote.
+- A replay harness must count the warm-up render. Cost 0 renders on tick 1, before the cadence skip.
+- Syntax-check: `gcc -std=gnu11 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -I vendor/obs-studio/libobs -I vendor/obs-studio/deps/libcaption -I vendor/obs-studio/build_ubuntu/{config,libobs} vendor/obs-studio/libobs/obs-display.c`.
+- Not done (obs#125 decision): splitting one MV render's cells over two ticks. That needs a per-cell scheduler in the frontend Multiview.
+- Gotcha: the Windows workflows (`windows-genlock-fast.yml`, `windows-genlock.yml`) text-gate obs-display.c, the gate call and the budget line, after whitespace normalization. A gate change must update those `[regex]::Escape('...')` lines too, or Windows FAST fails in "Assert" (run 46716253370).

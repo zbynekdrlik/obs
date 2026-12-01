@@ -338,6 +338,9 @@ struct obs_display {
 	 * finding: the Multiview rendered every tick despite render_divisor=2). All three
 	 * fields are per-instance, graphics-thread-only. */
 	uint64_t render_ewma_ns;
+	/* obs#125: a decaying recent peak of this display's render ns (obs_display_mv_peak_update); the gate
+	 * tests max(EWMA, peak). Graphics-thread only, like render_ewma_ns. */
+	uint64_t render_peak_ns;
 	uint32_t render_divisor;
 	uint32_t render_consecutive_skips;
 	uint32_t render_frame_counter;

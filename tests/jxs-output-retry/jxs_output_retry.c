@@ -109,6 +109,22 @@ int main(void)
 	CHECK(cb_jxs_out_resend_cap(128) == 128, "resend cap 128 is kept");
 	CHECK(cb_jxs_out_resend_cap(100000) == 4096, "resend cap past 4096 is 4096");
 
+	/* obs#124 (vstack#45): the sender scheduling settings clamp into the library's bounds, 0 = as before */
+	CHECK(cb_jxs_out_send_slice_100us(0) == 0 && cb_jxs_out_send_slice_100us(-3) == 0,
+	      "send slice 0 / below is the kernel's own");
+	CHECK(cb_jxs_out_send_slice_100us(3) == 3 && cb_jxs_out_send_slice_100us(255) == 255, "send slice 3 / 255 is kept");
+	CHECK(cb_jxs_out_send_slice_100us(256) == 255 && cb_jxs_out_send_slice_100us(100000) == 255,
+	      "send slice past 255 is 255 (no uint8 wrap)");
+	CHECK(cb_jxs_out_send_fifo_prio(0) == 0 && cb_jxs_out_send_fifo_prio(-1) == 0, "SCHED_FIFO 0 / below is off");
+	CHECK(cb_jxs_out_send_fifo_prio(1) == 1 && cb_jxs_out_send_fifo_prio(89) == 89, "SCHED_FIFO 1 / 89 is kept");
+	CHECK(cb_jxs_out_send_fifo_prio(90) == 89 && cb_jxs_out_send_fifo_prio(300) == 89,
+	      "SCHED_FIFO past 89 is 89 (below the capture's 90, never a failed open)");
+	CHECK(cb_jxs_out_send_nice(0) == 0, "send nice 0 is unchanged");
+	CHECK(cb_jxs_out_send_nice(-20) == -20 && cb_jxs_out_send_nice(19) == 19 && cb_jxs_out_send_nice(-5) == -5,
+	      "send nice -20 / -5 / 19 is kept");
+	CHECK(cb_jxs_out_send_nice(-21) == -20 && cb_jxs_out_send_nice(-1000) == -20, "send nice below -20 is -20");
+	CHECK(cb_jxs_out_send_nice(20) == 19 && cb_jxs_out_send_nice(1000) == 19, "send nice past 19 is 19");
+
 	/* obs#120: the five resend words come from the sender's own (dropped) status line; the tail is
 	 * vstack v0.1.25's jxs_link.rs test line */
 	{

@@ -1238,11 +1238,11 @@ jobs:
         shell: pwsh
         run: |
           $disp = (Get-Content "vendor/obs-studio/libobs/obs-display.c" -Raw) -replace '\s+', ' '
-          if ($disp -notmatch [regex]::Escape('if (obs_display_should_skip(effective_divisor, display->render_frame_counter, ewma, elapsed, budget,')) { Write-Error "obs-display.c: #278/#293 adaptive budget-skip gate gone — the multiview would steal the 60fps program budget"; exit 1 }
+          if ($disp -notmatch [regex]::Escape('if (obs_display_should_skip_k(effective_divisor, display->render_frame_counter, cost, elapsed,')) { Write-Error "obs-display.c: #278/#293 adaptive budget-skip gate gone — the multiview would steal the 60fps program budget"; exit 1 }
           if ($disp -notmatch [regex]::Escape('uint32_t effective_divisor = display->render_divisor;')) { Write-Error "obs-display.c: #776 canvas-rate effective-divisor derivation gone — a 30fps canvas multiview would be stuck at 15fps"; exit 1 }
           if ($disp -notmatch [regex]::Escape('display->render_frame_counter++;')) { Write-Error "obs-display.c: #756 hard cadence-floor counter not bumped — a cheap multiview would never actually throttle"; exit 1 }
           if ($disp -notmatch [regex]::Escape('display->render_consecutive_skips++;')) { Write-Error "obs-display.c: #293 anti-starvation skip counter not bumped — the multiview could freeze again"; exit 1 }
-          if ($disp -notmatch [regex]::Escape('const uint64_t budget = interval - interval / 10;')) { Write-Error "obs-display.c: #278 90% frame-budget gone"; exit 1 }
+          if ($disp -notmatch [regex]::Escape('const uint64_t budget = obs_display_mv_budget_ns(interval);')) { Write-Error "obs-display.c: #278/obs#125 MV frame-budget (70 %, obs_display_mv_budget_ns) gone"; exit 1 }
           if ($disp -notmatch [regex]::Escape('display->render_ewma_ns = prev ? (prev * 3 + dur) / 4 : dur;')) { Write-Error "obs-display.c: #278 render-cost EWMA update gone — the budget gate cannot learn a display is heavy"; exit 1 }
           if ($disp -notmatch [regex]::Escape('void obs_display_set_render_divisor(obs_display_t *display, uint32_t divisor)')) { Write-Error "obs-display.c: #278 obs_display_set_render_divisor impl gone"; exit 1 }
           $bud = (Get-Content "vendor/obs-studio/libobs/obs-display-budget.h" -Raw) -replace '\s+', ' '

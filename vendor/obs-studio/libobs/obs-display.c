@@ -340,7 +340,16 @@ void render_display(struct obs_display *display)
 				 * sentinel is retired) -- a 4K MV holds median 30fps, so it floors at 28
 				 * like any other; the bursty-sample tolerance now lives in the gate. The
 				 * cx=/cy= fields stay on the printed line below for observability. */
-				const double floor_fps = obs_multiview_floor_fps(target_fps);
+				/* obs#125: the gate may throttle the MV down to the rate its fps floor
+				 * guarantees (canvas / (max skips + 1), ~15 fps), so the line's floor is that
+				 * guaranteed rate's floor whenever it is below the target (strih: 15 -> 13).
+				 * camera-box's consumers classify rendered_fps against this floor= value. */
+				const double guaranteed_fps =
+					obs_display_guaranteed_fps(canvas_fps, obs_display_max_consecutive_skips(interval));
+				const double target_floor_fps = obs_multiview_floor_fps(target_fps);
+				const double guaranteed_floor_fps = obs_multiview_floor_fps(guaranteed_fps);
+				const double floor_fps =
+					guaranteed_floor_fps < target_floor_fps ? guaranteed_floor_fps : target_floor_fps;
 				/* camera-box #1260: budget-gate PHASE split. pre_mv_ms (window mean) +
 				 * pre_mv_max_ms are the graphics-thread ns consumed BEFORE this display each
 				 * tick; mv_ewma_ms is this display's own render-cost EWMA; budget_ms is the
@@ -357,8 +366,9 @@ void render_display(struct obs_display *display)
 						: 0.0;
 				const double pre_mv_max_ms = (double)display->render_audit_pre_mv_max_ns / 1000000.0;
 				const double mv_ewma_ms = (double)ewma / 1000000.0;
-				const double budget_ms =
-					(interval != 0) ? (double)(interval - interval / 10) / 1000000.0 : 0.0;
+				const double budget_ms = (double)obs_display_mv_budget_ns(interval) / 1000000.0;
+				/* obs#125: the peak the gate adds to the EWMA, APPEND-only (mv_peak_ms) */
+				const double mv_peak_ms = (double)display->render_peak_ns / 1000000.0;
 				/* camera-box #1260 lever (1): per-cell MV instrumentation, APPEND-only.
 				 * cell_ms is the window MEAN of the per-render sum of EVERY timed draw --
 				 * the scene cells AND the preview/program big cells AND the labels (the
@@ -383,11 +393,12 @@ void render_display(struct obs_display *display)
 				const char *top2_name =
 					display->render_audit_top2_name[0] ? display->render_audit_top2_name : "-";
 				blog(LOG_INFO,
-				     "multiview-audit: monitor=%u divisor=%u rendered_fps=%.1f target=%.0f floor=%.1f cx=%u cy=%u pre_mv_ms=%.2f pre_mv_max_ms=%.2f mv_ewma_ms=%.2f budget_ms=%.2f mv_cells=%u mv_cell_ms=%.2f mv_cell_max_ms=%.2f mv_top1=%s:%.2f mv_top2=%s:%.2f",
+				     "multiview-audit: monitor=%u divisor=%u rendered_fps=%.1f target=%.0f floor=%.1f cx=%u cy=%u pre_mv_ms=%.2f pre_mv_max_ms=%.2f mv_ewma_ms=%.2f budget_ms=%.2f mv_cells=%u mv_cell_ms=%.2f mv_cell_max_ms=%.2f mv_top1=%s:%.2f mv_top2=%s:%.2f"
+				     " mv_peak_ms=%.2f",
 				     display->render_audit_id, effective_divisor, rendered_fps, target_fps, floor_fps,
 				     display->cx, display->cy, pre_mv_ms, pre_mv_max_ms, mv_ewma_ms, budget_ms,
 				     display->render_audit_cell_count, cell_ms, cell_max_ms, top1_name, top1_ms, top2_name,
-				     top2_ms);
+				     top2_ms, mv_peak_ms);
 				display->render_audit_window_start_ns = audit_now;
 				display->render_audit_render_count = 0;
 				display->render_audit_pre_mv_sum_ns = 0;
@@ -406,9 +417,13 @@ void render_display(struct obs_display *display)
 		if (ewma != 0 && interval != 0 && tick_start != 0) {
 			const uint64_t now = os_gettime_ns();
 			const uint64_t elapsed = (now > tick_start) ? (now - tick_start) : 0;
-			const uint64_t budget = interval - interval / 10; /* 90% safety margin */
-			if (obs_display_should_skip(effective_divisor, display->render_frame_counter,
-						    ewma, elapsed, budget, display->render_consecutive_skips)) {
+			/* obs#125: cost = max(EWMA, recent peak), a 70 % budget, an fps-based floor
+			 * (>= ~15 fps) that beats the cadence skip (obs-display-budget.h) */
+			const uint64_t cost = obs_display_mv_cost_ns(ewma, display->render_peak_ns);
+			const uint64_t budget = obs_display_mv_budget_ns(interval);
+			const uint32_t max_skips = obs_display_max_consecutive_skips(interval);
+			if (obs_display_should_skip_k(effective_divisor, display->render_frame_counter, cost, elapsed,
+						      budget, display->render_consecutive_skips, max_skips)) {
 				display->render_consecutive_skips++;
 				return;
 			}
@@ -465,6 +480,7 @@ void render_display(struct obs_display *display)
 			const uint64_t dur = os_gettime_ns() - render_begin_ns;
 			const uint64_t prev = display->render_ewma_ns;
 			display->render_ewma_ns = prev ? (prev * 3 + dur) / 4 : dur;
+			display->render_peak_ns = obs_display_mv_peak_update(display->render_peak_ns, dur);
 			/* #293: a real render clears the skip run so the anti-starvation floor
 			 * counts only CONSECUTIVE skips. */
 			display->render_consecutive_skips = 0;
