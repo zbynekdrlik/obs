@@ -77,6 +77,10 @@
 /* obs#120 (vstack#38, send ABI 4): the resend reserve (jxs-output.json keys, 0 = off) */
 #define PROP_RESEND_HOLD_MS "resend_hold_ms"
 #define PROP_RESEND_CAP "resend_cap"
+/* obs#124 (vstack#45, send ABI 5): the sender threads' scheduling (jxs-output.json keys, 0 = as before) */
+#define PROP_SEND_SLICE_100US "send_slice_100us"
+#define PROP_SEND_FIFO_PRIO "send_fifo_prio"
+#define PROP_SEND_NICE "send_nice"
 
 /* camera-box#1387: true only on the supervisor's thread while it stops a dead sender. libobs runs
  * info.stop synchronously on the stopping thread for this raw output, so jxs_output_stop reads it
@@ -95,6 +99,9 @@ struct jxs_output {
 	uint32_t pace_mbps = CB_JXS_OUT_PACE_MBPS_DEFAULT;
 	uint16_t resend_hold_ms = 0;
 	uint16_t resend_cap = 0;
+	uint8_t send_slice_100us = 0;
+	uint8_t send_fifo_prio = 0;
+	int8_t send_nice = 0;
 	/* running state */
 	std::mutex tx_mutex;
 	cbjxs_sender *tx = nullptr;
@@ -184,6 +191,9 @@ static void jxs_output_getdefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, PROP_JXS_PACE_MBPS, CB_JXS_OUT_PACE_MBPS_DEFAULT);
 	obs_data_set_default_int(settings, PROP_RESEND_HOLD_MS, 0);
 	obs_data_set_default_int(settings, PROP_RESEND_CAP, 0);
+	obs_data_set_default_int(settings, PROP_SEND_SLICE_100US, 0);
+	obs_data_set_default_int(settings, PROP_SEND_FIFO_PRIO, 0);
+	obs_data_set_default_int(settings, PROP_SEND_NICE, 0);
 }
 
 static obs_properties_t *jxs_output_getproperties(void *)
@@ -194,13 +204,20 @@ static obs_properties_t *jxs_output_getproperties(void *)
 	obs_properties_add_int(props, PROP_JXS_BPP_MIN, "Lowest bpp (0 = 4)", 0, CB_JXS_OUT_MAX_BPP, 1);
 	obs_properties_add_int(props, PROP_JXS_BPP_MAX, "Highest bpp (0 = 8; = lowest: fixed)", 0,
 			       CB_JXS_OUT_MAX_BPP, 1);
-	obs_properties_add_text(props, PROP_JXS_CORES, "Encoder cores (cpulist, empty = all)", OBS_TEXT_DEFAULT);
+	obs_properties_add_text(props, PROP_JXS_CORES, "Encoder cores (cpulist, empty = the OBS thread's own mask)", OBS_TEXT_DEFAULT);
 	obs_properties_add_int(props, PROP_JXS_PACE_MBPS, "Send pace, Mb/s of wire (0 = automatic from the receiver's link)", 0,
 			       CB_JXS_OUT_PACE_MBPS_MAX, 50);
 	obs_properties_add_int(props, PROP_RESEND_HOLD_MS,
 			       "Resend reserve, ms (the receiver's hold; 0 = off)", 0, CB_JXS_OUT_RESEND_HOLD_MS_MAX, 1);
 	obs_properties_add_int(props, PROP_RESEND_CAP, "Resend cap, datagrams per frame (0 = 64)", 0,
 			       CB_JXS_OUT_RESEND_CAP_MAX, 1);
+	obs_properties_add_int(props, PROP_SEND_SLICE_100US,
+			       "Send thread slice, 0.1 ms (0 = the kernel's own; not under SCHED_FIFO)", 0,
+			       CB_JXS_OUT_SEND_SLICE_100US_MAX, 1);
+	obs_properties_add_int(props, PROP_SEND_FIFO_PRIO, "Sender threads SCHED_FIFO priority (0 = off)", 0,
+			       CB_JXS_OUT_SEND_FIFO_PRIO_MAX, 1);
+	obs_properties_add_int(props, PROP_SEND_NICE, "Send thread nice (0 = unchanged)", CB_JXS_OUT_SEND_NICE_MIN,
+			       CB_JXS_OUT_SEND_NICE_MAX, 1);
 	return props;
 }
 
@@ -217,6 +234,9 @@ static void jxs_output_update(void *data, obs_data_t *settings)
 	o->pace_mbps = cb_jxs_out_pace_mbps(obs_data_get_int(settings, PROP_JXS_PACE_MBPS));
 	o->resend_hold_ms = cb_jxs_out_resend_hold_ms(obs_data_get_int(settings, PROP_RESEND_HOLD_MS));
 	o->resend_cap = cb_jxs_out_resend_cap(obs_data_get_int(settings, PROP_RESEND_CAP));
+	o->send_slice_100us = cb_jxs_out_send_slice_100us(obs_data_get_int(settings, PROP_SEND_SLICE_100US));
+	o->send_fifo_prio = cb_jxs_out_send_fifo_prio(obs_data_get_int(settings, PROP_SEND_FIFO_PRIO));
+	o->send_nice = cb_jxs_out_send_nice(obs_data_get_int(settings, PROP_SEND_NICE));
 }
 
 static void *jxs_output_create(obs_data_t *settings, obs_output_t *output)
@@ -283,6 +303,9 @@ static bool jxs_output_start(void *data)
 		cfg.pace_mbps = o->pace_mbps;
 		cfg.resend_hold_ms = o->resend_hold_ms;
 		cfg.resend_cap = o->resend_cap;
+		cfg.send_slice_100us = o->send_slice_100us;
+		cfg.send_fifo_prio = o->send_fifo_prio;
+		cfg.send_nice = o->send_nice;
 	}
 	cfg.target = target.c_str();
 	cfg.cores = cores.c_str();
@@ -325,11 +348,12 @@ static bool jxs_output_start(void *data)
 	/* the JPEG XS indicator's row (issue 1387): published only while the output runs */
 	cb_jxs_state().set_entry(o, CB_JXS_STATE_OUTPUT, name, "to " + target);
 	obs_log(LOG_INFO,
-		"jxs-output '%s': started -- the program %ux%u %s at %.2f fps to %s (stream id %u, bpp %u..%u, 0 = the sender's default; cores '%s', empty = all; pace %u Mb/s, 0 = automatic from the receiver's link; resend reserve %u ms, 0 = off, cap %u datagrams per frame, 0 = 64), each frame stamped with the genlock emit timecode of the NDI output, send ABI %u (issue 1387)",
+		"jxs-output '%s': started -- the program %ux%u %s at %.2f fps to %s (stream id %u, bpp %u..%u, 0 = the sender's default; cores '%s', empty = the OBS thread's own mask; pace %u Mb/s, 0 = automatic from the receiver's link; resend reserve %u ms, 0 = off, cap %u datagrams per frame, 0 = 64; send slice %u x 0.1 ms, 0 = the kernel's own; SCHED_FIFO %u, 0 = off; send nice %d), each frame stamped with the genlock emit timecode of the NDI output, send ABI %u (issue 1387)",
 		name, video_output_get_width(video), video_output_get_height(video),
 		get_video_format_name(video_output_get_format(video)), framerate, target.c_str(),
 		(unsigned)cfg.stream_id, (unsigned)cfg.bpp_min, (unsigned)cfg.bpp_max, cores.c_str(),
 		(unsigned)cfg.pace_mbps, (unsigned)cfg.resend_hold_ms, (unsigned)cfg.resend_cap,
+		(unsigned)cfg.send_slice_100us, (unsigned)cfg.send_fifo_prio, (int)cfg.send_nice,
 		cbjxs_send_abi_version());
 	return true;
 }

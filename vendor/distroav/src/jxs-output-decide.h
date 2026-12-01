@@ -74,6 +74,43 @@ static inline uint16_t cb_jxs_out_resend_cap(long long v)
 	return (uint16_t)(v > CB_JXS_OUT_RESEND_CAP_MAX ? CB_JXS_OUT_RESEND_CAP_MAX : v);
 }
 
+/* ---- obs#124 (vstack#45, send ABI 5): the sender threads' scheduling ----
+ *
+ * send_slice_100us = jxs-send's EEVDF slice in 0.1 ms (0 = the kernel's own, 1..255), used only
+ * while jxs-send is not SCHED_FIFO; send_fifo_prio = SCHED_FIFO for the sender threads (0 =
+ * SCHED_OTHER, 1..89, below the capture's 90); send_nice = jxs-send's nice (0 = unchanged,
+ * -20..19). All three default to 0 (as before); camera-box sets the values. The library fails the
+ * open on a priority over 89 or a nice outside -20..19, so these clamp into its bounds and a setting
+ * never makes the start fail. A refused priority or nice (no RLIMIT_RTPRIO / RLIMIT_NICE) is only
+ * the library's WARN. */
+#define CB_JXS_OUT_SEND_SLICE_100US_MAX 255
+#define CB_JXS_OUT_SEND_FIFO_PRIO_MAX 89
+#define CB_JXS_OUT_SEND_NICE_MIN (-20)
+#define CB_JXS_OUT_SEND_NICE_MAX 19
+
+static inline uint8_t cb_jxs_out_send_slice_100us(long long v)
+{
+	if (v <= 0)
+		return 0;
+	return (uint8_t)(v > CB_JXS_OUT_SEND_SLICE_100US_MAX ? CB_JXS_OUT_SEND_SLICE_100US_MAX : v);
+}
+
+static inline uint8_t cb_jxs_out_send_fifo_prio(long long v)
+{
+	if (v <= 0)
+		return 0;
+	return (uint8_t)(v > CB_JXS_OUT_SEND_FIFO_PRIO_MAX ? CB_JXS_OUT_SEND_FIFO_PRIO_MAX : v);
+}
+
+static inline int8_t cb_jxs_out_send_nice(long long v)
+{
+	if (v < CB_JXS_OUT_SEND_NICE_MIN)
+		return (int8_t)CB_JXS_OUT_SEND_NICE_MIN;
+	if (v > CB_JXS_OUT_SEND_NICE_MAX)
+		return (int8_t)CB_JXS_OUT_SEND_NICE_MAX;
+	return (int8_t)v;
+}
+
 /* The resend counters are not in cbjxs_send_stats (v0.1.25): only the sender's own status line
  * carries them, `... resend_requests=N resent=N resend_missed=N resend_capped=N resend_fails=N ...`
  * (`-` each while resends are off). The output drops that line (cb_jxs_out_forward_line) and logs its
