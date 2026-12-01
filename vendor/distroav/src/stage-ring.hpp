@@ -86,6 +86,18 @@ public:
 		height_ = height;
 		format_ = format;
 		slots_ok_ = width && height;
+#ifdef _WIN32
+		/* A D3D11 device rebuild releases the staging textures; the worker must not be
+		   reading a mapped one then. */
+		if (!loss_registered_) {
+			gs_device_loss loss = {};
+			loss.device_loss_release = [](void *data) { static_cast<cb_stage_ring *>(data)->drain(); };
+			loss.device_loss_rebuild = [](void *, void *) {};
+			loss.data = this;
+			gs_register_loss_callbacks(&loss);
+			loss_registered_ = true;
+		}
+#endif
 		for (auto &s : slot_) {
 			s.surf = slots_ok_ ? gs_stagesurface_create(width, height, format) : nullptr;
 			s.state = SLOT_FREE;
@@ -152,6 +164,12 @@ public:
 	{
 		drain();
 		stop_worker();
+#ifdef _WIN32
+		if (loss_registered_) {
+			gs_unregister_loss_callbacks(this);
+			loss_registered_ = false;
+		}
+#endif
 		destroy_slots();
 		width_ = height_ = 0;
 		slots_ok_ = false;
@@ -162,6 +180,7 @@ public:
 	uint64_t sent() const { return sent_.load(); }
 	uint64_t skipped_busy() const { return skipped_busy_; }
 	uint64_t queue_full() const { return queue_full_.load(); }
+	uint64_t map_fail() const { return map_fail_; }
 
 private:
 	struct slot {
@@ -337,6 +356,9 @@ private:
 	uint32_t width_ = 0, height_ = 0;
 	enum gs_color_format format_ = GS_UNKNOWN;
 	bool slots_ok_ = false;
+#ifdef _WIN32
+	bool loss_registered_ = false;
+#endif
 	uint64_t tick_ = 0;
 
 	/* graphics-thread counters */

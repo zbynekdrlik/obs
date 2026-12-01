@@ -22,9 +22,9 @@
 #include <media-io/video-frame.h>
 #include <chrono>
 #include <cstdint>
+#include "stage-ring.hpp"
 #ifdef __linux__
 #include "ndi-sender-port.h"
-#include "stage-ring.hpp"
 #endif
 
 #include <QDesktopServices>
