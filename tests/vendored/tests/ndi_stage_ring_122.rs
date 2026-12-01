@@ -91,9 +91,12 @@ static void gs_stage_texture(gs_stagesurf_t *s, gs_texture_t *t)
 		memset(&s->buf[(size_t)y * s->linesize], t->value, s->w * 4);
 	s->staged_tick = g_tick;
 }
+static bool fail_map = false;
 static bool gs_stagesurface_map(gs_stagesurf_t *s, uint8_t **data, uint32_t *linesize)
 {
 	if (std::this_thread::get_id() != main_id) FAIL("map off the graphics thread");
+	if (fail_map)
+		return false;
 	if (g_tick - s->staged_tick < 2)
 		FAIL("sync readback: map at tick %llu of a surface staged at tick %llu",
 		     (unsigned long long)g_tick, (unsigned long long)s->staged_tick);
@@ -114,9 +117,12 @@ static std::atomic<int> in_copy{0};
 static std::vector<uint8_t> frame_buf;
 static std::vector<int> sent_values;
 static std::atomic<int> sent_count{0};
+static std::atomic<bool> queue_is_full{false};
 static bool video_output_lock_frame(video_t *, struct video_frame *f, int, uint64_t)
 {
 	if (std::this_thread::get_id() == main_id) FAIL("copy on the graphics thread");
+	if (queue_is_full.load())
+		return false;
 	in_copy++;
 	while (hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	memset(f, 0, sizeof(*f));
@@ -216,14 +222,67 @@ int main()
 		tex.value = 17;
 		ring.stage(&tex, 17);
 
-		/* sent frames stay in staging order */
-		for (size_t i = 1; i < sent_values.size(); i++)
-			if (sent_values[i] <= sent_values[i - 1]) { fprintf(stderr, "out of order at %zu\n", i); return 33; }
-
 		ring.destroy();
 		if (destroyed != CB_STAGE_RING_SLOTS) return 34;
 		for (int i = 0; i < CB_STAGE_RING_SLOTS; i++)
 			if (ring.state(i) != cb_stage_ring::SLOT_FREE) return 35;
+
+		/* sent frames stay in staging order (the worker is joined, so no race on the vector) */
+		for (size_t i = 1; i < sent_values.size(); i++)
+			if (sent_values[i] <= sent_values[i - 1]) { fprintf(stderr, "out of order at %zu\n", i); return 33; }
+	}
+
+	{
+		cb_stage_ring ring;
+		ring.set_name("MULTIVIEW");
+		if (!ring.resize(8, 4, GS_BGRA)) return 50;
+		gs_texture tex{0};
+		auto tick = [&](int t) {
+			g_tick = (uint64_t)t;
+			bool ok = ring.begin(&out);
+			if (ok) {
+				tex.value = (uint8_t)t;
+				ring.stage(&tex, (uint64_t)t);
+			}
+			return ok;
+		};
+
+		/* the video output has no free frame: counted, never retried */
+		queue_is_full = true;
+		for (int t = 101; t <= 103; t++)
+			if (!tick(t)) return 51;
+		for (int i = 0; i < 2000 && ring.queue_full() == 0; i++)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		if (ring.queue_full() != 1) return 52;
+		queue_is_full = false;
+
+		/* a failed map frees the slot and is counted */
+		fail_map = true;
+		if (!tick(104)) return 53;
+		fail_map = false;
+		if (ring.map_fail() != 1) return 54;
+
+		/* destroy while the worker holds a copy: it waits for the copy, then joins */
+		hold = true;
+		for (int t = 105; t <= 108 && in_copy.load() == 0; t++) {
+			tick(t);
+			for (int i = 0; i < 200 && in_copy.load() == 0; i++)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		if (in_copy.load() == 0) return 55;
+		const int before = sent_count.load();
+		std::thread release([] {
+			std::this_thread::sleep_for(std::chrono::milliseconds(60));
+			hold = false;
+		});
+		auto t0 = std::chrono::steady_clock::now();
+		ring.destroy();
+		auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - t0).count();
+		release.join();
+		if (ms < 40) { fprintf(stderr, "destroy returned after %lld ms, before the copy\n", (long long)ms); return 56; }
+		if (sent_count.load() != before + 1) return 57;
+		if (destroyed != 2 * CB_STAGE_RING_SLOTS) return 58;
 	}
 	if (errors.load()) return 40;
 	printf("ok sent=%zu\n", sent_values.size());
@@ -294,9 +353,26 @@ fn the_preview_output_and_the_ndi_filter_use_the_ring() {
         ),
     ] {
         let src = repo(file);
-        assert!(
-            src.contains("#include \"stage-ring.hpp\""),
-            "obs#122: {file} does not include stage-ring.hpp"
+        let inc = src
+            .find("#include \"stage-ring.hpp\"")
+            .unwrap_or_else(|| panic!("obs#122: {file} does not include stage-ring.hpp"));
+        // the include must not sit under a platform #if (the Windows build needs it too)
+        let depth: i32 = src[..inc]
+            .lines()
+            .map(|l| {
+                let l = l.trim_start();
+                if l.starts_with("#if") {
+                    1
+                } else if l.starts_with("#endif") {
+                    -1
+                } else {
+                    0
+                }
+            })
+            .sum();
+        assert_eq!(
+            depth, 0,
+            "obs#122: {file} includes stage-ring.hpp inside an #if block"
         );
         for banned in [
             "gs_stagesurface_map(",
@@ -317,6 +393,34 @@ fn the_preview_output_and_the_ndi_filter_use_the_ring() {
         assert!(
             b < r,
             "obs#122: {file} must ask the ring for a free slot before it renders (a skipped tick skips the render too)"
+        );
+    }
+    let filter = repo("vendor/distroav/src/ndi-filter.cpp");
+    for (func, ring_call, what) in [
+        (
+            "void ndi_filter_destroy(void *data)",
+            "f->ring->destroy();",
+            "destroy the ring",
+        ),
+        (
+            "void ndi_filter_render_video(void *data",
+            "f->ring->resize(",
+            "resize (drain) the ring",
+        ),
+    ] {
+        let body = &filter[filter
+            .find(func)
+            .unwrap_or_else(|| panic!("obs#122: no `{func}` in ndi-filter.cpp"))..];
+        let body = &body[..body.find("\n}\n").expect("obs#122: function end")];
+        let ring_at = body
+            .find(ring_call)
+            .unwrap_or_else(|| panic!("obs#122: `{func}` never calls `{ring_call}`"));
+        let close = body
+            .find("video_output_close(f->video_output)")
+            .unwrap_or_else(|| panic!("obs#122: `{func}` never closes f->video_output"));
+        assert!(
+            ring_at < close,
+            "obs#122: `{func}` must {what} before it closes f->video_output (the worker copies into it)"
         );
     }
     let preview = repo("vendor/distroav/src/preview-output.cpp");
