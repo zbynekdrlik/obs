@@ -139,7 +139,7 @@ static char g_resend_words[CB_JXS_OUT_RESEND_WORDS_LEN] = CB_JXS_OUT_RESEND_WORD
 static void jxs_output_forward_log(int level, const char *message)
 {
 	if (!cb_jxs_out_forward_line(message)) {
-		char words[CB_JXS_OUT_RESEND_WORDS_LEN];
+		char words[CB_JXS_OUT_RESEND_WORDS_LEN] = "";
 		if (cb_jxs_out_resend_words(message, words, sizeof words)) {
 			std::lock_guard<std::mutex> lock(g_resend_words_mutex);
 			memcpy(g_resend_words, words, sizeof words);
