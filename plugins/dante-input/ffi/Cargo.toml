@@ -1,6 +1,6 @@
 [package]
 name = "dante-input-ffi"
-version = "0.4.68"
+version = "0.4.69"
 edition = "2024"
 # Let-chains (src/lib.rs Sink::process, obs#53).
 rust-version = "1.88"
@@ -55,7 +55,8 @@ crate-type = ["staticlib", "rlib"]
 # v0.6.215 (obs#104, dstack#405 consumer sync): additive API only (TxThreadLook, TxThreadStats::take_look, stream::split::tsc, Windows thread_cpu_of_windows); the TX late watch line gains pass_max_us / pass_max_cpu_us / oversleep_max_us after since_escape_us. 0.6.214 has no library change. No config change, no latency change, nothing dante-input calls moved.
 # v0.6.218 (obs#106): v0.6.217 dstack#489 a packet a ring (65536 samples) or more from now feeds no holes, loss, ages or wire_late and counts only as late (strih-snv read rx_loss=144630793930 after a transmitter re-grant: its first packets carried another time base's stamps); a real silence longer than a ring still counts as loss. v0.6.218 changes tests only. No API change, no latency change.
 # v0.6.236 (obs#112, camera-box#1553): dstack#408 the pump watch line (and the no-loss info line) ends with pass_max_us / pass_max_cpu_us after max_process_cpu_us, status engine pass peaks; 2 thread-CPU reads + 1 epoch read a pump pass. v0.6.227 dstack#504 held flow requests answered in order once the TX clock is ready. v0.6.234 dstack#515 a TX channel meters its source (put_at peak). v0.6.225/0.6.230 dsync-ptp v1.35.14 -> v1.35.20 (report-only arrival-latency step WARN/INFO, status clock.follower.latency_steps). v0.6.224/0.6.226 TX age view (additive). v0.6.220 dstack#493 an overridden RX flow listed at its played latency (no override here). v0.6.222 frame-sender hosts only (Linux: the escape relay waits with park). v0.6.219/0.6.235 NIC standard v5-v8; v0.6.233 Windows waits; dtray/dlisten tools. No API dante-input calls moved, no config change, no latency change.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.236" }
+# v0.6.244 (obs#118, camera-box#1553): dstack#524 the RX gap warning `RX packets missing from a flow ...` ends with lost_runs=<start>+<frames>,... lost_runs_dropped= lost_runs_first_unix_ms= (each run recorded by the writer into a fixed ring of atomics: no lock, no allocation, nothing while nothing is lost). v0.6.239 dstack#408 that warning ends with last_lost_unix_ms. v0.6.241 dstack#526 both pump watch lines end with worst_drain_us / _datagrams / _slots / _slot_max / _capped / _gap_us / _read_max_us / _slow_reads after pass_max_cpu_us (a seqlock record on the pump thread; two Instant reads per recv). v0.6.243 dstack#527 discovery keeps same-name answers apart (Discovery::answers / same_names, additive; a `discovery: two or more devices answer under one name` line on a count change). v0.6.237/238/240/242 Windows lan-selfheal and the NIC checker, tools only. No API dante-input calls moved, no config change, no latency change.
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.244" }
 # obs#94: clock_gettime(CLOCK_MONOTONIC), os_gettime_ns's clock, for the hand-off lead.
 libc = "0.2"
 rtrb = "0.3"
