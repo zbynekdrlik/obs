@@ -24,6 +24,7 @@
 #include <cstdint>
 #ifdef __linux__
 #include "ndi-sender-port.h"
+#include "stage-ring.hpp"
 #endif
 
 #include <QDesktopServices>
@@ -54,9 +55,9 @@ typedef struct {
 	bool rendered;
 
 	gs_texrender_t *texrender;
-	gs_stagesurf_t *stagesurface;
-	uint8_t *video_data;
-	uint32_t video_linesize;
+	// obs#122 (camera-box#1569): the GPU -> CPU readback ring + copy worker, so the
+	// graphics thread never waits for the readback or does the frame memcpy.
+	cb_stage_ring *ring;
 
 	video_t *video_output;
 	bool is_audioonly;
@@ -358,8 +359,12 @@ void ndi_filter_render_video(void *data, gs_effect_t *)
 	uint32_t height = obs_source_get_height(f->obs_source);
 
 	if (f->known_width != width || f->known_height != height) {
-		gs_stagesurface_destroy(f->stagesurface);
-		f->stagesurface = gs_stagesurface_create(width, height, TEXFORMAT);
+		// obs#122: resize drains the ring (its worker copies into f->video_output) before
+		// the video_output below is closed.
+		f->ring->set_name(obs_source_get_name(f->obs_source));
+		if (!f->ring->resize(width, height, TEXFORMAT))
+			obs_log(LOG_WARNING, "ndi_filter '%s': no %ux%u stagesurfaces (obs#122)",
+				obs_source_get_name(f->obs_source), width, height);
 
 		video_output_info vi = {0};
 		vi.format = VIDEO_FORMAT_BGRA;
@@ -378,6 +383,13 @@ void ndi_filter_render_video(void *data, gs_effect_t *)
 
 		f->known_width = width;
 		f->known_height = height;
+	}
+
+	// obs#122: hand an older staged frame to the copy worker; no free slot = the worker is
+	// still copying, so this tick's frame is skipped (render included), never waited for.
+	if (!f->ring->begin(f->video_output)) {
+		f->rendered = true;
+		return;
 	}
 
 	gs_texrender_reset(f->texrender);
@@ -401,22 +413,7 @@ void ndi_filter_render_video(void *data, gs_effect_t *)
 		gs_blend_state_pop();
 		gs_texrender_end(f->texrender);
 
-		gs_stage_texture(f->stagesurface, gs_texrender_get_texture(f->texrender));
-		if (gs_stagesurface_map(f->stagesurface, &f->video_data, &f->video_linesize)) {
-			video_frame output_frame;
-			if (video_output_lock_frame(f->video_output, &output_frame, 1, os_gettime_ns())) {
-				uint32_t linesize = output_frame.linesize[0];
-				for (uint32_t i = 0; i < f->known_height; ++i) {
-					uint32_t dst_offset = linesize * i;
-					uint32_t src_offset = f->video_linesize * i;
-					memcpy(output_frame.data[0] + dst_offset, f->video_data + src_offset, linesize);
-				}
-
-				video_output_unlock_frame(f->video_output);
-			}
-
-			gs_stagesurface_unmap(f->stagesurface);
-		}
+		f->ring->stage(gs_texrender_get_texture(f->texrender), os_gettime_ns());
 
 		// camera-box #879: update this sender's render-cost EWMA and clear the #293 skip
 		// run -- only when a render actually ran (gs_texrender_begin succeeded), mirroring
@@ -596,6 +593,7 @@ void *ndi_filter_create(obs_data_t *settings, obs_source_t *obs_source)
 	auto f = (ndi_filter_t *)bzalloc(sizeof(ndi_filter_t));
 	f->obs_source = obs_source;
 	f->texrender = gs_texrender_create(TEXFORMAT, GS_ZS_NONE);
+	f->ring = new cb_stage_ring();
 	pthread_mutex_init(&f->ndi_sender_video_mutex, NULL);
 	pthread_mutex_init(&f->ndi_sender_audio_mutex, NULL);
 	obs_get_video_info(&f->ovi);
@@ -657,13 +655,21 @@ void ndi_filter_destroy(void *data)
 
 	ndi_filter_disconnect_rename_handlers(f);
 
+	// obs#122: stop the ring's worker (it copies into f->video_output) and free its
+	// stagesurfaces before the video_output closes.
+	obs_enter_graphics();
+	f->ring->destroy();
+	obs_leave_graphics();
+	delete f->ring;
+	f->ring = nullptr;
+
 	video_output_close(f->video_output);
 
 	ndi_sender_destroy(f);
 
-	gs_stagesurface_unmap(f->stagesurface);
-	gs_stagesurface_destroy(f->stagesurface);
+	obs_enter_graphics();
 	gs_texrender_destroy(f->texrender);
+	obs_leave_graphics();
 
 	if (f->audio_conv_buffer) {
 		obs_log(LOG_DEBUG, "ndi_filter_destroy: freeing %zu bytes", f->audio_conv_buffer_size);
