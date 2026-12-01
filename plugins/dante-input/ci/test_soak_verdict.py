@@ -115,6 +115,16 @@ class SoakVerdict(unittest.TestCase):
         (g,) = sv.pump_seconds([self.LATE + " pass_max_us=300 pass_max_cpu_us=-"])
         self.assertIsNone(sv.num(g, "pass_max_cpu_us"))
         self.assertIn("pass=300 us (cpu - us)", sv.split_verdict(g))
+        # dlink v0.6.241 (dstack#526, obs#118): eight worst_drain_* fields after pass_max_cpu_us
+        (w,) = sv.pump_seconds(
+            [
+                line + " worst_drain_us=1986 worst_drain_datagrams=34 worst_drain_slots=2 worst_drain_slot_max=30 "
+                "worst_drain_capped=false worst_drain_gap_us=1700 worst_drain_read_max_us=900 worst_drain_slow_reads=3"
+            ]
+        )
+        self.assertEqual(sv.num(w, "pass_max_us"), 20210)
+        self.assertEqual(sv.num(w, "worst_drain_read_max_us"), 900)
+        self.assertEqual(sv.split_verdict(w).split(" [")[0], sv.split_verdict(f).split(" [")[0])
         # a v0.6.159..v0.6.235 line has no pass part
         self.assertNotIn("pass=", sv.split_verdict(sv.pump_seconds([self.LATE])[0]))
 
