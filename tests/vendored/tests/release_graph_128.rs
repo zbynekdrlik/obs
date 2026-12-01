@@ -96,6 +96,21 @@ fn the_strih_obs_build_keeps_its_compiler_cache() {
         step.contains("CCACHE_DIR: ${{ github.workspace }}/.ccache"),
         "obs#128: Build OBS does not use the cached dir"
     );
+    assert!(
+        cache.contains("uses: actions/cache/restore@v4"),
+        "obs#128: the restore step must not save (only main saves)"
+    );
+    let save = strih
+        .find("name: Save the OBS compiler cache (obs#128, main only)")
+        .expect("obs#128: no save step");
+    assert!(save > build, "obs#128: the cache is saved before the build");
+    let save_step = &strih[save..];
+    let save_step = &save_step[..save_step.find("\n      - name:").unwrap_or(save_step.len())];
+    assert!(
+        save_step.contains("if: github.ref == 'refs/heads/main'")
+            && save_step.contains("uses: actions/cache/save@v4"),
+        "obs#128: only a run on main may save the ccache (the repo's 10 GB cache cap)"
+    );
     let preset = read("vendor/obs-studio/CMakePresets.json");
     let ci = &preset[preset.find("\"name\": \"ubuntu-ci\"").unwrap() + 1..];
     let ci = &ci[..ci.find("\"name\":").unwrap_or(ci.len())];

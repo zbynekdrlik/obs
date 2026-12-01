@@ -530,12 +530,13 @@ jobs:
           echo "resolved CEF_ROOT_DIR=$cef_dir"
 
       # obs#128: the ubuntu-ci preset already builds through ccache (ENABLE_CCACHE), but its cache
-      # started empty on every run, so the OBS build took ~8 min. This keeps it. The key is per commit, so every
-      # run saves its cache; restore-keys take the newest one of this runner image. A tag run can
-      # restore what the main proof run saved (a ref reads its own and the default branch's caches).
-      # CCACHE_COMPILERCHECK=content keys on the compiler binary's bytes, not its mtime.
+      # started empty on every run, so the OBS build took ~8 min. This keeps it. Every run restores the
+      # newest cache of this runner image (restore-keys). Only a run on main (the release proof
+      # dispatch) saves one: a tag or dev run reads its own and the default branch's caches, and
+      # saving from every run would fill the repo's 10 GB cache and evict the CEF archive (review
+      # on PR #129). CCACHE_COMPILERCHECK=content keys on the compiler binary's bytes, not its mtime.
       - name: Restore the OBS compiler cache (obs#128)
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-obs-strih-ubuntu-26.04-${{ github.sha }}
@@ -566,6 +567,13 @@ jobs:
           ccache --zero-stats
           cmake --build build_ubuntu --parallel
           ccache --show-stats
+
+      - name: Save the OBS compiler cache (obs#128, main only)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-obs-strih-ubuntu-26.04-${{ github.sha }}
 
       - name: Install OBS SDK prefix (+ Development component, the #392 trick)
         working-directory: vendor/obs-studio
