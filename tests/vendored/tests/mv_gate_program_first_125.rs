@@ -137,11 +137,12 @@ int main(void)
                 60 * 60, s.max_consec_skips);
         return 8;
     }
-    /* and a light one keeps the divisor's 30 fps */
+    /* and a light one keeps the divisor's 30 fps: every even tick, plus the warm-up render on tick 1
+     * (cost 0 renders once to measure, before the cadence skip) */
     s = run(i60, 2, 3 * MS, 5 * MS, 6 * MS, 5, 60 * 60);
-    if (s.renders != 60 * 60 / 2) {
+    if (s.renders != 60 * 60 / 2 + 1) {
         fprintf(stderr, "FAIL: 60 fps: a light MV rendered %d, want %d (the divisor's 30 fps)\n", s.renders,
-                60 * 60 / 2);
+                60 * 60 / 2 + 1);
         return 9;
     }
     printf("ok\n");
