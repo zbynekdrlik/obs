@@ -122,12 +122,24 @@ int main(void)
                 s.renders, ticks, s.max_consec_skips);
         return 6;
     }
+    /* The accepted trade-off (owner: ~15 fps is fine): a forced render still costs what it costs.
+     * Only a spike render (7 + 35 ms) runs its tick late, never a normal one (7 + 22 ms), and the
+     * tick after it is MV-free (max_consec_renders above). */
+    if (s.late_ticks != s.renders / 7) {
+        fprintf(stderr, "FAIL: strih: %d late program ticks, want only the %d spike renders\n", s.late_ticks,
+                s.renders / 7);
+        return 10;
+    }
 
     /* a light MV on the same canvas (pre 7 + 10 ms << 70 %) keeps its full 30 fps */
     s = run(i30, 2, 7 * MS, 10 * MS, 12 * MS, 7, ticks);
     if (s.renders != ticks) {
         fprintf(stderr, "FAIL: a light MV on a 30 fps canvas rendered %d of %d ticks\n", s.renders, ticks);
         return 7;
+    }
+    if (s.late_ticks != 0) {
+        fprintf(stderr, "FAIL: a light MV on a 30 fps canvas made %d program ticks late\n", s.late_ticks);
+        return 11;
     }
 
     /* 60 fps canvas (divisor 2): a heavy MV is still >= 15 fps, never more than 3 skips in a row */

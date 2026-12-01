@@ -134,8 +134,11 @@ static inline bool obs_display_should_skip(uint32_t render_divisor, uint32_t fra
  *   - the cost is max(EWMA, a decaying recent PEAK of the display's own render ns);
  *   - the budget is 70 % of the interval, which keeps the program a real margin;
  *   - the floor counts skips per canvas rate: at most round(66.7 ms / interval) - 1 skips in a row
- *     (at least 1), so the MV renders at >= ~15 fps (30 fps canvas: 1; 60 fps: 3, as before);
- *   - the floor beats the cadence skip, so a skip run never passes it.
+ *     (at least 1): >= 15 fps on a 30 or 60 fps canvas (1 / 3 skips, 60 fps as before), and
+ *     canvas / 2 below 30 fps (12.5 fps at 25), never a few fps;
+ *   - the floor beats the cadence skip and the budget, so a skip run never passes it. The
+ *     trade-off (owner rule: ~15 fps is fine): a forced render still costs what it costs, and a
+ *     35 ms spike on a 33 ms tick runs that one tick late. The tick after it is always MV-free.
  * On strih the MV then renders on every other tick: each MV-free tick absorbs a spike's overrun.
  * The aux senders (obs_aux_sender_should_skip, obs.c) keep obs_display_should_skip() unchanged.
  */
@@ -147,7 +150,7 @@ static inline uint64_t obs_display_mv_budget_ns(uint64_t interval_ns)
 	return interval_ns * OBS_DISPLAY_MV_BUDGET_PCT / 100u;
 }
 
-/* The longest skip run that still leaves the MV >= ~15 fps at this canvas rate (>= 1). */
+/* The longest skip run that keeps the MV near 15 fps at this canvas rate (>= 1; 25 fps: 1 = 12.5 fps). */
 static inline uint32_t obs_display_max_consecutive_skips(uint64_t interval_ns)
 {
 	if (interval_ns == 0)
