@@ -33,6 +33,9 @@ runtime_packages_from_ldd() {
   local stage="${1:?stage dir required}" line path pkg soname
   local stage_norm="${stage%/}"
   local out=""
+  # obs#128: every staged .so lists the same system libraries, so ask dpkg once per unique path
+  # (once per ldd line took 543 s of the strih release job).
+  local -A seen=()
   while IFS= read -r line; do
     case "$line" in
       *'=> not found'*)
@@ -50,6 +53,8 @@ runtime_packages_from_ldd() {
         case "$path" in
           "$stage_norm"/*) continue ;;                    # bundle-internal -> drop
         esac
+        [ -z "${seen[$path]+x}" ] || continue             # obs#128: this path is already mapped
+        seen[$path]=1
         pkg="$(dpkg -S "$path" 2>/dev/null | head -n1 | cut -d: -f1)" || true
         if [ -n "$pkg" ]; then
           out+="${pkg}"$'\n'
