@@ -419,7 +419,9 @@ jobs:
 
   linux-genlock-build-strih:
     name: Full Linux genlock bundle -- strih variant (issue 1317)
-    needs: [linux-distroav-compile-check, dante-input-ffi]
+    # obs#128: runs in parallel with the vendored C++ compile gate (~17 min, mostly apt), which
+    # guards the release from publish-release's needs instead of holding this job back.
+    needs: [dante-input-ffi]
     # issue 1317 (owner ROZHODNUTÉ 18.9.): the strih-snv notebook runs Ubuntu 26.04 (resolute) --
     # noble's ffmpeg/Qt sonames (libavcodec60 / Qt 6.4) do not exist there, so the strih bundle must
     # be built on the 26.04 runner or it cannot load on the box. ONLY this job moves; the imag-parity
@@ -527,6 +529,19 @@ jobs:
           echo "CEF_ROOT_DIR=$cef_dir" >> "$GITHUB_ENV"
           echo "resolved CEF_ROOT_DIR=$cef_dir"
 
+      # obs#128: the ubuntu-ci preset already builds through ccache (ENABLE_CCACHE), but its cache
+      # started empty on every run, so the OBS build took ~8 min. This keeps it. The key is per commit, so every
+      # run saves its cache; restore-keys take the newest one of this runner image. A tag run can
+      # restore what the main proof run saved (a ref reads its own and the default branch's caches).
+      # CCACHE_COMPILERCHECK=content keys on the compiler binary's bytes, not its mtime.
+      - name: Restore the OBS compiler cache (obs#128)
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-obs-strih-ubuntu-26.04-${{ github.sha }}
+          restore-keys: |
+            ccache-obs-strih-ubuntu-26.04-
+
       - name: Configure OBS (ubuntu-ci preset + genlock build flags, strih variant)
         working-directory: vendor/obs-studio
         run: >
@@ -541,7 +556,16 @@ jobs:
 
       - name: Build OBS
         working-directory: vendor/obs-studio
-        run: cmake --build build_ubuntu --parallel
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 2G
+        run: |
+          set -euo pipefail
+          ccache --zero-stats
+          cmake --build build_ubuntu --parallel
+          ccache --show-stats
 
       - name: Install OBS SDK prefix (+ Development component, the #392 trick)
         working-directory: vendor/obs-studio
@@ -1161,7 +1185,8 @@ jobs:
   publish-release:
     name: Publish the release (tag vX.Y.Z on main)
     # a release also needs the vendored-source guards green (dante-input-ffi gates it via strih)
-    needs: [linux-genlock-build-strih, vendored-tests]
+    # and the vendored C++ compile gate (obs#128: no longer ahead of the strih build)
+    needs: [linux-genlock-build-strih, vendored-tests, linux-distroav-compile-check]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
