@@ -6,6 +6,9 @@ paths:
   - "tests/vendored/tests/mv_gate_program_first_125.rs"
   - "tests/vendored/tests/mv_audit_emit.rs"
   - "tests/vendored/tests/display_gate_every_display_130.rs"
+  - "vendor/obs-studio/frontend/components/Multiview*"
+  - "vendor/obs-studio/frontend/components/multiview-split.h"
+  - "tests/vendored/tests/mv_split_cells_126.rs"
 ---
 
 # The display gate (render_display, obs-display-budget.h)
@@ -26,5 +29,6 @@ paths:
 - The `multiview-audit:` line's `floor=` is `min(floor(target), floor(guaranteed))`, the guaranteed rate being canvas / (max skips + 1). camera-box's consumers classify `rendered_fps` against that value. New fields go at the END of the format string as a separate literal (`" mv_peak_ms=%.2f"`): `mv_audit_emit.rs` matches the old string up to its closing quote.
 - A replay harness must count the warm-up render. Cost 0 renders on tick 1, before the cadence skip.
 - Syntax-check: `gcc -std=gnu11 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -I vendor/obs-studio/libobs -I vendor/obs-studio/deps/libcaption -I vendor/obs-studio/build_ubuntu/{config,libobs} vendor/obs-studio/libobs/obs-display.c`.
-- Not done (obs#125 decision): splitting one MV render's cells over two ticks. That needs a per-cell scheduler in the frontend Multiview.
+- obs#126: the frontend Multiview splits its cells over two renders when its full cost EWMA is > 11.1 ms (joins again < 8.3 ms; `multiview-split.h`, pure, tested by `mv_split_cells_126.rs`). Split = one persistent `gs_texrender`, no clear, only the due cells (even slots on phase 0; odd slots + preview on phase 1; program every render), then a blit with framebuffer sRGB and blending off (GL: `gs_effect_set_texture` skips the sRGB decode, so the copy is bit-exact). A full redraw runs on a new/resized texture and after `Update()`. Each cell repaints its own opaque frame + background before its picture and label, so a pass without a clear never stacks the translucent label boxes. `mv_cells` on the audit line then reads the per-render share; the mode change logs `multiview: split cells over N render(s)`. The gate is unchanged; it just sees half the cost.
+- Local syntax check of Multiview.cpp (the frontend is not built in build_ubuntu): a stub `widgets/OBSBasic.hpp` (QApplication include, `Str`, the 3 OBSBasic methods) plus `-I /usr/include/x86_64-linux-gnu/qt6{,/QtCore,/QtGui,/QtWidgets} -fPIC`.
 - Gotcha: the Windows workflows (`windows-genlock-fast.yml`, `windows-genlock.yml`) text-gate obs-display.c, the gate call and the budget line, after whitespace normalization. A gate change must update those `[regex]::Escape('...')` lines too, or Windows FAST fails in "Assert" (run 46716253370).
