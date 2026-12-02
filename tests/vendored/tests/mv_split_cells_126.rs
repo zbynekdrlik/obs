@@ -124,6 +124,41 @@ int main(void)
     if (mv_split_next_phase(0, 2) != 1 || mv_split_next_phase(1, 2) != 0) FAIL("split phase must alternate");
     if (mv_split_next_phase(1, 1) != 0) FAIL("one part resets the phase");
 
+    /* review (PR #135): the per-render state step, a sequence of renders */
+    struct mv_split_state st = MV_SPLIT_STATE_INIT;
+    if (st.parts != 1 || st.phase != 0 || !st.needs_full) FAIL("init state");
+    /* one part, 22 ms (2 ms of it the program cell drawn every render): split, ask a full redraw */
+    if (!mv_split_finish(&st, 22 * MS, 2 * MS, false, false, true)) FAIL("22 ms must change the mode");
+    if (st.parts != 2 || st.phase != 0 || !st.needs_full) FAIL("entering split: parts %u phase %u full %d", st.parts, st.phase, st.needs_full);
+    /* the first split render is a full redraw (needs_full), also on a resize or a failed bind */
+    if (!mv_split_full(&st, true, true)) FAIL("needs_full must force a full redraw");
+    if (mv_split_finish(&st, 22 * MS, 2 * MS, true, true, true)) FAIL("a full redraw at 22 ms keeps the mode");
+    if (st.needs_full) FAIL("a full redraw into the texture clears needs_full");
+    if (st.prev_part_ns != 10 * MS) FAIL("after a full redraw the previous half is half the cells: %llu", (unsigned long long)st.prev_part_ns);
+    if (st.cost_ewma_ns != 22 * MS) FAIL("ewma %llu", (unsigned long long)st.cost_ewma_ns);
+    if (mv_split_full(&st, true, true)) FAIL("a split pass with a bound, matching texture is not full");
+    if (!mv_split_full(&st, true, false)) FAIL("a resized texture is a full redraw");
+    if (!mv_split_full(&st, false, true)) FAIL("a texture that cannot be bound is a full (direct) draw");
+    /* a split pass: 10 ms cells + 2 ms program; the full cost counts the program once (22, not 24) */
+    const uint32_t phase_before = st.phase;
+    mv_split_finish(&st, 12 * MS, 2 * MS, true, false, true);
+    if (st.cost_ewma_ns != 22 * MS) FAIL("split full cost must count the every-render draws once: ewma %llu", (unsigned long long)st.cost_ewma_ns);
+    if (st.phase == phase_before) FAIL("a split pass must advance the phase");
+    /* a full draw that did not use the texture leaves needs_full as it was */
+    st.needs_full = true;
+    mv_split_finish(&st, 22 * MS, 2 * MS, false, true, true);
+    if (!st.needs_full) FAIL("a direct full draw must not clear needs_full");
+    /* cheap again: joins once, phase 0 */
+    int changes = 0;
+    for (int r = 0; r < 64; r++)
+        changes += mv_split_finish(&st, 4 * MS, 2 * MS, false, st.parts < 2, true) ? 1 : 0;
+    if (st.parts != 1 || st.phase != 0 || changes != 1) FAIL("join: parts %u phase %u changes %d", st.parts, st.phase, changes);
+    /* not allowed (the DRM HDMI Multiview, a non-sRGB swapchain): never splits */
+    struct mv_split_state off = MV_SPLIT_STATE_INIT;
+    for (int r = 0; r < 8; r++)
+        if (mv_split_finish(&off, 30 * MS, 2 * MS, false, false, false)) FAIL("split not allowed must not change the mode");
+    if (off.parts != 1) FAIL("split not allowed: parts %u", off.parts);
+
     printf("ok\n");
     return 0;
 }
@@ -185,15 +220,19 @@ fn the_multiview_renders_the_due_cells_into_one_texture_and_blits_it_126() {
         "void Multiview::Render(uint32_t cx, uint32_t cy)",
     ));
     for needle in [
-        "mv_split_scene_due(i, splitPhase, splitParts, fullRedraw)",
-        "mv_split_preview_due(splitPhase, splitParts, fullRedraw)",
+        "mv_split_scene_due(i, split.phase, split.parts, fullRedraw)",
+        "mv_split_preview_due(split.phase, split.parts, fullRedraw)",
         "gs_texrender_reset(splitTex);",
         "gs_texrender_begin(splitTex, cx, cy)",
         "gs_texrender_end(splitTex);",
         "gs_draw_sprite(gs_texrender_get_texture(splitTex), 0, cx, cy);",
-        "splitPhase = mv_split_next_phase(splitPhase, splitParts);",
-        "mv_split_full_cost(splitParts, cellSumNs, splitPrevPartNs)",
-        "mv_split_parts(splitParts, splitCostEwmaNs)",
+        "mv_split_finish(&split, cellSumNs, everyRenderNs, useTex, fullRedraw, splitAllowed)",
+        "mv_split_full(&split, useTex,",
+        // review: an 8-bit sRGB texture only stands in for an sRGB swapchain (D3D11 picks
+        // SRGB_16F / scRGB on a 10-bit or HDR screen); elsewhere the cells draw direct
+        "gs_get_color_space() == GS_CS_SRGB",
+        // review: the letterbox keeps the display's opaque alpha
+        "clearColor.w = 1.0f;",
     ] {
         assert!(
             render.contains(needle),
@@ -227,8 +266,19 @@ fn the_multiview_renders_the_due_cells_into_one_texture_and_blits_it_126() {
         "void Multiview::Update(MultiviewLayout multiviewLayout, bool drawLabel, bool drawSafeArea)",
     ));
     assert!(
-        update.contains("splitNeedsFull = true;"),
+        update.contains("split.needs_full = true;"),
         "{MULTIVIEW_CPP}: obs#126 Update() must force a full redraw of the split texture"
+    );
+    // review: the program big cell and its label are drawn every render and timed apart
+    assert!(
+        render.contains("everyRenderNs +="),
+        "{MULTIVIEW_CPP}: obs#126 the every-render draws must be timed apart for the cost"
+    );
+    // review: the DRM HDMI Multiview (its own aux-sender gate, camera-box 1346) never splits
+    assert!(
+        read("vendor/obs-studio/frontend/components/DrmOutputView.cpp")
+            .contains("slot.multiview->SetSplitAllowed(false);"),
+        "obs#126: the DRM HDMI Multiview must not split"
     );
     let dtor = squash(&body_of(&cpp, "Multiview::~Multiview()"));
     let enter = dtor.find("obs_enter_graphics();").unwrap();
