@@ -116,16 +116,14 @@ struct jxs_source {
 	char sender[CB_JXS_SENDER_MAX] = "";
 };
 
-static void jxs_read_sender(jxs_source *s, char *out)
-{
-	std::lock_guard<std::mutex> lock(s->config_mutex);
-	memcpy(out, s->sender, CB_JXS_SENDER_MAX);
-}
 
-static cb_jxs_config jxs_read_config(jxs_source *s, uint64_t *gen)
+/* sender (CB_JXS_SENDER_MAX bytes, may be NULL): the jxs_sender setting, read under the same lock */
+static cb_jxs_config jxs_read_config(jxs_source *s, uint64_t *gen, char *sender = nullptr)
 {
 	std::lock_guard<std::mutex> lock(s->config_mutex);
 	*gen = s->config_gen.load();
+	if (sender)
+		memcpy(sender, s->sender, CB_JXS_SENDER_MAX);
 	return s->config;
 }
 
@@ -218,18 +216,24 @@ static void jxs_apply_hold(jxs_source *s, cbjxs_receiver *rx, const cb_jxs_confi
 }
 
 /* obs#134 (vstack#47, ABI 8): take datagrams only from the source's jxs_sender ("" = anyone).
- * At the open, anyone is the library's default, so no call; on the open receiver a change is set at
- * once (no reopen: the call is valid at any time). A refused address is named; the library then
- * keeps its previous filter (at the open: anyone). */
-static void jxs_apply_sender(jxs_source *s, cbjxs_receiver *rx, const char *sender, bool at_open)
+ * `applied` (CB_JXS_SENDER_MAX bytes) is the last sender the library accepted for this source; it
+ * follows every accepted call. At the open, anyone is the library's default, so no call. On the
+ * open receiver a change is set at once (no reopen: the call is valid at any time). A refused
+ * address never widens the filter: the open receiver keeps `applied` (the library leaves its
+ * setting unchanged), and a fresh receiver gets `applied` set again. -2 also means a receiver a
+ * panic made unusable; the next cbjxs_next_frame then reopens it. */
+static void jxs_apply_sender(jxs_source *s, cbjxs_receiver *rx, const char *want, char *applied, bool at_open)
 {
-	if (at_open && sender[0] == '\0')
+	if (at_open && want[0] == '\0') {
+		applied[0] = '\0';
 		return;
-	const int r = cbjxs_set_sender(rx, sender[0] ? sender : nullptr);
+	}
+	const int r = cbjxs_set_sender(rx, want[0] ? want : nullptr);
 	if (r == 0) {
-		if (sender[0])
+		snprintf(applied, CB_JXS_SENDER_MAX, "%s", want);
+		if (want[0])
 			obs_log(LOG_INFO, "jxs-source '%s': takes datagrams only from %s (vstack#47, obs#134)",
-				obs_source_get_name(s->source), sender);
+				obs_source_get_name(s->source), want);
 		else
 			obs_log(LOG_INFO, "jxs-source '%s': takes datagrams from any sender (vstack#47, obs#134)",
 				obs_source_get_name(s->source));
@@ -237,9 +241,17 @@ static void jxs_apply_sender(jxs_source *s, cbjxs_receiver *rx, const char *send
 	}
 	char e[256] = "";
 	cbjxs_take_error(rx, e, sizeof e);
-	obs_log(LOG_WARNING,
-		"jxs-source '%s': sender \"%s\" refused (%d): %s -- the receiver keeps its previous sender filter (obs#134)",
-		obs_source_get_name(s->source), sender, r, e);
+	/* a fresh receiver takes anyone: set the last accepted sender again (it failing too leaves anyone) */
+	if (at_open && applied[0] && cbjxs_set_sender(rx, applied) != 0)
+		applied[0] = '\0';
+	if (applied[0])
+		obs_log(LOG_WARNING,
+			"jxs-source '%s': sender \"%s\" refused (%d): %s -- keeps taking datagrams only from %s (obs#134)",
+			obs_source_get_name(s->source), want, r, e, applied);
+	else
+		obs_log(LOG_WARNING,
+			"jxs-source '%s': sender \"%s\" refused (%d): %s -- keeps taking datagrams from any sender (obs#134)",
+			obs_source_get_name(s->source), want, r, e);
 }
 
 /* This source's row in the JPEG XS state table (the frontend indicator, issue 1387): its name
@@ -317,7 +329,8 @@ static void jxs_thread(jxs_source *s)
 	cbjxs_receiver *rx = nullptr;
 	uint64_t open_gen = 0;
 	cb_jxs_config open_cfg = {};
-	char open_sender[CB_JXS_SENDER_MAX] = ""; /* obs#134: the sender set on the open receiver */
+	char open_sender[CB_JXS_SENDER_MAX] = "";    /* obs#134: the setting last handed to the receiver */
+	char applied_sender[CB_JXS_SENDER_MAX] = ""; /* obs#134: the last sender the library accepted */
 	cbjxs_stats prev = {};
 	cbjxs_hold_stats hold_prev = {};
 	uint64_t last_status_ns = 0;
@@ -344,9 +357,8 @@ static void jxs_thread(jxs_source *s)
 
 	while (s->running.load()) {
 		uint64_t gen = 0;
-		const cb_jxs_config cfg = jxs_read_config(s, &gen);
 		char sender[CB_JXS_SENDER_MAX];
-		jxs_read_sender(s, sender);
+		const cb_jxs_config cfg = jxs_read_config(s, &gen, sender);
 		if (rx && gen != open_gen && cb_jxs_reopen_needed(open_cfg, cfg)) {
 			obs_log(LOG_INFO, "jxs-source '%s': settings changed -- reopening the receiver (issue 1387)",
 				obs_source_get_name(s->source));
@@ -363,7 +375,7 @@ static void jxs_thread(jxs_source *s)
 		}
 		if (rx && strcmp(sender, open_sender) != 0) {
 			/* obs#134: the sender filter follows the setting on the open receiver, no reopen */
-			jxs_apply_sender(s, rx, sender, false);
+			jxs_apply_sender(s, rx, sender, applied_sender, false);
 			memcpy(open_sender, sender, sizeof open_sender);
 		}
 		if (rx && cfg.latency_ms != open_cfg.latency_ms) {
@@ -393,7 +405,7 @@ static void jxs_thread(jxs_source *s)
 			jxs_apply_decoder_cores(s, rx, cfg);
 			cbjxs_set_late_ms(rx, cb_jxs_late_ms(cfg.latency_ms));
 			jxs_apply_hold(s, rx, cfg);
-			jxs_apply_sender(s, rx, sender, true);
+			jxs_apply_sender(s, rx, sender, applied_sender, true);
 			memcpy(open_sender, sender, sizeof open_sender);
 			jxs_state_entry(s, cfg);
 			if (opens++ > 0)
@@ -600,15 +612,18 @@ static void jxs_source_update(void *data, obs_data_t *settings)
 			"jxs-source '%s': decoder cores \"%s\" is longer than %zu characters -- not applied, the decoder runs on the source thread's cores (obs#100)",
 			obs_source_get_name(s->source), cores, sizeof cfg.decoder_cores - 1);
 	char sender[CB_JXS_SENDER_MAX];
-	if (!cb_jxs_sender_setting(sender, sizeof sender, obs_data_get_string(settings, PROP_JXS_SENDER)))
+	const bool sender_ok =
+		cb_jxs_sender_setting(sender, sizeof sender, obs_data_get_string(settings, PROP_JXS_SENDER));
+	if (!sender_ok)
 		obs_log(LOG_WARNING,
-			"jxs-source '%s': sender \"%s\" is longer than %zu characters -- not applied, any sender is taken (obs#134)",
+			"jxs-source '%s': sender \"%s\" is longer than %zu characters -- refused, the previous sender stays (obs#134)",
 			obs_source_get_name(s->source), obs_data_get_string(settings, PROP_JXS_SENDER),
 			sizeof sender - 1);
 	{
 		std::lock_guard<std::mutex> lock(s->config_mutex);
 		s->config = cfg;
-		memcpy(s->sender, sender, sizeof sender);
+		if (sender_ok)
+			memcpy(s->sender, sender, sizeof sender);
 		s->config_gen++;
 	}
 	const jxs_genlock_api &g = jxs_genlock();
