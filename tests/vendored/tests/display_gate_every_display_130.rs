@@ -218,7 +218,7 @@ fn render_display_gates_every_display() {
         .expect("obs#130: no render_display()")..];
     let body = &body[..body.find("\n}\n").unwrap()];
     for needle in [
-        "obs_display_floor_defer(cost, elapsed, budget, display->render_consecutive_skips, max_skips,",
+        "obs_display_floor_defer(cost, elapsed, budget, interval, display->render_consecutive_skips, max_skips,",
         "obs->video.display_forced_tick_ns = tick_start;",
         "const uint64_t render_begin_ns = os_gettime_ns();",
         "\"display-audit: id=%u",
