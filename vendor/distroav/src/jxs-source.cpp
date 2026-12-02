@@ -49,6 +49,7 @@
 #define PROP_JXS_DECODER_CORES "jxs_decoder_cores"
 /* obs#120 (vstack#38, ABI 7): the hold for the sender's resends, ms (0 = off) */
 #define PROP_JXS_HOLD_MS "jxs_hold_ms"
+#define PROP_JXS_SENDER "jxs_sender" /* obs#134: the one IPv4 sender taken; "" = anyone */
 /* issue 1387 (owner 1.11.2026): the "Kamera" list, which camera this input shows (a view of the
  * jxs_port + jxs_camera pair, which is all the receiver reads) */
 #define PROP_JXS_PICK "jxs_pick"
@@ -111,12 +112,18 @@ struct jxs_source {
 	std::mutex config_mutex;
 	cb_jxs_config config = {CB_JXS_PORT_DEFAULT, 0, 0, CB_JXS_LATENCY_MS_MIN, {0}, 0};
 	std::atomic<uint64_t> config_gen{0};
+	/* obs#134 (vstack#47): the jxs_sender setting, under config_mutex; "" = anyone */
+	char sender[CB_JXS_SENDER_MAX] = "";
 };
 
-static cb_jxs_config jxs_read_config(jxs_source *s, uint64_t *gen)
+
+/* sender (CB_JXS_SENDER_MAX bytes, may be NULL): the jxs_sender setting, read under the same lock */
+static cb_jxs_config jxs_read_config(jxs_source *s, uint64_t *gen, char *sender = nullptr)
 {
 	std::lock_guard<std::mutex> lock(s->config_mutex);
 	*gen = s->config_gen.load();
+	if (sender)
+		memcpy(sender, s->sender, CB_JXS_SENDER_MAX);
 	return s->config;
 }
 
@@ -208,6 +215,53 @@ static void jxs_apply_hold(jxs_source *s, cbjxs_receiver *rx, const cb_jxs_confi
 		obs_source_get_name(s->source), (unsigned)cfg.hold_ms, r, e);
 }
 
+/* obs#134 (vstack#47, ABI 8): take datagrams only from the source's jxs_sender ("" = anyone).
+ * `applied` (CB_JXS_SENDER_MAX bytes) is the last sender the library accepted for this source; it
+ * follows every accepted call. At the open, anyone is the library's default, so no call. On the
+ * open receiver a change is set at once (no reopen: the call is valid at any time). A refused
+ * address never widens the filter: the open receiver keeps `applied` (the library leaves its
+ * setting unchanged), and a fresh receiver gets `applied` set again. -2 also means a receiver a
+ * panic made unusable; the next cbjxs_next_frame then reopens it. */
+static void jxs_apply_sender(jxs_source *s, cbjxs_receiver *rx, const char *want, char *applied, bool at_open)
+{
+	if (at_open && want[0] == '\0') {
+		applied[0] = '\0';
+		return;
+	}
+	const int r = cbjxs_set_sender(rx, want[0] ? want : nullptr);
+	if (r == 0) {
+		snprintf(applied, CB_JXS_SENDER_MAX, "%s", want);
+		if (want[0])
+			obs_log(LOG_INFO, "jxs-source '%s': takes datagrams only from %s (vstack#47, obs#134)",
+				obs_source_get_name(s->source), want);
+		else
+			obs_log(LOG_INFO, "jxs-source '%s': takes datagrams from any sender (vstack#47, obs#134)",
+				obs_source_get_name(s->source));
+		return;
+	}
+	char e[256] = "";
+	cbjxs_take_error(rx, e, sizeof e);
+	/* a fresh receiver takes anyone: set the last accepted sender again. If that fails too, the
+	 * receiver is unusable (only a panic refuses a valid address): it takes nothing, the next
+	 * cbjxs_next_frame reopens it, and `applied` stays the target for that fresh receiver. */
+	if (at_open && applied[0] && cbjxs_set_sender(rx, applied) != 0) {
+		char e2[256] = "";
+		cbjxs_take_error(rx, e2, sizeof e2);
+		obs_log(LOG_WARNING,
+			"jxs-source '%s': sender \"%s\" refused (%d): %s -- setting %s again failed too (%s): the receiver takes nothing until it reopens (obs#134)",
+			obs_source_get_name(s->source), want, r, e, applied, e2);
+		return;
+	}
+	if (applied[0])
+		obs_log(LOG_WARNING,
+			"jxs-source '%s': sender \"%s\" refused (%d): %s -- keeps taking datagrams only from %s (obs#134)",
+			obs_source_get_name(s->source), want, r, e, applied);
+	else
+		obs_log(LOG_WARNING,
+			"jxs-source '%s': sender \"%s\" refused (%d): %s -- keeps taking datagrams from any sender (obs#134)",
+			obs_source_get_name(s->source), want, r, e);
+}
+
 /* This source's row in the JPEG XS state table (the frontend indicator, issue 1387): its name
  * (refreshed: a rename) and what it listens on; `why` names why it cannot listen (a UDP port binds
  * one input, so a second input picked onto the same camera stays black and says so here). */
@@ -235,7 +289,7 @@ static void jxs_log_status(jxs_source *s, const cbjxs_stats &now, const cbjxs_st
 		"jxs-source '%s': fps=%.2f frames=%" PRIu64 " lost_slices=%" PRIu64 " concealed=%" PRIu64
 		" undecodable=%" PRIu64 " reopens=%" PRIu64 " decoder_reopens=%" PRIu64 " bpp=%u.%02u"
 		" reports=%" PRIu64 " report_errors=%" PRIu64 " dropped_unread=%" PRIu64 " foreign=%" PRIu64
-		" camera=%u link_mbps=%u hold_ms=%u max_missing_dgrams=%u asked_datagrams=%" PRIu64
+		" foreign_sender=%" PRIu64 " camera=%u link_mbps=%u hold_ms=%u max_missing_dgrams=%u asked_datagrams=%" PRIu64
 		" asked_slices=%" PRIu64 " asked_again=%" PRIu64 " recovered=%" PRIu64 " too_late=%" PRIu64
 		" requests_sent=%" PRIu64 " frames_skipped=%" PRIu64
 		" decoder_opens=%u fec_repaired=%" PRIu64 " (issue 1387)",
@@ -243,7 +297,9 @@ static void jxs_log_status(jxs_source *s, const cbjxs_stats &now, const cbjxs_st
 		now.lost_slices - prev.lost_slices, now.concealed_frames - prev.concealed_frames, undecodable,
 		reopens, now.header_changes - prev.header_changes, bpp_x100 / 100u, bpp_x100 % 100u,
 		now.reports_sent - prev.reports_sent, now.report_errors - prev.report_errors,
-		now.dropped_unread - prev.dropped_unread, now.foreign - prev.foreign, (unsigned)now.camera_id,
+		now.dropped_unread - prev.dropped_unread, now.foreign - prev.foreign,
+		/* obs#134 (vstack#47, ABI 8): datagrams from another address than jxs_sender */
+		now.foreign_sender - prev.foreign_sender, (unsigned)now.camera_id,
 		(unsigned)now.link_mbps,
 		/* obs#120 (vstack#38, ABI 7): the hold's reserve, the most datagrams one frame missed this
 		 * window (held or not), and this window's deltas of the hold's counters */
@@ -281,6 +337,8 @@ static void jxs_thread(jxs_source *s)
 	cbjxs_receiver *rx = nullptr;
 	uint64_t open_gen = 0;
 	cb_jxs_config open_cfg = {};
+	char open_sender[CB_JXS_SENDER_MAX] = "";    /* obs#134: the setting last handed to the receiver */
+	char applied_sender[CB_JXS_SENDER_MAX] = ""; /* obs#134: the last sender the library accepted */
 	cbjxs_stats prev = {};
 	cbjxs_hold_stats hold_prev = {};
 	uint64_t last_status_ns = 0;
@@ -307,7 +365,8 @@ static void jxs_thread(jxs_source *s)
 
 	while (s->running.load()) {
 		uint64_t gen = 0;
-		const cb_jxs_config cfg = jxs_read_config(s, &gen);
+		char sender[CB_JXS_SENDER_MAX];
+		const cb_jxs_config cfg = jxs_read_config(s, &gen, sender);
 		if (rx && gen != open_gen && cb_jxs_reopen_needed(open_cfg, cfg)) {
 			obs_log(LOG_INFO, "jxs-source '%s': settings changed -- reopening the receiver (issue 1387)",
 				obs_source_get_name(s->source));
@@ -321,6 +380,11 @@ static void jxs_thread(jxs_source *s)
 			obs_log(LOG_INFO, "jxs-source '%s': max bpp %u -> %u (0 = no limit), sent in the next report (issue 1387)",
 				obs_source_get_name(s->source), (unsigned)open_cfg.max_bpp, (unsigned)cfg.max_bpp);
 			open_cfg.max_bpp = cfg.max_bpp;
+		}
+		if (rx && strcmp(sender, open_sender) != 0) {
+			/* obs#134: the sender filter follows the setting on the open receiver, no reopen */
+			jxs_apply_sender(s, rx, sender, applied_sender, false);
+			memcpy(open_sender, sender, sizeof open_sender);
 		}
 		if (rx && cfg.latency_ms != open_cfg.latency_ms) {
 			/* the late bound follows the genlock latency through the report, no reopen */
@@ -349,6 +413,8 @@ static void jxs_thread(jxs_source *s)
 			jxs_apply_decoder_cores(s, rx, cfg);
 			cbjxs_set_late_ms(rx, cb_jxs_late_ms(cfg.latency_ms));
 			jxs_apply_hold(s, rx, cfg);
+			jxs_apply_sender(s, rx, sender, applied_sender, true);
+			memcpy(open_sender, sender, sizeof open_sender);
 			jxs_state_entry(s, cfg);
 			if (opens++ > 0)
 				reopens_window++;
@@ -506,6 +572,7 @@ static void jxs_source_getdefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, PROP_JXS_MAX_BPP, 0);
 	obs_data_set_default_string(settings, PROP_JXS_DECODER_CORES, "");
 	obs_data_set_default_int(settings, PROP_JXS_HOLD_MS, 0);
+	obs_data_set_default_string(settings, PROP_JXS_SENDER, "");
 	obs_data_set_default_bool(settings, PROP_GENLOCK_FIFO, true);
 	obs_data_set_default_int(settings, PROP_GENLOCK_LATENCY_MS_SRC, CB_JXS_LATENCY_MS_MIN);
 	obs_data_set_default_bool(settings, PROP_BURN, false);
@@ -530,6 +597,8 @@ static obs_properties_t *jxs_source_getproperties(void *data)
 				OBS_TEXT_DEFAULT);
 	obs_properties_add_int(props, PROP_JXS_HOLD_MS, "Resend hold, ms (the sender's resend_hold_ms; 0 = off)", 0,
 			       CB_JXS_HOLD_MS_MAX, 1);
+	obs_properties_add_text(props, PROP_JXS_SENDER, "Sender (IPv4, e.g. 10.77.9.21; empty = any)",
+				OBS_TEXT_DEFAULT);
 	obs_properties_add_bool(props, PROP_BURN, "Measurement burn (test only)");
 	obs_properties_add_bool(props, PROP_GENLOCK_GRID, "Genlock fixed grid (camera)");
 	return props;
@@ -550,9 +619,19 @@ static void jxs_source_update(void *data, obs_data_t *settings)
 		obs_log(LOG_WARNING,
 			"jxs-source '%s': decoder cores \"%s\" is longer than %zu characters -- not applied, the decoder runs on the source thread's cores (obs#100)",
 			obs_source_get_name(s->source), cores, sizeof cfg.decoder_cores - 1);
+	char sender[CB_JXS_SENDER_MAX];
+	const bool sender_ok =
+		cb_jxs_sender_setting(sender, sizeof sender, obs_data_get_string(settings, PROP_JXS_SENDER));
+	if (!sender_ok)
+		obs_log(LOG_WARNING,
+			"jxs-source '%s': sender \"%s\" is longer than %zu characters -- refused, the previous sender stays (obs#134)",
+			obs_source_get_name(s->source), obs_data_get_string(settings, PROP_JXS_SENDER),
+			sizeof sender - 1);
 	{
 		std::lock_guard<std::mutex> lock(s->config_mutex);
 		s->config = cfg;
+		if (sender_ok)
+			memcpy(s->sender, sender, sizeof sender);
 		s->config_gen++;
 	}
 	const jxs_genlock_api &g = jxs_genlock();

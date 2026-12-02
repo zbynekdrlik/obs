@@ -86,6 +86,30 @@ static inline uint32_t cb_jxs_hold_ms(long long v)
 	return v > CB_JXS_HOLD_MS_MAX ? CB_JXS_HOLD_MS_MAX : (uint32_t)v;
 }
 
+/* obs#134 (vstack#47, ABI 8): the jxs_sender setting, the one IPv4 address a source takes datagrams
+ * from; "" = anyone. Blanks around it are trimmed; the library judges the address itself
+ * (cbjxs_set_sender). A value longer than the field holds is refused, never cut: the field is left
+ * "" and false tells the caller to say so. Always terminated. */
+#define CB_JXS_SENDER_MAX 64
+static inline bool cb_jxs_sender_setting(char *out, size_t len, const char *v)
+{
+	if (!out || len == 0)
+		return false;
+	out[0] = '\0';
+	if (!v)
+		return true;
+	while (*v == ' ' || *v == '\t')
+		v++;
+	size_t n = strlen(v);
+	while (n > 0 && (v[n - 1] == ' ' || v[n - 1] == '\t'))
+		n--;
+	if (n >= len)
+		return false;
+	memcpy(out, v, n);
+	out[n] = '\0';
+	return true;
+}
+
 /* obs#100: store a cpulist (NULL = none). A list longer than the field holds is refused, never cut
  * (a cut prefix can still read as a valid, wrong cpulist): the field is left empty, so no pinning,
  * and false tells the caller to say so. Always terminated. */

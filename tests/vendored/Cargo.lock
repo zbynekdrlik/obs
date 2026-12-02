@@ -99,8 +99,8 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rig-core"
-version = "0.1.27"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v0.1.27#14b2752c59e4e08813d4b8fca83ebce7ab46dcc0"
+version = "0.1.28"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v0.1.28#1bd0eb34a7b019760470a4e4cd3aab5081bc8118"
 dependencies = [
  "libc",
  "tracing",
