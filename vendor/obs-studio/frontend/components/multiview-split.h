@@ -62,3 +62,46 @@ static inline uint32_t mv_split_next_phase(uint32_t phase, uint32_t parts)
 {
 	return parts >= 2 ? (phase ^ 1u) : 0;
 }
+
+/* The per-Multiview split state, stepped once per render. */
+struct mv_split_state {
+	uint32_t parts;        /* 1 or 2 */
+	uint32_t phase;        /* the half drawn on this render, while split */
+	uint64_t cost_ewma_ns; /* the full-MV cost EWMA */
+	uint64_t prev_part_ns; /* the previous half's cells, without the every-render draws */
+	bool needs_full;       /* the texture must be repainted whole (new, after Update, on a split) */
+};
+#define MV_SPLIT_STATE_INIT {1, 0, 0, 0, true}
+
+/* While split: is this render a full redraw? Yes when the texture could not be bound (the cells then
+ * go straight to the display), when it does not match the display size, or when one was asked. */
+static inline bool mv_split_full(const struct mv_split_state *s, bool tex_bound, bool tex_matches)
+{
+	return !tex_bound || !tex_matches || s->needs_full;
+}
+
+/* After a render: fold its cost and pick the next render's part count. cell_ns = every timed draw
+ * of this render, every_ns = the share drawn on every render (the program big cell + its label),
+ * which the "previous half" leaves out so the full cost counts it once. used_tex = the render went
+ * into the texture; full = it drew every cell; allowed = splitting is allowed for this Multiview.
+ * Returns true when the part count changed. */
+static inline bool mv_split_finish(struct mv_split_state *s, uint64_t cell_ns, uint64_t every_ns, bool used_tex,
+				   bool full, bool allowed)
+{
+	const uint64_t cells_only = cell_ns > every_ns ? cell_ns - every_ns : 0;
+	const bool half = s->parts >= 2 && !full;
+	const uint64_t cost = mv_split_full_cost(half ? 2 : 1, cell_ns, s->prev_part_ns);
+	s->prev_part_ns = half ? cells_only : cells_only / 2;
+	s->cost_ewma_ns = mv_split_ewma(s->cost_ewma_ns, cost);
+	if (used_tex && full)
+		s->needs_full = false;
+	s->phase = mv_split_next_phase(s->phase, s->parts);
+	const uint32_t next = allowed ? mv_split_parts(s->parts, s->cost_ewma_ns) : 1;
+	if (next == s->parts)
+		return false;
+	if (next >= 2)
+		s->needs_full = true;
+	s->parts = next;
+	s->phase = 0;
+	return true;
+}

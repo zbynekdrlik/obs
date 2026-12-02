@@ -119,6 +119,7 @@ void SyncDrmMultiview()
 				  obs_drm_output_get_view_of(slot.index) == OBS_DRM_OUTPUT_VIEW_MULTIVIEW;
 		if (want && !slot.multiview) {
 			slot.multiview = new Multiview();
+			slot.multiview->SetSplitAllowed(false); // obs#126: its own aux-sender gate
 			UpdateDrmMultiview(slot);
 			obs_drm_output_set_view_renderer_of(slot.index, RenderDrmMultiview, &slot);
 			blog(LOG_INFO, "drm-output: frontend Multiview attached to the HDMI output '%s'",

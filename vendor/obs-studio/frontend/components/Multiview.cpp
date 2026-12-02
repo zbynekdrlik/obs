@@ -73,7 +73,7 @@ void Multiview::Update(MultiviewLayout multiviewLayout, bool drawLabel, bool dra
 	this->multiviewLayout = multiviewLayout;
 	this->drawLabel = drawLabel;
 	this->drawSafeArea = drawSafeArea;
-	splitNeedsFull = true; // obs#126: a new layout or scene list repaints the whole split texture
+	split.needs_full = true; // obs#126: a new layout or scene list repaints the whole split texture
 
 	struct obs_video_info ovi;
 	obs_get_video_info(&ovi);
@@ -439,26 +439,32 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 	// cells into one persistent texture (no clear) and blit the whole texture below. A full
 	// redraw runs when the texture is new or resized, after Update(), and when the texture cannot
 	// be bound (then the cells go straight to the display, as in one part).
+	// review: the 8-bit sRGB texture stands in only for an sRGB swapchain. D3D11 picks SRGB_16F /
+	// scRGB on a 10-bit or HDR screen; there the cells keep drawing direct.
+	const bool splitAllowed = splitWanted && gs_get_color_space() == GS_CS_SRGB;
 	bool useTex = false;
 	bool fullRedraw = false;
-	if (splitParts >= 2) {
-		if (!splitTex)
-			splitTex = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-		gs_texture_t *tex = splitTex ? gs_texrender_get_texture(splitTex) : nullptr;
-		fullRedraw = splitNeedsFull || !tex || gs_texture_get_width(tex) != cx ||
-			     gs_texture_get_height(tex) != cy;
-		if (splitTex) {
-			gs_texrender_reset(splitTex);
-			useTex = gs_texrender_begin(splitTex, cx, cy);
+	uint64_t everyRenderNs = 0; // the program big cell + its label, drawn on every render
+	if (split.parts >= 2) {
+		bool texMatches = false;
+		if (splitAllowed) {
+			if (!splitTex)
+				splitTex = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+			gs_texture_t *tex = splitTex ? gs_texrender_get_texture(splitTex) : nullptr;
+			texMatches = tex && gs_texture_get_width(tex) == cx && gs_texture_get_height(tex) == cy;
+			if (splitTex) {
+				gs_texrender_reset(splitTex);
+				useTex = gs_texrender_begin(splitTex, cx, cy);
+			}
 		}
-		if (!useTex)
-			fullRedraw = true;
+		fullRedraw = mv_split_full(&split, useTex, texMatches);
 	}
 	if (fullRedraw) {
 		if (useTex) {
-			// the projector's display background is black (OBSProjector.cpp)
+			// the projector's display background is opaque black (OBSProjector.cpp)
 			struct vec4 clearColor;
 			vec4_zero(&clearColor);
+			clearColor.w = 1.0f;
 			gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
 		}
 	}
@@ -481,25 +487,11 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 			gs_blend_state_pop();
 			gs_enable_framebuffer_srgb(previousSrgb);
 		}
-		if (useTex && fullRedraw)
-			splitNeedsFull = false;
 
-		// The full-MV cost: this render (one part, or a full redraw) or this half + the previous half.
-		if (fullRedraw)
-			splitPrevPartNs = 0;
-		const uint64_t fullCostNs = mv_split_full_cost(splitParts, cellSumNs, splitPrevPartNs);
-		splitPrevPartNs = fullRedraw ? cellSumNs / 2 : cellSumNs;
-		splitCostEwmaNs = mv_split_ewma(splitCostEwmaNs, fullCostNs);
-
-		splitPhase = mv_split_next_phase(splitPhase, splitParts);
-		const uint32_t nextParts = mv_split_parts(splitParts, splitCostEwmaNs);
-		if (nextParts != splitParts) {
-			blog(LOG_INFO, "multiview: split cells over %u render(s) (full cost %.2f ms)", nextParts,
-			     (double)splitCostEwmaNs / 1000000.0);
-			if (nextParts >= 2)
-				splitNeedsFull = true;
-			splitParts = nextParts;
-			splitPhase = 0;
+		// The cost, the phase and the next part count (multiview-split.h, tested as is).
+		if (mv_split_finish(&split, cellSumNs, everyRenderNs, useTex, fullRedraw, splitAllowed)) {
+			blog(LOG_INFO, "multiview: split cells over %u render(s) (full cost %.2f ms)", split.parts,
+			     (double)split.cost_ewma_ns / 1000000.0);
 		}
 	};
 
@@ -516,7 +508,7 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 
 	for (size_t i = 0; i < maxSrcs; i++) {
 		// obs#126: a split pass draws only its half of the slots
-		if (!mv_split_scene_due(i, splitPhase, splitParts, fullRedraw))
+		if (!mv_split_scene_due(i, split.phase, split.parts, fullRedraw))
 			continue;
 
 		// Handle all the offsets
@@ -603,7 +595,7 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 	/* draw preview                  */
 
 	// obs#126: the preview big cell (a full scene re-render) goes with the odd slots
-	if (mv_split_preview_due(splitPhase, splitParts, fullRedraw)) {
+	if (mv_split_preview_due(split.phase, split.parts, fullRedraw)) {
 		obs_source_t *previewLabel = multiviewLabels[0];
 		offset = labelOffset(multiviewLayout, previewLabel, pvwprgCX);
 		calcPreviewProgram(false);
@@ -663,6 +655,7 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 	calcPreviewProgram(true);
 
 	paintAreaWithColor(sourceX, sourceY, ppiCX, ppiCY, backgroundColor);
+	const uint64_t beforeProgramNs = cellSumNs; // obs#126: the every-render share starts here
 
 	// Scale and Draw the program
 	gs_matrix_push();
@@ -688,6 +681,7 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 		timeDraw("labels", [&] { obs_source_video_render(programLabel); });
 		gs_matrix_pop();
 	}
+	everyRenderNs += cellSumNs - beforeProgramNs;
 
 	// Region for future usage with additional info.
 	if (multiviewLayout == MultiviewLayout::HORIZONTAL_TOP_24_SCENES) {

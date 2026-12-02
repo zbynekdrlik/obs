@@ -2,6 +2,8 @@
 
 #include <obs.hpp>
 
+#include "multiview-split.h"
+
 #include <vector>
 
 enum class MultiviewLayout : uint8_t {
@@ -28,6 +30,9 @@ public:
 	// Render(), on the graphics thread (see obs_display_report_multiview_cells).
 	void ReportCellStats(obs_display_t *display);
 	OBSSource GetSourceByPosition(int x, int y);
+	// obs#126: the DRM HDMI Multiview has its own aux-sender gate (camera-box 1346) and keeps
+	// drawing every cell on every render. Call before the first Render().
+	void SetSplitAllowed(bool allowed) { splitWanted = allowed; }
 
 private:
 	// camera-box #1260 lever (1): per-item MV render CPU timing captured during Render() (reset at
@@ -47,13 +52,10 @@ private:
 
 	// obs#126 (camera-box#1569): split the cells over two renders into one persistent texture
 	// when the full-MV cost is high (multiview-split.h). Graphics thread only, except
-	// splitNeedsFull, which Update() sets while updatingMultiview keeps Render() out.
+	// split.needs_full, which Update() sets while updatingMultiview keeps Render() out.
 	gs_texrender_t *splitTex = nullptr;
-	uint32_t splitParts = 1;
-	uint32_t splitPhase = 0;
-	uint64_t splitCostEwmaNs = 0;
-	uint64_t splitPrevPartNs = 0;
-	bool splitNeedsFull = true;
+	struct mv_split_state split = MV_SPLIT_STATE_INIT;
+	bool splitWanted = true; // false for the DRM HDMI Multiview
 
 	bool drawLabel, drawSafeArea;
 	MultiviewLayout multiviewLayout;
