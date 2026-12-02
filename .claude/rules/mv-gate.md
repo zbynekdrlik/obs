@@ -5,9 +5,14 @@ paths:
   - "tests/vendored/tests/obs_display_budget.rs"
   - "tests/vendored/tests/mv_gate_program_first_125.rs"
   - "tests/vendored/tests/mv_audit_emit.rs"
+  - "tests/vendored/tests/display_gate_every_display_130.rs"
 ---
 
-# The Multiview gate (render_display, obs-display-budget.h)
+# The display gate (render_display, obs-display-budget.h)
+
+- obs#130: EVERY display goes through the gate, not only the Multiview. A display with `render_divisor <= 1` (main-window preview/program, a projector) uses effective divisor 1: no cadence skip, only the budget and the floor. All displays measure EWMA + peak.
+- obs#130: at most ONE over-budget (floor-forced) render per tick across all displays (`obs_display_floor_defer`, token `obs->video.display_forced_tick_ns` = the tick's `graphics_frame_start_ns`). A floor render that would overrun the whole interval waits too. Both wait only below `obs_display_hard_max_skips` = 2 * max_skips + 1 (30 fps: >= 7.5 fps worst case). Without the token the floors of all displays fire on the same tick.
+- obs#130: a vsync display (the fullscreen program projector, imag's HDMI IMAG) is a program picture, never gated. Non-MV displays log `display-audit: id= ... rendered_fps= floor_fps= min_fps= ... deferred=` every ~5 s; `multiview-audit:` ends ` mv_deferred=%u`.
 
 - Owner rule (1.12.2026, camera-box#1569): a low-priority branch (the Multiview projector, the aux senders) lowers its fps and never delays the program tick. ~15 fps is fine, a few fps is not.
 - The projector path (`render_display`) uses `obs_display_should_skip_k`, and four things feed it:
@@ -16,7 +21,7 @@ paths:
   - the floor: `obs_display_max_consecutive_skips(interval)`, 1 on a 30 fps canvas and 3 on 60 fps, so the MV renders at >= ~15 fps;
   - the floor is checked before the cadence skip.
 - The aux senders (`obs_aux_sender_should_skip*`, obs.c: ndi_filter, DRM output MV) still use the old `obs_display_should_skip` (EWMA, 90 %, K=3). Moving them needs their own peak field and a check of issue 1346's 30 fps HDMI MV.
-- The floor beats the budget too: a forced render can run its tick late (a 35 ms spike on a 33 ms tick), and the tick after it is always MV-free. That is the owner trade-off (~15 fps). Below 30 fps the floor is canvas / 2, so 12.5 fps at 25 fps. Only the Multiview sets a render divisor (`OBSProjector.cpp`, `if (isMultiview)`), so no other display takes this path.
+- The floor beats the budget too: a forced render can run its tick late (a 35 ms spike on a 33 ms tick), and the tick after it is always MV-free. That is the owner trade-off (~15 fps). Below 30 fps the floor is canvas / 2, so 12.5 fps at 25 fps. Only the Multiview sets a render divisor (`OBSProjector.cpp`, `if (isMultiview)`), so only it takes the cadence/`multiview-audit` path.
 - Why the EWMA alone fails: on strih a 22 ms EWMA plus 7 ms pre_mv fit the 90 % budget, so the MV rendered every tick. Its 35 ms spikes then pushed the program late, and the JXS inputs logged dropped_due (obs#125).
 - The `multiview-audit:` line's `floor=` is `min(floor(target), floor(guaranteed))`, the guaranteed rate being canvas / (max skips + 1). camera-box's consumers classify `rendered_fps` against that value. New fields go at the END of the format string as a separate literal (`" mv_peak_ms=%.2f"`): `mv_audit_emit.rs` matches the old string up to its closing quote.
 - A replay harness must count the warm-up render. Cost 0 renders on tick 1, before the cadence skip.
