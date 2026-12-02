@@ -241,9 +241,17 @@ static void jxs_apply_sender(jxs_source *s, cbjxs_receiver *rx, const char *want
 	}
 	char e[256] = "";
 	cbjxs_take_error(rx, e, sizeof e);
-	/* a fresh receiver takes anyone: set the last accepted sender again (it failing too leaves anyone) */
-	if (at_open && applied[0] && cbjxs_set_sender(rx, applied) != 0)
-		applied[0] = '\0';
+	/* a fresh receiver takes anyone: set the last accepted sender again. If that fails too, the
+	 * receiver is unusable (only a panic refuses a valid address): it takes nothing, the next
+	 * cbjxs_next_frame reopens it, and `applied` stays the target for that fresh receiver. */
+	if (at_open && applied[0] && cbjxs_set_sender(rx, applied) != 0) {
+		char e2[256] = "";
+		cbjxs_take_error(rx, e2, sizeof e2);
+		obs_log(LOG_WARNING,
+			"jxs-source '%s': sender \"%s\" refused (%d): %s -- setting %s again failed too (%s): the receiver takes nothing until it reopens (obs#134)",
+			obs_source_get_name(s->source), want, r, e, applied, e2);
+		return;
+	}
 	if (applied[0])
 		obs_log(LOG_WARNING,
 			"jxs-source '%s': sender \"%s\" refused (%d): %s -- keeps taking datagrams only from %s (obs#134)",
