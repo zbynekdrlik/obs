@@ -443,7 +443,8 @@ static std::vector<jxs_pick_item> jxs_declared_cameras(const char *path)
 		char value[CB_JXS_PICK_VALUE_MAX];
 		char label[CB_JXS_PICK_LABEL_MAX];
 		if (st && cb_jxs_pick_value(value, sizeof value, port, camera) &&
-		    cb_jxs_pick_label(label, sizeof label, port, camera)) {
+		    cb_jxs_pick_label_named(label, sizeof label, port, camera,
+					    obs_data_get_string(input, "label"))) { /* obs#134: inputs[i].label */
 			bool seen = false;
 			for (const jxs_pick_item &it : items)
 				seen = seen || it.value == value;
