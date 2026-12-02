@@ -442,6 +442,12 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 	// review: the 8-bit sRGB texture stands in only for an sRGB swapchain. D3D11 picks SRGB_16F /
 	// scRGB on a 10-bit or HDR screen; there the cells keep drawing direct.
 	const bool splitAllowed = splitWanted && gs_get_color_space() == GS_CS_SRGB;
+	if ((splitWanted && !splitAllowed) != splitRefused) {
+		splitRefused = splitWanted && !splitAllowed;
+		if (splitRefused)
+			blog(LOG_INFO, "multiview: split cells refused, color space %d is not sRGB",
+			     (int)gs_get_color_space());
+	}
 	bool useTex = false;
 	bool fullRedraw = false;
 	uint64_t everyRenderNs = 0; // the program big cell + its label, drawn on every render

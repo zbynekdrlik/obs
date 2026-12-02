@@ -184,8 +184,8 @@ static inline bool cb_jxs_pick_label(char *buf, size_t len, long long port, long
 }
 
 /* obs#134 (camera-box#1561): the list label with the manifest entry's optional `label`
- * (inputs[i].label), "<label> (UDP <port>)". The label is manifest text: control bytes are dropped,
- * the ends trimmed, and it is capped at CB_JXS_PICK_NAME_MAX bytes without splitting a UTF-8
+ * (inputs[i].label), "<label> (UDP <port>)". The label is manifest text: an inner run of spaces or
+ * control characters becomes one space, the ends are trimmed, and it is capped at CB_JXS_PICK_NAME_MAX bytes without splitting a UTF-8
  * sequence. A NULL, empty or blank label gives cb_jxs_pick_label's "CAM<N> (UDP <port>)". false
  * like cb_jxs_pick_value. */
 static inline bool cb_jxs_pick_label_named(char *buf, size_t len, long long port, long long camera, const char *name)
@@ -197,14 +197,31 @@ static inline bool cb_jxs_pick_label_named(char *buf, size_t len, long long port
 		return false;
 	char clean[CB_JXS_PICK_NAME_MAX + 1];
 	size_t n = 0;
-	for (const unsigned char *p = (const unsigned char *)(name ? name : ""); *p; p++) {
-		if (*p < 0x20 || *p == 0x7f)
+	bool gap = false; /* a run of spaces / control characters seen since the last kept byte */
+	const unsigned char *p = (const unsigned char *)(name ? name : "");
+	while (*p) {
+		/* C0 + DEL, C1 (U+0080..U+009F) and U+2028/U+2029 are control characters here */
+		size_t skip = 0;
+		if (*p < 0x20 || *p == 0x7f || *p == ' ')
+			skip = 1;
+		else if (p[0] == 0xC2 && p[1] >= 0x80 && p[1] <= 0x9F)
+			skip = 2;
+		else if (p[0] == 0xE2 && p[1] == 0x80 && (p[2] == 0xA8 || p[2] == 0xA9))
+			skip = 3;
+		if (skip) {
+			gap = true;
+			p += skip;
 			continue;
-		if (n == 0 && *p == ' ')
-			continue;
+		}
+		if (gap && n > 0) { /* an inner run becomes one space; the ends are trimmed */
+			if (n == CB_JXS_PICK_NAME_MAX)
+				break;
+			clean[n++] = ' ';
+		}
+		gap = false;
 		if (n == CB_JXS_PICK_NAME_MAX)
 			break;
-		clean[n++] = (char)*p;
+		clean[n++] = (char)*p++;
 	}
 	while (n > 0 && clean[n - 1] == ' ')
 		n--;

@@ -419,7 +419,7 @@ static const char *jxs_source_getname(void *)
 	return "Camera-box JPEG XS (issue 1387)";
 }
 
-/* issue 1387 (owner 1.11.2026): the "Kamera" list. tests/distroav_jxs_pick_1387.rs lifts this block,
+/* issue 1387 (owner 1.11.2026): the "Kamera" list. camera-box's tests/distroav_jxs_pick_1387.rs lifts this block,
  * from the item struct to the end of the modified callback, and runs it against a fake obs_data. */
 struct jxs_pick_item {
 	std::string value;

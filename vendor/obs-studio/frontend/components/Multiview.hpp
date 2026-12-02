@@ -56,6 +56,7 @@ private:
 	gs_texrender_t *splitTex = nullptr;
 	struct mv_split_state split = MV_SPLIT_STATE_INIT;
 	bool splitWanted = true; // false for the DRM HDMI Multiview
+	bool splitRefused = false; // the last render refused the split for the colour space (logged)
 
 	bool drawLabel, drawSafeArea;
 	MultiviewLayout multiviewLayout;
