@@ -419,7 +419,7 @@ static const char *jxs_source_getname(void *)
 	return "Camera-box JPEG XS (issue 1387)";
 }
 
-/* issue 1387 (owner 1.11.2026): the "Kamera" list. tests/distroav_jxs_pick_1387.rs lifts this block,
+/* issue 1387 (owner 1.11.2026): the "Kamera" list. camera-box's tests/distroav_jxs_pick_1387.rs lifts this block,
  * from the item struct to the end of the modified callback, and runs it against a fake obs_data. */
 struct jxs_pick_item {
 	std::string value;
@@ -443,7 +443,8 @@ static std::vector<jxs_pick_item> jxs_declared_cameras(const char *path)
 		char value[CB_JXS_PICK_VALUE_MAX];
 		char label[CB_JXS_PICK_LABEL_MAX];
 		if (st && cb_jxs_pick_value(value, sizeof value, port, camera) &&
-		    cb_jxs_pick_label(label, sizeof label, port, camera)) {
+		    cb_jxs_pick_label_named(label, sizeof label, port, camera,
+					    obs_data_get_string(input, "label"))) { /* obs#134: inputs[i].label */
 			bool seen = false;
 			for (const jxs_pick_item &it : items)
 				seen = seen || it.value == value;

@@ -141,7 +141,9 @@ static inline uint32_t cb_jxs_bpp_x100(uint64_t bytes, uint64_t frames, uint32_t
  * operator. A UDP port binds one input, so a second input on the same camera stays black. */
 #define CB_JXS_PICK_CUSTOM "custom"
 #define CB_JXS_PICK_VALUE_MAX 12 /* "65535:255" + NUL */
-#define CB_JXS_PICK_LABEL_MAX 24 /* "CAM255 (UDP 65535)" + NUL */
+/* obs#134: a manifest label is at most CB_JXS_PICK_NAME_MAX bytes, then " (UDP 65535)" + NUL */
+#define CB_JXS_PICK_NAME_MAX 64
+#define CB_JXS_PICK_LABEL_MAX 80
 
 static inline bool cb_jxs_pick_pair_ok(long long port, long long camera)
 {
@@ -175,6 +177,72 @@ static inline bool cb_jxs_pick_label(char *buf, size_t len, long long port, long
 		return false;
 	const int n = snprintf(buf, len, "CAM%u (UDP %u)", (unsigned)camera, (unsigned)port);
 	if (n < 0 || (size_t)n >= len) {
+		buf[0] = '\0';
+		return false;
+	}
+	return true;
+}
+
+/* obs#134 (camera-box#1561): the list label with the manifest entry's optional `label`
+ * (inputs[i].label), "<label> (UDP <port>)". The label is manifest text: an inner run of spaces or
+ * control characters becomes one space, the ends are trimmed, and it is capped at CB_JXS_PICK_NAME_MAX bytes without splitting a UTF-8
+ * sequence. A NULL, empty or blank label gives cb_jxs_pick_label's "CAM<N> (UDP <port>)". false
+ * like cb_jxs_pick_value. */
+static inline bool cb_jxs_pick_label_named(char *buf, size_t len, long long port, long long camera, const char *name)
+{
+	if (!buf || len == 0)
+		return false;
+	buf[0] = '\0';
+	if (!cb_jxs_pick_pair_ok(port, camera))
+		return false;
+	char clean[CB_JXS_PICK_NAME_MAX + 1];
+	size_t n = 0;
+	bool gap = false; /* a run of spaces / control characters seen since the last kept byte */
+	const unsigned char *p = (const unsigned char *)(name ? name : "");
+	while (*p) {
+		/* C0 + DEL, C1 (U+0080..U+009F) and U+2028/U+2029 are control characters here */
+		size_t skip = 0;
+		if (*p < 0x20 || *p == 0x7f || *p == ' ')
+			skip = 1;
+		else if (p[0] == 0xC2 && p[1] >= 0x80 && p[1] <= 0x9F)
+			skip = 2;
+		else if (p[0] == 0xE2 && p[1] == 0x80 && (p[2] == 0xA8 || p[2] == 0xA9))
+			skip = 3;
+		if (skip) {
+			gap = true;
+			p += skip;
+			continue;
+		}
+		if (gap && n > 0) { /* an inner run becomes one space; the ends are trimmed */
+			if (n == CB_JXS_PICK_NAME_MAX)
+				break;
+			clean[n++] = ' ';
+		}
+		gap = false;
+		if (n == CB_JXS_PICK_NAME_MAX)
+			break;
+		clean[n++] = (char)*p++;
+	}
+	while (n > 0 && clean[n - 1] == ' ')
+		n--;
+	/* never end on an incomplete UTF-8 sequence: drop a trailing lead byte with too few
+	 * continuation bytes after it */
+	size_t lead = n;
+	while (lead > 0 && ((unsigned char)clean[lead - 1] & 0xC0) == 0x80)
+		lead--;
+	if (lead > 0 && ((unsigned char)clean[lead - 1] & 0x80)) {
+		const unsigned char b = (unsigned char)clean[lead - 1];
+		const size_t need = (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : (b & 0xF8) == 0xF0 ? 4 : 1;
+		if (n - (lead - 1) < need)
+			n = lead - 1;
+	}
+	while (n > 0 && clean[n - 1] == ' ')
+		n--;
+	clean[n] = '\0';
+	if (n == 0)
+		return cb_jxs_pick_label(buf, len, port, camera);
+	const int w = snprintf(buf, len, "%s (UDP %u)", clean, (unsigned)port);
+	if (w < 0 || (size_t)w >= len) {
 		buf[0] = '\0';
 		return false;
 	}
