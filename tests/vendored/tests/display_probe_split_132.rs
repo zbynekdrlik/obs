@@ -182,9 +182,9 @@ fn the_graphics_line_names_the_slowest_display_and_its_call_132() {
                 tick=0.00ms output=0.00ms drm=0.00ms displays=100.82ms tasks=0.00ms sleep=0.00ms \
                 past_deadline=0.00ms";
     let split = "make_current=1.00ms resize=0.00ms draw=5.00ms swap=88.00ms ctx=7.00ms";
-    assert_eq!(get("MV"), format!("MV {head} display=mv2 {split}"));
-    assert_eq!(get("PLAIN"), format!("PLAIN {head} display=1 {split}"));
-    assert_eq!(get("NONE"), format!("NONE {head} display=none {split}"));
+    assert_eq!(get("MV"), format!("MV {head} display=mv2 {split} | box n/a"));
+    assert_eq!(get("PLAIN"), format!("PLAIN {head} display=1 {split} | box n/a"));
+    assert_eq!(get("NONE"), format!("NONE {head} display=none {split} | box n/a"));
 }
 
 /// render_displays() resets the probe and times the shared context; render_display() stamps its
