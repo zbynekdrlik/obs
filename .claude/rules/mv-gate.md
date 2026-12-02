@@ -5,6 +5,7 @@ paths:
   - "tests/vendored/tests/obs_display_budget.rs"
   - "tests/vendored/tests/mv_gate_program_first_125.rs"
   - "tests/vendored/tests/mv_audit_emit.rs"
+  - "tests/vendored/tests/display_gate_every_display_130.rs"
 ---
 
 # The display gate (render_display, obs-display-budget.h)

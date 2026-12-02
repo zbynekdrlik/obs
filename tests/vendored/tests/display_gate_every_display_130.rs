@@ -92,7 +92,7 @@ static uint64_t tick(struct disp *d, uint64_t pre, uint64_t interval, bool gated
     return elapsed;
 }
 
-static int run(bool gated, int *late, int *max_over, int *capped, struct disp *d)
+static int run(bool gated, bool stress, int *late, int *max_over, int *capped, struct disp *d)
 {
     const uint64_t i30 = 33333333ULL;
     const int ticks = 30 * 60;
@@ -107,8 +107,11 @@ static int run(bool gated, int *late, int *max_over, int *capped, struct disp *d
     *max_over = 0;
     *capped = 0;
     for (int t = 0; t < ticks; t++) {
-        /* output=6-19 ms: 8 ms, with a 19 ms tick (recording + QR burns) every 5th */
-        const uint64_t pre = (t % 5 == 4) ? 19 * MS : 8 * MS;
+        /* output=6-19 ms: 8 ms, with a 19 ms tick (recording + QR burns) every 5th; stress=true
+         * adds 3 ticks in a row where output alone (40 ms) passes the interval, every 30 ticks */
+        uint64_t pre = (t % 5 == 4) ? 19 * MS : 8 * MS;
+        if (stress && t % 30 >= 27)
+            pre = 40 * MS;
         int over = 0, cap = 0;
         if (tick(d, pre, i30, gated, &over, &cap) > i30)
             (*late)++;
@@ -144,8 +147,8 @@ int main(void)
 
     struct disp d[N];
     int late_old, over_old, cap_old, late_new, over_new, cap_new;
-    const int ticks = run(false, &late_old, &over_old, &cap_old, d);
-    run(true, &late_new, &over_new, &cap_new, d);
+    const int ticks = run(false, false, &late_old, &over_old, &cap_old, d);
+    run(true, false, &late_new, &over_new, &cap_new, d);
     printf("old late=%d new late=%d over=%d capped=%d renders mv=%d preview=%d program=%d max_consec=%d/%d/%d\n",
            late_old, late_new, over_new, cap_new, d[0].renders, d[1].renders, d[2].renders, d[0].max_consec,
            d[1].max_consec, d[2].max_consec);
@@ -171,6 +174,21 @@ int main(void)
     if (late_old < ticks / 2 || late_new * 4 > late_old) {
         fprintf(stderr, "FAIL: late program ticks old %d, new %d of %d\n", late_old, late_new, ticks);
         return 6;
+    }
+    /* the owner's "a few fps is not": even when output alone passes the interval for 3 ticks in a
+     * row, every display keeps the hard-cap rate (no skip run longer than 3 at 30 fps) */
+    int late_s, over_s, cap_s;
+    run(true, true, &late_s, &over_s, &cap_s, d);
+    for (int i = 0; i < N; i++) {
+        if (d[i].max_consec > 3 || d[i].renders < ticks / 4) {
+            fprintf(stderr, "FAIL: stress: display %d rendered %d of %d ticks (longest skip run %d)\n", i,
+                    d[i].renders, ticks, d[i].max_consec);
+            return 7;
+        }
+    }
+    if (over_s > 1) {
+        fprintf(stderr, "FAIL: stress: a tick carried %d over-budget renders below the hard cap\n", over_s);
+        return 8;
     }
     printf("ok\n");
     return 0;
@@ -228,6 +246,23 @@ fn render_display_gates_every_display() {
             "obs#130: render_display() has no `{needle}`"
         );
     }
+    // the order: the display-audit branch closes, then the gate (outside the MV branch) runs for
+    // every non-vsync display, the defer check comes after the skip check, and the token is
+    // taken only after the defer check let the render through
+    let pos = |n: &str| {
+        body.find(n)
+            .unwrap_or_else(|| panic!("obs#130: render_display() has no `{n}`"))
+    };
+    let audit = pos("\"display-audit: id=%u");
+    let gate = pos("if (!display->vsync && ewma != 0 && interval != 0 && tick_start != 0) {");
+    let skip = pos("if (obs_display_should_skip_k(effective_divisor,");
+    let defer = pos("if (obs_display_floor_defer(");
+    let take = pos("obs->video.display_forced_tick_ns = tick_start;");
+    let draw = pos("render_display_begin(display, cx, cy, update_color_space)");
+    assert!(
+        audit < gate && gate < skip && skip < defer && defer < take && take < draw,
+        "obs#130: render_display() runs the gate pieces out of order"
+    );
     // the gate itself no longer sits inside the MV-only branch
     assert!(
         !body.contains("if (display->render_divisor > 1) {\n\t\tdisplay->render_frame_counter++;\n\t\tconst uint64_t interval"),
