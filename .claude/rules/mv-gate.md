@@ -8,6 +8,7 @@ paths:
   - "tests/vendored/tests/display_gate_every_display_130.rs"
   - "vendor/obs-studio/frontend/components/Multiview*"
   - "vendor/obs-studio/frontend/components/multiview-split.h"
+  - "vendor/obs-studio/frontend/components/DrmOutputView.cpp"
   - "tests/vendored/tests/mv_split_cells_126.rs"
 ---
 
@@ -30,5 +31,6 @@ paths:
 - A replay harness must count the warm-up render. Cost 0 renders on tick 1, before the cadence skip.
 - Syntax-check: `gcc -std=gnu11 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -I vendor/obs-studio/libobs -I vendor/obs-studio/deps/libcaption -I vendor/obs-studio/build_ubuntu/{config,libobs} vendor/obs-studio/libobs/obs-display.c`.
 - obs#126: the frontend Multiview splits its cells over two renders when its full cost EWMA is > 11.1 ms (joins again < 8.3 ms; `multiview-split.h`, pure, tested by `mv_split_cells_126.rs`). Split = one persistent `gs_texrender`, no clear, only the due cells (even slots on phase 0; odd slots + preview on phase 1; program every render), then a blit with framebuffer sRGB and blending off (GL: `gs_effect_set_texture` skips the sRGB decode, so the copy is bit-exact). A full redraw runs on a new/resized texture and after `Update()`. Each cell repaints its own opaque frame + background before its picture and label, so a pass without a clear never stacks the translucent label boxes. `mv_cells` on the audit line then reads the per-render share; the mode change logs `multiview: split cells over N render(s)`. The gate is unchanged; it just sees half the cost.
+- obs#126 review: the per-render step is `mv_split_finish` / `mv_split_full` on one `mv_split_state`, so the harness replays render sequences. The program cell + label (`everyRenderNs`) are drawn on every render, and the "previous half" leaves them out, or the split cost counts them twice. The 8-bit `GS_RGBA` texrender stands in only for an sRGB swapchain: D3D11 uses `GS_CS_SRGB_16F` / scRGB on 10-bit/HDR screens (`get_next_space`), so the split is off there (`gs_get_color_space() == GS_CS_SRGB`). The DRM HDMI Multiview (`DrmOutputView.cpp`) calls `SetSplitAllowed(false)`: it has its own aux-sender gate and outer texrender. Clear a texrender that gets blitted with blending off to alpha 1, or the letterbox comes out translucent on an ARGB window.
 - Local syntax check of Multiview.cpp (the frontend is not built in build_ubuntu): a stub `widgets/OBSBasic.hpp` (QApplication include, `Str`, the 3 OBSBasic methods) plus `-I /usr/include/x86_64-linux-gnu/qt6{,/QtCore,/QtGui,/QtWidgets} -fPIC`.
 - Gotcha: the Windows workflows (`windows-genlock-fast.yml`, `windows-genlock.yml`) text-gate obs-display.c, the gate call and the budget line, after whitespace normalization. A gate change must update those `[regex]::Escape('...')` lines too, or Windows FAST fails in "Assert" (run 46716253370).
