@@ -571,6 +571,7 @@ void render_display(struct obs_display *display)
 	 * is kept). A display whose present was not ready drew and swapped nothing. */
 	{
 		const uint64_t end_ns = drawn_ns ? os_gettime_ns() : resized_ns;
+		/* only the Multiview sets a render divisor (OBSProjector.cpp, mv-gate.md) */
 		const uint64_t probe_id =
 			display->render_divisor > 1 ? (OBS_DISPLAY_PROBE_MV | display->render_audit_id) : display->gate_audit_id;
 		obs_display_probe_note(&obs->video.display_probe, probe_id, render_begin_ns, loaded_ns, resized_ns,

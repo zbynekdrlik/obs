@@ -344,11 +344,13 @@ static inline void render_displays(void)
 {
 	struct obs_display *display;
 
+	/* obs#132: the slowest display's call split and the shared context, for the stall probe.
+	 * Reset before the early return, so a skipped stage never reports the last display. */
+	obs->video.display_probe = (struct obs_display_probe){0};
+
 	if (!obs->data.valid)
 		return;
 
-	/* obs#132: the slowest display's call split and the shared context, for the stall probe */
-	obs->video.display_probe = (struct obs_display_probe){0};
 	const uint64_t ctx_t0 = os_gettime_ns();
 	gs_enter_context(obs->video.graphics);
 	const uint64_t ctx_t1 = os_gettime_ns();
