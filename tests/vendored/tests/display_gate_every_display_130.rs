@@ -11,8 +11,10 @@
 //! - every display goes through the obs#125 gate (cost max(EWMA, peak), 70 % budget, the fps
 //!   floor); a display with divisor <= 1 uses effective divisor 1;
 //! - at most ONE over-budget (floor-forced) render per tick across all displays, so the floors of
-//!   several displays cannot fire on the same tick; a deferred display waits, up to
-//!   `obs_display_hard_max_skips(max_skips)` = 2 * max_skips + 1 skips in a row.
+//!   several displays cannot fire on the same tick, and a floor render that would run the whole
+//!   tick past its interval waits too. A deferred display waits up to
+//!   `obs_display_hard_max_skips(max_skips)` = 2 * max_skips + 1 skips in a row; at the hard cap
+//!   it renders regardless (the fps guarantee beats the token).
 //!   `obs_display_floor_defer()` in `obs-display-budget.h` decides it.
 //!
 //! RED: the header has neither function, so the harness does not compile.
@@ -45,13 +47,15 @@ struct disp {
 
 /* Replays render_display() for every display on one tick. gated = false is the old v0.4.72
  * path: only the MV is gated, the others render every tick. Returns the tick's graphics time. */
-static uint64_t tick(struct disp *d, uint64_t pre, uint64_t interval, bool gated, int *over_budget_renders)
+static uint64_t tick(struct disp *d, uint64_t pre, uint64_t interval, bool gated, int *over_budget_renders,
+                     int *capped_renders)
 {
     const uint64_t budget = obs_display_mv_budget_ns(interval);
     const uint32_t k = obs_display_max_consecutive_skips(interval);
     uint64_t elapsed = pre;
     bool forced_taken = false;
     *over_budget_renders = 0;
+    *capped_renders = 0;
     for (int i = 0; i < N; i++) {
         struct disp *x = &d[i];
         const bool mv = x->divisor > 1;
@@ -60,7 +64,7 @@ static uint64_t tick(struct disp *d, uint64_t pre, uint64_t interval, bool gated
             x->counter++;
             const uint64_t cost = obs_display_mv_cost_ns(x->ewma, x->peak);
             bool skip = obs_display_should_skip_k(eff, x->counter, cost, elapsed, budget, x->consec, k);
-            if (!skip && gated && obs_display_floor_defer(cost, elapsed, budget, x->consec, k, forced_taken)) {
+            if (!skip && gated && obs_display_floor_defer(cost, elapsed, budget, interval, x->consec, k, forced_taken)) {
                 skip = true;
                 x->deferred++;
             }
@@ -72,7 +76,10 @@ static uint64_t tick(struct disp *d, uint64_t pre, uint64_t interval, bool gated
             }
             if (cost != 0 && elapsed + cost > budget) {
                 forced_taken = true;
-                (*over_budget_renders)++;
+                if (gated && x->consec >= obs_display_hard_max_skips(k))
+                    (*capped_renders)++; /* the hard cap beats the token */
+                else
+                    (*over_budget_renders)++;
             }
         }
         const uint64_t dur = (x->spike_every > 0 && (x->renders + 1) % x->spike_every == 0) ? x->spike : x->base;
@@ -85,7 +92,7 @@ static uint64_t tick(struct disp *d, uint64_t pre, uint64_t interval, bool gated
     return elapsed;
 }
 
-static int run(bool gated, int *late, int *max_over, struct disp *d)
+static int run(bool gated, int *late, int *max_over, int *capped, struct disp *d)
 {
     const uint64_t i30 = 33333333ULL;
     const int ticks = 30 * 60;
@@ -98,14 +105,16 @@ static int run(bool gated, int *late, int *max_over, struct disp *d)
         d[i] = init[i];
     *late = 0;
     *max_over = 0;
+    *capped = 0;
     for (int t = 0; t < ticks; t++) {
         /* output=6-19 ms: 8 ms, with a 19 ms tick (recording + QR burns) every 5th */
         const uint64_t pre = (t % 5 == 4) ? 19 * MS : 8 * MS;
-        int over = 0;
-        if (tick(d, pre, i30, gated, &over) > i30)
+        int over = 0, cap = 0;
+        if (tick(d, pre, i30, gated, &over, &cap) > i30)
             (*late)++;
         if (over > *max_over)
             *max_over = over;
+        *capped += cap;
     }
     return ticks;
 }
@@ -118,23 +127,27 @@ int main(void)
         fprintf(stderr, "FAIL: the hard cap is not 2 * max_skips + 1 (30 fps: 3, 60 fps: 7)\n");
         return 1;
     }
-    /* the defer decision: only an over-budget render with the tick's token already taken waits */
-    if (obs_display_floor_defer(10 * MS, 5 * MS, 23 * MS, 1, 1, true) || /* fits the budget */
-        obs_display_floor_defer(0, 30 * MS, 23 * MS, 1, 1, true) ||      /* warm-up render */
-        obs_display_floor_defer(10 * MS, 20 * MS, 23 * MS, 1, 1, false) || /* takes the token */
-        !obs_display_floor_defer(10 * MS, 20 * MS, 23 * MS, 1, 1, true) ||
-        !obs_display_floor_defer(10 * MS, 20 * MS, 23 * MS, 2, 1, true) ||
-        obs_display_floor_defer(10 * MS, 20 * MS, 23 * MS, 3, 1, true)) { /* the hard cap */
+    /* the defer decision: an over-budget render waits when the tick's token is taken or when it
+     * would run past the interval, below the hard cap */
+    const uint64_t I = 33 * MS;
+    if (obs_display_floor_defer(10 * MS, 5 * MS, 23 * MS, I, 1, 1, true) ||  /* fits the budget */
+        obs_display_floor_defer(0, 30 * MS, 23 * MS, I, 1, 1, true) ||       /* warm-up render */
+        obs_display_floor_defer(10 * MS, 20 * MS, 23 * MS, I, 1, 1, false) || /* takes the token */
+        !obs_display_floor_defer(10 * MS, 20 * MS, 23 * MS, I, 1, 1, true) ||
+        !obs_display_floor_defer(10 * MS, 20 * MS, 23 * MS, I, 2, 1, true) ||
+        !obs_display_floor_defer(10 * MS, 25 * MS, 23 * MS, I, 1, 1, false) || /* past the interval */
+        obs_display_floor_defer(10 * MS, 25 * MS, 23 * MS, I, 3, 1, false) ||
+        obs_display_floor_defer(10 * MS, 20 * MS, 23 * MS, I, 3, 1, true)) { /* the hard cap */
         fprintf(stderr, "FAIL: obs_display_floor_defer decides wrong\n");
         return 2;
     }
 
     struct disp d[N];
-    int late_old, over_old, late_new, over_new;
-    const int ticks = run(false, &late_old, &over_old, d);
-    run(true, &late_new, &over_new, d);
-    printf("old late=%d new late=%d over=%d renders mv=%d preview=%d program=%d max_consec=%d/%d/%d\n",
-           late_old, late_new, over_new, d[0].renders, d[1].renders, d[2].renders, d[0].max_consec,
+    int late_old, over_old, cap_old, late_new, over_new, cap_new;
+    const int ticks = run(false, &late_old, &over_old, &cap_old, d);
+    run(true, &late_new, &over_new, &cap_new, d);
+    printf("old late=%d new late=%d over=%d capped=%d renders mv=%d preview=%d program=%d max_consec=%d/%d/%d\n",
+           late_old, late_new, over_new, cap_new, d[0].renders, d[1].renders, d[2].renders, d[0].max_consec,
            d[1].max_consec, d[2].max_consec);
     if (over_new > 1) {
         fprintf(stderr, "FAIL: a tick carried %d over-budget display renders (the floors fired together)\n",
