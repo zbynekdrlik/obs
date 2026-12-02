@@ -2,7 +2,9 @@
 //! takes datagrams only from its declared sender. Each jxs source carries `jxs_sender` (a dotted
 //! IPv4, "" = anyone, today's behaviour); it is handed to `cbjxs_set_sender` right after
 //! `cbjxs_open`, and a changed value is applied to the open receiver without a reopen (the call
-//! is valid at any time). A refused address is named and the receiver keeps its previous filter.
+//! is valid at any time). A refused address is named and never widens the filter: the source keeps
+//! the last address the library accepted, also across a reopen (review of the v0.4.77 work). A value
+//! too long for the field is refused the same way (the previous value stays).
 //! The window line carries this window's `foreign_sender=` next to `foreign=`.
 //!
 //! The gate runs the shipped code against the pinned vstack header: `cb_jxs_sender_setting`
@@ -74,7 +76,7 @@ fn the_sender_is_set_after_the_open_and_follows_a_change_without_a_reopen() {
         .find("jxs_apply_hold(s, rx, cfg);")
         .expect("obs#134: no jxs_apply_hold in jxs_thread");
     let at_open = body
-        .find("jxs_apply_sender(s, rx, sender, true);")
+        .find("jxs_apply_sender(s, rx, sender, applied_sender, true);")
         .expect("obs#134: jxs_thread never sets the sender at the open");
     let next = body
         .find("cbjxs_next_frame(")
@@ -91,9 +93,10 @@ fn the_sender_is_set_after_the_open_and_follows_a_change_without_a_reopen() {
     let end = tail.find('}').unwrap();
     let branch = &tail[..end];
     assert!(
-        branch.contains("jxs_apply_sender(s, rx, sender, false);")
+        branch.contains("jxs_apply_sender(s, rx, sender, applied_sender, false);")
+            && branch.contains("memcpy(open_sender, sender, sizeof open_sender);")
             && !branch.contains("cbjxs_close"),
-        "obs#134: a changed sender must be set on the open receiver, without a reopen: {branch}"
+        "obs#134: a changed sender must be set on the open receiver once (open_sender follows), without a reopen: {branch}"
     );
     // the setting is stored with the config, read every loop, and defaults to anyone
     let flat_src = squash(&src);
@@ -101,7 +104,10 @@ fn the_sender_is_set_after_the_open_and_follows_a_change_without_a_reopen() {
         "#define PROP_JXS_SENDER \"jxs_sender\"",
         "obs_data_set_default_string(settings, PROP_JXS_SENDER, \"\");",
         "cb_jxs_sender_setting(sender, sizeof sender, obs_data_get_string(settings, PROP_JXS_SENDER))",
-        "jxs_read_sender(s, sender);",
+        // one lock: the config and the sender are read together
+        "jxs_read_config(s, &gen, sender);",
+        // a too-long value is refused: the previous sender stays
+        "if (sender_ok) memcpy(s->sender, sender, sizeof sender);",
         // the window line: this window's foreign_sender delta next to foreign=
         "\" foreign=%\" PRIu64 \" foreign_sender=%\" PRIu64",
         "now.foreign_sender - prev.foreign_sender",
@@ -129,18 +135,23 @@ struct jxs_source {
 	void *source;
 };
 static const char *obs_source_get_name(void *) { return "PGM"; }
+struct stub_state {
+	void publish_window(const void *, uint32_t, uint32_t, uint64_t, uint64_t, uint64_t, uint64_t, int64_t) {}
+};
+static stub_state state_;
+static stub_state &cb_jxs_state() { return state_; }
 
 /* the stub library: records each call, answers with `next_ret` */
 static int calls = 0;
 static bool last_null = false;
 static char last_sender[64] = "";
-static int next_ret = 0;
+/* the library refuses any address with "999" in it */
 int cbjxs_set_sender(cbjxs_receiver *, const char *ipv4)
 {
 	calls++;
 	last_null = ipv4 == nullptr;
 	snprintf(last_sender, sizeof last_sender, "%s", ipv4 ? ipv4 : "");
-	return next_ret;
+	return (ipv4 && strstr(ipv4, "999")) ? -2 : 0;
 }
 size_t cbjxs_take_error(cbjxs_receiver *, char *buf, size_t len)
 {
@@ -148,6 +159,8 @@ size_t cbjxs_take_error(cbjxs_receiver *, char *buf, size_t len)
 }
 
 LIFTED_APPLY
+
+LIFTED_STATUS
 
 int main()
 {
@@ -164,19 +177,32 @@ int main()
 
 	jxs_source s = {nullptr};
 	cbjxs_receiver *rx = (cbjxs_receiver *)&s;
-	/* at the open, anyone = no call (the library's default) */
-	jxs_apply_sender(&s, rx, "", true);
-	if (calls != 0) return 20;
-	/* at the open, a declared sender */
-	jxs_apply_sender(&s, rx, "10.77.9.21", true);
-	if (calls != 1 || last_null || strcmp(last_sender, "10.77.9.21") != 0) return 21;
-	/* a change back to anyone on the open receiver: NULL */
-	jxs_apply_sender(&s, rx, "", false);
-	if (calls != 2 || !last_null) return 22;
-	/* a refused address is named */
-	next_ret = -2;
-	jxs_apply_sender(&s, rx, "10.0.0.999", false);
-	if (calls != 3) return 23;
+	char applied[CB_JXS_SENDER_MAX] = "";
+	/* 1. at the open, anyone = no call (the library's default) */
+	jxs_apply_sender(&s, rx, "", applied, true);
+	if (calls != 0 || applied[0] != '\0') return 20;
+	/* 2. at the open, a declared sender (line 1) */
+	jxs_apply_sender(&s, rx, "10.77.9.21", applied, true);
+	if (calls != 1 || last_null || strcmp(last_sender, "10.77.9.21") != 0 || strcmp(applied, "10.77.9.21") != 0) return 21;
+	/* 3. a change back to anyone on the open receiver: NULL (line 2) */
+	jxs_apply_sender(&s, rx, "", applied, false);
+	if (calls != 2 || !last_null || applied[0] != '\0') return 22;
+	/* 4. a declared sender again (line 3), then a refused change: the filter stays (line 4) */
+	jxs_apply_sender(&s, rx, "10.77.9.21", applied, false);
+	jxs_apply_sender(&s, rx, "10.0.0.999", applied, false);
+	if (calls != 4 || strcmp(applied, "10.77.9.21") != 0) return 23;
+	/* 5. a reopen with the refused setting: the last accepted sender is set again, never anyone (line 5) */
+	jxs_apply_sender(&s, rx, "10.0.0.999", applied, true);
+	if (calls != 6 || last_null || strcmp(last_sender, "10.77.9.21") != 0 || strcmp(applied, "10.77.9.21") != 0) return 24;
+
+	/* the window line: foreign and foreign_sender each print their own delta (line 6) */
+	cbjxs_stats prev = {}, now = {};
+	prev.foreign = 1;
+	now.foreign = 4;
+	prev.foreign_sender = 2;
+	now.foreign_sender = 9;
+	cbjxs_hold_stats h = {}, hp = {};
+	jxs_log_status(&s, now, prev, 5.0, 1920, 1080, 0, h, hp);
 	return 0;
 }
 "#;
@@ -185,6 +211,7 @@ int main()
 fn jxs_apply_sender_sets_names_and_resets_the_filter() {
     let src = repo(SOURCE);
     let apply = function(&src, "static void jxs_apply_sender(");
+    let status = function(&src, "static void jxs_log_status(");
     let base = option_env!("CARGO_TARGET_TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -194,7 +221,9 @@ fn jxs_apply_sender_sets_names_and_resets_the_filter() {
     let bin = dir.join("harness.bin");
     fs::write(
         &harness,
-        HARNESS.replace("LIFTED_APPLY", &format!("{apply}\n}}\n")),
+        HARNESS
+            .replace("LIFTED_APPLY", &format!("{apply}\n}}\n"))
+            .replace("LIFTED_STATUS", &format!("{status}\n}}\n")),
     )
     .expect("write the harness");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -235,24 +264,35 @@ fn jxs_apply_sender_sets_names_and_resets_the_filter() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(
         lines.len(),
-        3,
-        "obs#134: three sender lines expected (set, any, refused):\n{stdout}"
+        6,
+        "obs#134: five sender lines and one window line expected:\n{stdout}"
     );
+    for (i, want) in [
+        "jxs-source 'PGM': takes datagrams only from 10.77.9.21",
+        "jxs-source 'PGM': takes datagrams from any sender",
+        "jxs-source 'PGM': takes datagrams only from 10.77.9.21",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(
+            lines[i].contains(want),
+            "obs#134: line {i}: want `{want}`: {}",
+            lines[i]
+        );
+    }
+    for i in [3, 4] {
+        assert!(
+            lines[i].contains(
+                "sender \"10.0.0.999\" refused (-2): sender '10.0.0.999' is not an IPv4 address"
+            ) && lines[i].contains("keeps taking datagrams only from 10.77.9.21"),
+            "obs#134: a refused sender is named and the last accepted one kept: {}",
+            lines[i]
+        );
+    }
     assert!(
-        lines[0].contains("jxs-source 'PGM': takes datagrams only from 10.77.9.21"),
-        "obs#134: the declared sender is named: {}",
-        lines[0]
-    );
-    assert!(
-        lines[1].contains("jxs-source 'PGM': takes datagrams from any sender"),
-        "obs#134: the reset to anyone is named: {}",
-        lines[1]
-    );
-    assert!(
-        lines[2].contains(
-            "sender \"10.0.0.999\" refused (-2): sender '10.0.0.999' is not an IPv4 address"
-        ) && lines[2].contains("the receiver keeps its previous sender filter"),
-        "obs#134: a refused sender is named with the library's reason: {}",
-        lines[2]
+        lines[5].contains(" foreign=3 foreign_sender=7 camera="),
+        "obs#134: the window line carries this window's foreign and foreign_sender deltas: {}",
+        lines[5]
     );
 }
