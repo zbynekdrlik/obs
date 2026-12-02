@@ -1,4 +1,5 @@
 #include "Multiview.hpp"
+#include "multiview-split.h"
 
 #include <utility/display-helpers.hpp>
 #include <widgets/OBSBasic.hpp>
@@ -27,6 +28,7 @@ Multiview::~Multiview()
 	gs_vertexbuffer_destroy(leftLine);
 	gs_vertexbuffer_destroy(topLine);
 	gs_vertexbuffer_destroy(rightLine);
+	gs_texrender_destroy(splitTex); // obs#126
 	obs_leave_graphics();
 }
 
@@ -71,6 +73,7 @@ void Multiview::Update(MultiviewLayout multiviewLayout, bool drawLabel, bool dra
 	this->multiviewLayout = multiviewLayout;
 	this->drawLabel = drawLabel;
 	this->drawSafeArea = drawSafeArea;
+	splitNeedsFull = true; // obs#126: a new layout or scene list repaints the whole split texture
 
 	struct obs_video_info ovi;
 	obs_get_video_info(&ovi);
@@ -432,16 +435,90 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 		gs_matrix_pop();
 	};
 
+	// obs#126 (camera-box#1569): when the full-MV cost is high, draw only the due half of the
+	// cells into one persistent texture (no clear) and blit the whole texture below. A full
+	// redraw runs when the texture is new or resized, after Update(), and when the texture cannot
+	// be bound (then the cells go straight to the display, as in one part).
+	bool useTex = false;
+	bool fullRedraw = false;
+	if (splitParts >= 2) {
+		if (!splitTex)
+			splitTex = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_texture_t *tex = splitTex ? gs_texrender_get_texture(splitTex) : nullptr;
+		fullRedraw = splitNeedsFull || !tex || gs_texture_get_width(tex) != cx ||
+			     gs_texture_get_height(tex) != cy;
+		if (splitTex) {
+			gs_texrender_reset(splitTex);
+			useTex = gs_texrender_begin(splitTex, cx, cy);
+		}
+		if (!useTex)
+			fullRedraw = true;
+	}
+	if (fullRedraw) {
+		if (useTex) {
+			// the projector's display background is black (OBSProjector.cpp)
+			struct vec4 clearColor;
+			vec4_zero(&clearColor);
+			gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
+		}
+	}
+
+	// obs#126: after the cells, blit the split texture and pick the next render's part count.
+	auto finishSplit = [&]() {
+		// obs#126: blit the whole split texture to the display. Framebuffer sRGB off and blending off
+		// make it a plain copy of what the cells drew into the texture.
+		if (useTex) {
+			gs_texrender_end(splitTex);
+			const bool previousSrgb = gs_framebuffer_srgb_enabled();
+			gs_enable_framebuffer_srgb(false);
+			gs_blend_state_push();
+			gs_enable_blending(false);
+			gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+			gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"),
+					      gs_texrender_get_texture(splitTex));
+			while (gs_effect_loop(effect, "Draw"))
+				gs_draw_sprite(gs_texrender_get_texture(splitTex), 0, cx, cy);
+			gs_blend_state_pop();
+			gs_enable_framebuffer_srgb(previousSrgb);
+		}
+		if (useTex && fullRedraw)
+			splitNeedsFull = false;
+
+		// The full-MV cost: this render (one part, or a full redraw) or this half + the previous half.
+		if (fullRedraw)
+			splitPrevPartNs = 0;
+		const uint64_t fullCostNs = mv_split_full_cost(splitParts, cellSumNs, splitPrevPartNs);
+		splitPrevPartNs = fullRedraw ? cellSumNs / 2 : cellSumNs;
+		splitCostEwmaNs = mv_split_ewma(splitCostEwmaNs, fullCostNs);
+
+		splitPhase = mv_split_next_phase(splitPhase, splitParts);
+		const uint32_t nextParts = mv_split_parts(splitParts, splitCostEwmaNs);
+		if (nextParts != splitParts) {
+			blog(LOG_INFO, "multiview: split cells over %u render(s) (full cost %.2f ms)", nextParts,
+			     (double)splitCostEwmaNs / 1000000.0);
+			if (nextParts >= 2)
+				splitNeedsFull = true;
+			splitParts = nextParts;
+			splitPhase = 0;
+		}
+	};
+
 	// Define the whole usable region for the multiview
 	startRegion(x, y, targetCX * scale, targetCY * scale, 0.0f, fw, 0.0f, fh);
 
-	// Change the background color to highlight all sources
-	drawBox(fw, fh, outerColor);
+	// Change the background color to highlight all sources (a split pass keeps the old one: every
+	// cell repaints its own opaque frame and background before its picture and label)
+	if (!useTex || fullRedraw)
+		drawBox(fw, fh, outerColor);
 
 	/* ----------------------------- */
 	/* draw sources                  */
 
 	for (size_t i = 0; i < maxSrcs; i++) {
+		// obs#126: a split pass draws only its half of the slots
+		if (!mv_split_scene_due(i, splitPhase, splitParts, fullRedraw))
+			continue;
+
 		// Handle all the offsets
 		calcBaseSource(i);
 
@@ -518,60 +595,64 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 	    multiviewLayout == MultiviewLayout::SCENES_ONLY_16_SCENES ||
 	    multiviewLayout == MultiviewLayout::SCENES_ONLY_25_SCENES) {
 		endRegion();
+		finishSplit();
 		return;
 	}
 
 	/* ----------------------------- */
 	/* draw preview                  */
 
-	obs_source_t *previewLabel = multiviewLabels[0];
-	offset = labelOffset(multiviewLayout, previewLabel, pvwprgCX);
-	calcPreviewProgram(false);
+	// obs#126: the preview big cell (a full scene re-render) goes with the odd slots
+	if (mv_split_preview_due(splitPhase, splitParts, fullRedraw)) {
+		obs_source_t *previewLabel = multiviewLabels[0];
+		offset = labelOffset(multiviewLayout, previewLabel, pvwprgCX);
+		calcPreviewProgram(false);
 
-	// Paint the background
-	paintAreaWithColor(sourceX, sourceY, ppiCX, ppiCY, backgroundColor);
+		// Paint the background
+		paintAreaWithColor(sourceX, sourceY, ppiCX, ppiCY, backgroundColor);
 
-	// Scale and Draw the preview
-	gs_matrix_push();
-	gs_matrix_translate3f(sourceX, sourceY, 0.0f);
-	gs_matrix_scale3f(ppiScaleX, ppiScaleY, 1.0f);
-	setRegion(sourceX, sourceY, ppiCX, ppiCY);
-	// #1260: the preview big cell is a full scene re-render (Studio Mode is always ON on strih) —
-	// a prime fat-item candidate; time it as "preview" so a fat preview can't hide in the untimed
-	// tail and mis-route the CPU-vs-GPU read.
-	timeDraw("preview", [&] {
-		if (studioMode) {
-			obs_source_video_render(previewSrc);
-		} else {
-			obs_render_main_texture();
-		}
-	});
-
-	if (drawSafeArea) {
-		RenderSafeAreas(actionSafeMargin, targetCX, targetCY);
-		RenderSafeAreas(graphicsSafeMargin, targetCX, targetCY);
-		RenderSafeAreas(fourByThreeSafeMargin, targetCX, targetCY);
-		RenderSafeAreas(leftLine, targetCX, targetCY);
-		RenderSafeAreas(topLine, targetCX, targetCY);
-		RenderSafeAreas(rightLine, targetCX, targetCY);
-	}
-
-	endRegion();
-	gs_matrix_pop();
-
-	/* ----------- */
-
-	// Draw the Label
-	if (drawLabel) {
+		// Scale and Draw the preview
 		gs_matrix_push();
-		gs_matrix_translate3f(
-			labelX, labelY - (obs_source_get_height(previewLabel) * ppiScaleY) - (thickness * 3), 0.0f);
+		gs_matrix_translate3f(sourceX, sourceY, 0.0f);
 		gs_matrix_scale3f(ppiScaleX, ppiScaleY, 1.0f);
-		drawBox(obs_source_get_width(previewLabel), obs_source_get_height(previewLabel) + thicknessx2,
-			labelColor);
-		gs_matrix_translate3f(0, thickness, 0.0f);
-		timeDraw("labels", [&] { obs_source_video_render(previewLabel); });
+		setRegion(sourceX, sourceY, ppiCX, ppiCY);
+		// #1260: the preview big cell is a full scene re-render (Studio Mode is always ON on strih) —
+		// a prime fat-item candidate; time it as "preview" so a fat preview can't hide in the untimed
+		// tail and mis-route the CPU-vs-GPU read.
+		timeDraw("preview", [&] {
+			if (studioMode) {
+				obs_source_video_render(previewSrc);
+			} else {
+				obs_render_main_texture();
+			}
+		});
+
+		if (drawSafeArea) {
+			RenderSafeAreas(actionSafeMargin, targetCX, targetCY);
+			RenderSafeAreas(graphicsSafeMargin, targetCX, targetCY);
+			RenderSafeAreas(fourByThreeSafeMargin, targetCX, targetCY);
+			RenderSafeAreas(leftLine, targetCX, targetCY);
+			RenderSafeAreas(topLine, targetCX, targetCY);
+			RenderSafeAreas(rightLine, targetCX, targetCY);
+		}
+
+		endRegion();
 		gs_matrix_pop();
+
+		/* ----------- */
+
+		// Draw the Label
+		if (drawLabel) {
+			gs_matrix_push();
+			gs_matrix_translate3f(
+				labelX, labelY - (obs_source_get_height(previewLabel) * ppiScaleY) - (thickness * 3), 0.0f);
+			gs_matrix_scale3f(ppiScaleX, ppiScaleY, 1.0f);
+			drawBox(obs_source_get_width(previewLabel), obs_source_get_height(previewLabel) + thicknessx2,
+				labelColor);
+			gs_matrix_translate3f(0, thickness, 0.0f);
+			timeDraw("labels", [&] { obs_source_video_render(previewLabel); });
+			gs_matrix_pop();
+		}
 	}
 
 	/* ----------------------------- */
@@ -617,6 +698,7 @@ void Multiview::Render(uint32_t cx, uint32_t cy)
 	}
 
 	endRegion();
+	finishSplit();
 }
 
 void Multiview::ReportCellStats(obs_display_t *display)

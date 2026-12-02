@@ -45,6 +45,16 @@ private:
 	char top1Name[64] = {0};
 	char top2Name[64] = {0};
 
+	// obs#126 (camera-box#1569): split the cells over two renders into one persistent texture
+	// when the full-MV cost is high (multiview-split.h). Graphics thread only, except
+	// splitNeedsFull, which Update() sets while updatingMultiview keeps Render() out.
+	gs_texrender_t *splitTex = nullptr;
+	uint32_t splitParts = 1;
+	uint32_t splitPhase = 0;
+	uint64_t splitCostEwmaNs = 0;
+	uint64_t splitPrevPartNs = 0;
+	bool splitNeedsFull = true;
+
 	bool drawLabel, drawSafeArea;
 	MultiviewLayout multiviewLayout;
 	size_t maxSrcs;
