@@ -258,7 +258,7 @@ fn render_display_gates_every_display() {
     let skip = pos("if (obs_display_should_skip_k(effective_divisor,");
     let defer = pos("if (obs_display_floor_defer(");
     let take = pos("obs->video.display_forced_tick_ns = tick_start;");
-    let draw = pos("render_display_begin(display, cx, cy, update_color_space)");
+    let draw = pos("render_display_begin(display, cx, cy, update_color_space,");
     assert!(
         audit < gate && gate < skip && skip < defer && defer < take && take < draw,
         "obs#130: render_display() runs the gate pieces out of order"
