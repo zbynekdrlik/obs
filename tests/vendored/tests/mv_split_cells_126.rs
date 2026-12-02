@@ -158,6 +158,12 @@ int main(void)
     for (int r = 0; r < 8; r++)
         if (mv_split_finish(&off, 30 * MS, 2 * MS, false, false, false)) FAIL("split not allowed must not change the mode");
     if (off.parts != 1) FAIL("split not allowed: parts %u", off.parts);
+    /* review: already split, then not allowed (the swapchain left sRGB): joins on that render */
+    struct mv_split_state was = MV_SPLIT_STATE_INIT;
+    mv_split_finish(&was, 30 * MS, 2 * MS, false, false, true);
+    if (was.parts != 2) FAIL("30 ms must split");
+    if (!mv_split_finish(&was, 30 * MS, 2 * MS, false, true, false) || was.parts != 1 || was.phase != 0)
+        FAIL("split, then not allowed, must join at once: parts %u phase %u", was.parts, was.phase);
 
     printf("ok\n");
     return 0;
@@ -254,6 +260,11 @@ fn the_multiview_renders_the_due_cells_into_one_texture_and_blits_it_126() {
     assert!(
         render.contains("timeDraw(\"program\", [&] { obs_render_main_texture(); });"),
         "{MULTIVIEW_CPP}: obs#126 the program big cell must stay ungated"
+    );
+    // review: a split refused for the colour space is logged once per change
+    assert!(
+        cpp.contains("multiview: split cells refused, color space %d is not sRGB"),
+        "{MULTIVIEW_CPP}: obs#126 a refused split must be logged"
     );
     // the mode change is logged
     assert!(

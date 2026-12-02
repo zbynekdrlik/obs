@@ -55,7 +55,9 @@ int main(void)
     bad |= check(NULL, 7100, 100, true, "CAM100 (UDP 7100)");
     bad |= check("", 7100, 100, true, "CAM100 (UDP 7100)");
     bad |= check("  \t ", 7100, 100, true, "CAM100 (UDP 7100)");
-    bad |= check("  A\tB\nC  ", 7100, 100, true, "ABC (UDP 7100)");
+    bad |= check("  A\tB\n\nC  ", 7100, 100, true, "A B C (UDP 7100)"); /* review: an inner control run is one space */
+    bad |= check("A\xc2\x85" "B\xe2\x80\xa8" "C", 7100, 100, true, "A B C (UDP 7100)"); /* C1 NEL and U+2028 too */
+    bad |= check("\t\x01", 7100, 100, true, "CAM100 (UDP 7100)");
     bad |= check("Kamera \xc4\x8d" "1", 7101, 1, true, "Kamera \xc4\x8d" "1 (UDP 7101)");
     bad |= check(x100, 7100, 100, true, want64);
     bad |= check(x64, 7100, 100, true, want64);
@@ -65,6 +67,24 @@ int main(void)
         memset(x63, 'x', 63); x63[63] = '\0';
         snprintf(want, sizeof want, "%s (UDP 7100)", x63);
         bad |= check(x63c, 7100, 100, true, want); /* the cut never splits "č" */
+    }
+    /* review: 3- and 4-byte sequences are never split either, at every cut offset */
+    {
+        const char *seqs[] = {"\xe2\x82\xac", "\xf0\x9f\x8e\xa5"}; /* "€", "🎥" */
+        for (int k = 0; k < 2; k++) {
+            const size_t sl = strlen(seqs[k]);
+            for (size_t pre = 64 - sl + 1; pre <= 63; pre++) {
+                char in[80], want[96], keep[65];
+                memset(in, 'x', pre); memcpy(in + pre, seqs[k], sl + 1);
+                memset(keep, 'x', pre); keep[pre] = '\0';
+                snprintf(want, sizeof want, "%s (UDP 7100)", keep);
+                bad |= check(in, 7100, 100, true, want);
+            }
+            char fit[80], wantfit[96];
+            memset(fit, 'x', 64 - sl); memcpy(fit + 64 - sl, seqs[k], sl + 1); /* exactly 64 bytes */
+            snprintf(wantfit, sizeof wantfit, "%s (UDP 7100)", fit);
+            bad |= check(fit, 7100, 100, true, wantfit);
+        }
     }
     bad |= check("STRIH-SNV program", 0, 100, false, "");
     bad |= check("STRIH-SNV program", 7100, 256, false, "");
