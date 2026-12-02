@@ -4,6 +4,7 @@ paths:
   - "vendor/obs-studio/libobs/media-io/video-io.c"
   - "tests/stall-probe/**"
   - "tests/vendored/tests/stall_probe_core_110.rs"
+  - "tests/vendored/tests/display_probe_split_132.rs"
 ---
 
 # libobs stall probe (obs#110)
@@ -12,6 +13,7 @@ paths:
   - receive: `obs_source_output_video`, split into cache_video's lock wait, the locked work (alloc, or a cache free on a format change), the copy and the second lock;
   - `async_tick`: async_mutex wait vs hold;
   - each graphics loop iteration: begin / tick / output / drm / displays / tasks / sleep, `past_deadline` and lagged;
+  - obs#132: inside displays, the iteration's SLOWEST display (`display=<id>|mv<id>|none`) with `make_current` (gs_load_swapchain), `resize`, `draw`, `swap` (gs_present), plus the shared `ctx` enter/leave. Pure pieces: `struct obs_display_probe` / `obs_display_probe_note` in obs-display-budget.h, reset per iteration in `render_displays()`, slots `SP_GR_DISP_*` (8..12), id in GRAPHICS `value[1]`;
   - the video output thread's raw callbacks. The slowest is named by `sp_name_fn`: the symbol only when dladdr matched the address exactly, else `module+0xoffset`.
   - A static callback is not in `.dynsym`, and dladdr then returns the nearest exported symbol, which is the wrong function.
 - Linux only. Windows builds compile every call away.

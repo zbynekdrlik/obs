@@ -463,7 +463,8 @@ fn every_kind_logs_its_phases_rusage_and_box_deltas_110() {
         line("FMT_GR"),
         "FMT_GR stall-probe: graphics loop at 12:44:02.600 wall=125.00ms lagged=3 begin=1.00ms \
          tick=2.00ms output=3.00ms drm=4.00ms displays=5.00ms tasks=6.00ms sleep=7.00ms \
-         past_deadline=8.00ms | box n/a"
+         past_deadline=8.00ms display=none make_current=0.00ms resize=0.00ms draw=0.00ms swap=0.00ms \
+         ctx=0.00ms | box n/a"
     );
     assert_eq!(
         line("FMT_VO"),

@@ -57,13 +57,22 @@ enum {
 	SP_GR_TASKS = 5,    /* execute_graphics_tasks + the frame's bookkeeping */
 	SP_GR_SLEEP = 6,    /* video_sleep, whole call (sleep + encoder-group / raw hand-off) */
 	SP_GR_WAKE_LATE = 7, /* how far past the frame deadline the sleep returned (woke late, or the work overran) */
+	/* obs#132: the slowest display of the iteration (value[1] = its id), and the shared context */
+	SP_GR_DISP_MAKE_CURRENT = 8, /* gs_load_swapchain: eglMakeCurrent on the window surface */
+	SP_GR_DISP_RESIZE = 9,       /* gs_resize */
+	SP_GR_DISP_DRAW = 10,        /* begin_scene + draw callbacks + end_scene */
+	SP_GR_DISP_SWAP = 11,        /* gs_present: eglSwapInterval + eglSwapBuffers */
+	SP_GR_DISP_CTX = 12,         /* render_displays' gs_enter_context + gs_leave_context */
 
 	SP_VO_CALLBACKS = 0, /* all raw callbacks of the frame */
 	SP_VO_SLOWEST = 1,   /* the slowest one */
 };
 
-#define SP_MAX_PHASES 8
+#define SP_MAX_PHASES 13
 #define SP_NAME_LEN 48
+
+/* GRAPHICS value[1]: the slowest display's id; this bit marks the Multiview (= OBS_DISPLAY_PROBE_MV) */
+#define SP_GR_DISPLAY_MV (1ULL << 32)
 
 #define SP_RECORD_HAS_RUSAGE 1u
 
@@ -89,7 +98,7 @@ struct sp_record {
 	uint64_t phase_ns[SP_MAX_PHASES];
 	/* kind-specific: OUTPUT_VIDEO value[0] = width << 32 | height of a frame cache_video allocated
 	 * (0 = a cached frame was reused), value[1] = SP_OV_* bits; GRAPHICS value[0] = frames
-	 * counted lagged by that iteration's sleep; VIDEO_OUT value[0] = callbacks run, value[1] = the
+	 * counted lagged by that iteration's sleep, value[1] = the slowest display's id (obs#132); VIDEO_OUT value[0] = callbacks run, value[1] = the
 	 * slowest callback's function address (named by dladdr on the helper thread). */
 	uint64_t value[2];
 	struct sp_rusage ru;
@@ -382,6 +391,15 @@ static inline size_t sp_format(char *buf, size_t n, const struct sp_record *r, c
 		       clock, sp_ms(wall), (unsigned long long)r->value[0], sp_ms(p[SP_GR_BEGIN]),
 		       sp_ms(p[SP_GR_TICK]), sp_ms(p[SP_GR_OUTPUT]), sp_ms(p[SP_GR_DRM]), sp_ms(p[SP_GR_DISPLAYS]),
 		       sp_ms(p[SP_GR_TASKS]), sp_ms(p[SP_GR_SLEEP]), sp_ms(p[SP_GR_WAKE_LATE]));
+		/* obs#132: which display, and which call inside it */
+		if (r->value[1] == 0)
+			sp_cat(buf, n, &len, " display=none");
+		else
+			sp_cat(buf, n, &len, " display=%s%u", (r->value[1] & SP_GR_DISPLAY_MV) ? "mv" : "",
+			       (unsigned)(r->value[1] & 0xffffffffu));
+		sp_cat(buf, n, &len, " make_current=%.2fms resize=%.2fms draw=%.2fms swap=%.2fms ctx=%.2fms",
+		       sp_ms(p[SP_GR_DISP_MAKE_CURRENT]), sp_ms(p[SP_GR_DISP_RESIZE]), sp_ms(p[SP_GR_DISP_DRAW]),
+		       sp_ms(p[SP_GR_DISP_SWAP]), sp_ms(p[SP_GR_DISP_CTX]));
 		break;
 	case SP_KIND_VIDEO_OUT:
 		sp_cat(buf, n, &len,
