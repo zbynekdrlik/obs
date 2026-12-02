@@ -86,6 +86,21 @@ fn the_sender_is_set_after_the_open_and_follows_a_change_without_a_reopen() {
         "obs#134: the sender must be set after cbjxs_open and the hold, before the first cbjxs_next_frame"
     );
     let flat = squash(body);
+    assert!(
+        flat.contains("jxs_apply_sender(s, rx, sender, applied_sender, true); memcpy(open_sender, sender, sizeof open_sender);"),
+        "obs#134: the open must record the setting it handed over (open_sender)"
+    );
+    let read = squash(function(&src, "static cb_jxs_config jxs_read_config("));
+    let lock = read
+        .find("std::lock_guard<std::mutex> lock(s->config_mutex);")
+        .expect("obs#134: jxs_read_config takes no lock");
+    let copy = read
+        .find("memcpy(sender, s->sender, CB_JXS_SENDER_MAX);")
+        .expect("obs#134: jxs_read_config does not copy the sender");
+    assert!(
+        lock < copy,
+        "obs#134: the sender must be copied under the config lock"
+    );
     let change = flat
         .find("if (rx && strcmp(sender, open_sender) != 0) {")
         .expect("obs#134: a changed sender is not applied to the open receiver");
@@ -145,13 +160,14 @@ static stub_state &cb_jxs_state() { return state_; }
 static int calls = 0;
 static bool last_null = false;
 static char last_sender[64] = "";
-/* the library refuses any address with "999" in it */
+/* the library refuses any address with "999" in it; poisoned = every call fails (a panic) */
+static bool poisoned = false;
 int cbjxs_set_sender(cbjxs_receiver *, const char *ipv4)
 {
 	calls++;
 	last_null = ipv4 == nullptr;
 	snprintf(last_sender, sizeof last_sender, "%s", ipv4 ? ipv4 : "");
-	return (ipv4 && strstr(ipv4, "999")) ? -2 : 0;
+	return (poisoned || (ipv4 && strstr(ipv4, "999"))) ? -2 : 0;
 }
 size_t cbjxs_take_error(cbjxs_receiver *, char *buf, size_t len)
 {
@@ -195,7 +211,16 @@ int main()
 	jxs_apply_sender(&s, rx, "10.0.0.999", applied, true);
 	if (calls != 6 || last_null || strcmp(last_sender, "10.77.9.21") != 0 || strcmp(applied, "10.77.9.21") != 0) return 24;
 
-	/* the window line: foreign and foreign_sender each print their own delta (line 6) */
+	/* 6. a reopen where setting the last accepted sender fails too (a poisoned receiver): the target
+	 * stays, so the next fresh receiver gets it again, never anyone (line 6) */
+	poisoned = true;
+	jxs_apply_sender(&s, rx, "10.0.0.999", applied, true);
+	if (calls != 8 || strcmp(applied, "10.77.9.21") != 0) return 25;
+	poisoned = false;
+	jxs_apply_sender(&s, rx, "10.0.0.999", applied, true); /* line 7 */
+	if (calls != 10 || strcmp(last_sender, "10.77.9.21") != 0 || strcmp(applied, "10.77.9.21") != 0) return 26;
+
+	/* the window line: foreign and foreign_sender each print their own delta (line 8) */
 	cbjxs_stats prev = {}, now = {};
 	prev.foreign = 1;
 	now.foreign = 4;
@@ -264,8 +289,8 @@ fn jxs_apply_sender_sets_names_and_resets_the_filter() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(
         lines.len(),
-        6,
-        "obs#134: five sender lines and one window line expected:\n{stdout}"
+        8,
+        "obs#134: seven sender lines and one window line expected:\n{stdout}"
     );
     for (i, want) in [
         "jxs-source 'PGM': takes datagrams only from 10.77.9.21",
@@ -281,7 +306,7 @@ fn jxs_apply_sender_sets_names_and_resets_the_filter() {
             lines[i]
         );
     }
-    for i in [3, 4] {
+    for i in [3, 4, 6] {
         assert!(
             lines[i].contains(
                 "sender \"10.0.0.999\" refused (-2): sender '10.0.0.999' is not an IPv4 address"
@@ -291,8 +316,15 @@ fn jxs_apply_sender_sets_names_and_resets_the_filter() {
         );
     }
     assert!(
-        lines[5].contains(" foreign=3 foreign_sender=7 camera="),
-        "obs#134: the window line carries this window's foreign and foreign_sender deltas: {}",
+        lines[5].contains("sender \"10.0.0.999\" refused (-2)")
+            && lines[5].contains("setting 10.77.9.21 again failed too")
+            && lines[5].contains("takes nothing until it reopens"),
+        "obs#134: a failed re-set is named truthfully: {}",
         lines[5]
+    );
+    assert!(
+        lines[7].contains(" foreign=3 foreign_sender=7 camera="),
+        "obs#134: the window line carries this window's foreign and foreign_sender deltas: {}",
+        lines[7]
     );
 }
