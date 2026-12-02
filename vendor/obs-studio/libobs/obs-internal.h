@@ -36,6 +36,7 @@
 #include "media-io/audio-resampler.h"
 #include "media-io/asrc-compensator.h" /* camera-box #803 */
 #include "obs-genlock-fifo-relabel.h" /* camera-box issue 1372 part B: the per-source FIFO relabel state */
+#include "obs-display-budget.h"        /* obs#132: struct obs_display_probe */
 #include "media-io/video-io.h"
 #include "media-io/audio-io.h"
 
@@ -548,6 +549,10 @@ struct obs_core_video {
 	/* obs#130: graphics_frame_start_ns of the tick whose one floor-forced (over-budget) display
 	 * render is taken, so a second display's floor waits a tick. Graphics thread only. */
 	uint64_t display_forced_tick_ns;
+	/* obs#132: this iteration's slowest display and its call split, plus the shared context
+	 * enter/leave, for the graphics stall-probe line. Reset by render_displays(). Graphics
+	 * thread only. */
+	struct obs_display_probe display_probe;
 	/* camera-box #1063: the PREVIOUS graphics tick's completed total frame_time_ns, published
 	 * at the END of obs_graphics_thread_loop(). obs_aux_sender_should_skip() gates on
 	 * max(elapsed, last_tick_total_ns) so an aux ndi_filter that decides EARLY in the tick

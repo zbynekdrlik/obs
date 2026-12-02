@@ -168,11 +168,14 @@ void obs_display_remove_draw_callback(obs_display_t *display, void (*draw)(void 
 	pthread_mutex_unlock(&display->draw_callbacks_mutex);
 }
 
-static inline bool render_display_begin(struct obs_display *display, uint32_t cx, uint32_t cy, bool update_color_space)
+static inline bool render_display_begin(struct obs_display *display, uint32_t cx, uint32_t cy, bool update_color_space,
+					uint64_t *loaded_ns, uint64_t *resized_ns)
 {
 	struct vec4 clear_color;
 
 	gs_load_swapchain(display->swap);
+	/* obs#132: the stall probe's make_current / resize split */
+	*loaded_ns = os_gettime_ns();
 
 	if ((display->cx != cx) || (display->cy != cy)) {
 		gs_resize(cx, cy);
@@ -181,6 +184,7 @@ static inline bool render_display_begin(struct obs_display *display, uint32_t cx
 	} else if (update_color_space) {
 		gs_update_color_space();
 	}
+	*resized_ns = os_gettime_ns();
 
 	const bool success = gs_is_present_ready();
 	if (success) {
@@ -520,7 +524,8 @@ void render_display(struct obs_display *display)
 	 * predict the next frame's cost. obs#130: every display, not only the Multiview. */
 	const uint64_t render_begin_ns = os_gettime_ns();
 
-	if (render_display_begin(display, cx, cy, update_color_space)) {
+	uint64_t loaded_ns = render_begin_ns, resized_ns = render_begin_ns, drawn_ns = 0;
+	if (render_display_begin(display, cx, cy, update_color_space, &loaded_ns, &resized_ns)) {
 		GS_DEBUG_MARKER_BEGIN(GS_DEBUG_COLOR_DISPLAY, "obs_display");
 
 		pthread_mutex_lock(&display->draw_callbacks_mutex);
@@ -541,6 +546,7 @@ void render_display(struct obs_display *display)
 		/* camera-box #1107: arm this display's present-vsync mode immediately before the
 		 * swap. Re-armed every tick per display on the single graphics thread (no race) →
 		 * the device-level flag is per-display-correct even across swapchain recreation. */
+		drawn_ns = os_gettime_ns();
 		gs_present_vsync(display->vsync);
 		gs_present();
 
@@ -559,6 +565,16 @@ void render_display(struct obs_display *display)
 			 * (the multiview-audit line above divides this by the window seconds). */
 			display->render_audit_render_count++;
 		}
+	}
+
+	/* obs#132: hand this display's call split to the stall probe (the slowest one per iteration
+	 * is kept). A display whose present was not ready drew and swapped nothing. */
+	{
+		const uint64_t end_ns = drawn_ns ? os_gettime_ns() : resized_ns;
+		const uint64_t probe_id =
+			display->render_divisor > 1 ? (OBS_DISPLAY_PROBE_MV | display->render_audit_id) : display->gate_audit_id;
+		obs_display_probe_note(&obs->video.display_probe, probe_id, render_begin_ns, loaded_ns, resized_ns,
+				       drawn_ns ? drawn_ns : resized_ns, end_ns);
 	}
 }
 

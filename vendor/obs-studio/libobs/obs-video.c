@@ -347,7 +347,11 @@ static inline void render_displays(void)
 	if (!obs->data.valid)
 		return;
 
+	/* obs#132: the slowest display's call split and the shared context, for the stall probe */
+	obs->video.display_probe = (struct obs_display_probe){0};
+	const uint64_t ctx_t0 = os_gettime_ns();
 	gs_enter_context(obs->video.graphics);
+	const uint64_t ctx_t1 = os_gettime_ns();
 
 	/* render extra displays/swaps */
 	pthread_mutex_lock(&obs->data.displays_mutex);
@@ -360,7 +364,9 @@ static inline void render_displays(void)
 
 	pthread_mutex_unlock(&obs->data.displays_mutex);
 
+	const uint64_t ctx_t2 = os_gettime_ns();
 	gs_leave_context();
+	obs->video.display_probe.ctx_ns = (ctx_t1 - ctx_t0) + (os_gettime_ns() - ctx_t2);
 }
 
 static inline void set_render_size(uint32_t width, uint32_t height)
@@ -1604,6 +1610,12 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 			rec.phase_ns[SP_GR_SLEEP] = sp_mark[6] - sp_mark[5];
 			rec.phase_ns[SP_GR_WAKE_LATE] = stall_probe_wake_late_ns;
 			rec.value[0] = stall_probe_sleep_count > 1 ? (uint64_t)(stall_probe_sleep_count - 1) : 0;
+			rec.phase_ns[SP_GR_DISP_MAKE_CURRENT] = obs->video.display_probe.make_current_ns;
+			rec.phase_ns[SP_GR_DISP_RESIZE] = obs->video.display_probe.resize_ns;
+			rec.phase_ns[SP_GR_DISP_DRAW] = obs->video.display_probe.draw_ns;
+			rec.phase_ns[SP_GR_DISP_SWAP] = obs->video.display_probe.swap_ns;
+			rec.phase_ns[SP_GR_DISP_CTX] = obs->video.display_probe.ctx_ns;
+			rec.value[1] = obs->video.display_probe.id;
 			obs_stall_probe_submit(&rec, &sp_span, sp_mark[6]);
 		}
 	}

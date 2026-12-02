@@ -225,6 +225,45 @@ static inline double obs_display_guaranteed_fps(double canvas_fps, uint32_t max_
 }
 
 /*
+ * obs#132 — the display stage's call split for the graphics stall-probe line. One graphics loop
+ * on strih-snv sat 88 ms off CPU inside render_displays() (a blocking X / EGL call) and the line
+ * could not say where. render_display() stamps its calls; this keeps the SLOWEST display of the
+ * iteration with its own split. Graphics thread only: plain fields, clock reads, no lock.
+ */
+#define OBS_DISPLAY_PROBE_MV (1ULL << 32) /* id flag: the Multiview, named by its monitor id */
+
+struct obs_display_probe {
+	uint64_t id; /* low 32 bits: the display's audit id, | OBS_DISPLAY_PROBE_MV; 0 = none */
+	uint64_t make_current_ns; /* gs_load_swapchain (eglMakeCurrent on the window surface) */
+	uint64_t resize_ns;       /* gs_resize on a size change */
+	uint64_t draw_ns;         /* begin_scene + clear + draw callbacks + end_scene */
+	uint64_t swap_ns;         /* gs_present (eglSwapInterval + eglSwapBuffers) */
+	uint64_t ctx_ns;          /* the shared gs_enter_context / gs_leave_context (all displays) */
+	uint64_t total_ns;        /* the kept display's whole render, for the slowest pick */
+};
+
+static inline uint64_t obs_display_probe_span(uint64_t from, uint64_t to)
+{
+	return to > from ? to - from : 0;
+}
+
+/* t_begin..t_loaded = make_current, ..t_resized = resize, ..t_drawn = draw, ..t_end = swap. A
+ * display whose present was not ready passes t_drawn = t_end = t_resized. */
+static inline void obs_display_probe_note(struct obs_display_probe *p, uint64_t id, uint64_t t_begin,
+					  uint64_t t_loaded, uint64_t t_resized, uint64_t t_drawn, uint64_t t_end)
+{
+	const uint64_t total = obs_display_probe_span(t_begin, t_end);
+	if (p->id != 0 && total <= p->total_ns)
+		return;
+	p->id = id;
+	p->total_ns = total;
+	p->make_current_ns = obs_display_probe_span(t_begin, t_loaded);
+	p->resize_ns = obs_display_probe_span(t_loaded, t_resized);
+	p->draw_ns = obs_display_probe_span(t_resized, t_drawn);
+	p->swap_ns = obs_display_probe_span(t_drawn, t_end);
+}
+
+/*
  * camera-box #879 — canvas-rate EFFECTIVE render divisor for a throttleable surface.
  *
  * The frontend's configured divisor (2, OBSProjector.cpp; or the aux-sender default) is a
