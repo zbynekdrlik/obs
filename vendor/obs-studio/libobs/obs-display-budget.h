@@ -194,6 +194,30 @@ static inline bool obs_display_should_skip_k(uint32_t render_divisor, uint32_t f
 	return elapsed_ns + cost_ns > budget_ns;
 }
 
+/* obs#130: every display goes through the gate, so the floors of several displays can fire on
+ * the same tick (all skip a heavy tick, all are forced on the next one) and push it late
+ * together. At most ONE over-budget (floor-forced) render per tick: a later one waits, up to
+ * this many skips in a row (30 fps canvas: 3 = 7.5 fps worst case, 60 fps: 7). */
+static inline uint32_t obs_display_hard_max_skips(uint32_t max_skips)
+{
+	return 2u * max_skips + 1u;
+}
+
+/* obs#130: the gate let a display render. Should it wait one more tick? Only a warmed,
+ * over-budget render (the floor forced it), and only when this tick's one forced render is
+ * already taken or the render would run the tick past its interval. At the hard cap it
+ * renders regardless: the fps guarantee beats the token. */
+static inline bool obs_display_floor_defer(uint64_t cost_ns, uint64_t elapsed_ns, uint64_t budget_ns,
+					   uint64_t interval_ns, uint32_t consecutive_skips, uint32_t max_skips,
+					   bool forced_taken)
+{
+	if (cost_ns == 0 || elapsed_ns + cost_ns <= budget_ns)
+		return false;
+	if (consecutive_skips >= obs_display_hard_max_skips(max_skips))
+		return false;
+	return forced_taken || elapsed_ns + cost_ns > interval_ns;
+}
+
 /* The fps the floor guarantees: canvas fps / (max_skips + 1). */
 static inline double obs_display_guaranteed_fps(double canvas_fps, uint32_t max_skips)
 {

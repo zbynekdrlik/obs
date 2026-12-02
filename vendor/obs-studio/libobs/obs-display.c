@@ -278,12 +278,25 @@ void render_display(struct obs_display *display)
 	 * skip/render outcome); obs_display_should_skip() uses it to ALWAYS skip a
 	 * cadence-ineligible tick regardless of cost/budget, closing that gap while the
 	 * existing budget-based over-budget throttle (and its #293 floor) still applies on top,
-	 * on the cadence-eligible ticks. */
+	 * on the cadence-eligible ticks.
+	 *
+	 * obs#130 (camera-box#1569, strih E2E under full load): gating only the Multiview was not
+	 * enough. The main window's Studio Mode preview + program displays rendered and swapped on
+	 * every tick (displays=20-34 ms on top of output=6-19 ms on a 33 ms tick), so the program
+	 * still lagged. Owner rule: only the program path into the stream is lossless; every
+	 * display is a branch that lowers its rate. So EVERY display goes through the gate below;
+	 * a display with render_divisor <= 1 uses effective divisor 1 (no cadence skip, only the
+	 * budget and the fps floor). And at most ONE over-budget (floor-forced) render per tick
+	 * across all displays (obs_display_floor_defer, the token obs->video.display_forced_tick_ns),
+	 * so the floors of several displays never fire on the same tick. */
+	const uint64_t interval = obs->video.video_frame_interval_ns;
+	const uint64_t tick_start = obs->video.graphics_frame_start_ns;
+	const uint64_t ewma = display->render_ewma_ns;
+	uint32_t effective_divisor = display->render_divisor;
+	if (effective_divisor < 1)
+		effective_divisor = 1; /* obs#130: a main-window display or a projector */
 	if (display->render_divisor > 1) {
 		display->render_frame_counter++;
-		const uint64_t interval = obs->video.video_frame_interval_ns;
-		const uint64_t tick_start = obs->video.graphics_frame_start_ns;
-		const uint64_t ewma = display->render_ewma_ns;
 		/* camera-box #776: the frontend's divisor (2, OBSProjector.cpp) is calibrated for
 		 * 60fps-class canvases (60/2 = 30fps multiview cells). On a 30fps canvas the SAME
 		 * constant halves the multiview to a visibly choppy 15fps while the budget gate
@@ -295,7 +308,6 @@ void render_display(struct obs_display *display)
 		 * tick). An effective divisor of 1 stays budget-gated (obs-display-budget.h #776):
 		 * the program always has priority on a tight tick, and the #293 anti-starvation
 		 * floor still applies. */
-		uint32_t effective_divisor = display->render_divisor;
 		if (interval != 0) {
 			const uint64_t target_cell_interval_ns = 33333333; /* ~30fps cells */
 			uint32_t derived = (uint32_t)((target_cell_interval_ns + interval / 2) / interval);
@@ -394,11 +406,13 @@ void render_display(struct obs_display *display)
 					display->render_audit_top2_name[0] ? display->render_audit_top2_name : "-";
 				blog(LOG_INFO,
 				     "multiview-audit: monitor=%u divisor=%u rendered_fps=%.1f target=%.0f floor=%.1f cx=%u cy=%u pre_mv_ms=%.2f pre_mv_max_ms=%.2f mv_ewma_ms=%.2f budget_ms=%.2f mv_cells=%u mv_cell_ms=%.2f mv_cell_max_ms=%.2f mv_top1=%s:%.2f mv_top2=%s:%.2f"
-				     " mv_peak_ms=%.2f",
+				     " mv_peak_ms=%.2f"
+				     " mv_deferred=%u",
 				     display->render_audit_id, effective_divisor, rendered_fps, target_fps, floor_fps,
 				     display->cx, display->cy, pre_mv_ms, pre_mv_max_ms, mv_ewma_ms, budget_ms,
 				     display->render_audit_cell_count, cell_ms, cell_max_ms, top1_name, top1_ms, top2_name,
-				     top2_ms, mv_peak_ms);
+				     top2_ms, mv_peak_ms, display->render_audit_defer_count);
+				display->render_audit_defer_count = 0;
 				display->render_audit_window_start_ns = audit_now;
 				display->render_audit_render_count = 0;
 				display->render_audit_pre_mv_sum_ns = 0;
@@ -414,20 +428,78 @@ void render_display(struct obs_display *display)
 				display->render_audit_top2_name[0] = '\0';
 			}
 		}
-		if (ewma != 0 && interval != 0 && tick_start != 0) {
-			const uint64_t now = os_gettime_ns();
-			const uint64_t elapsed = (now > tick_start) ? (now - tick_start) : 0;
-			/* obs#125: cost = max(EWMA, recent peak), a 70 % budget, an fps-based floor
-			 * (>= ~15 fps) that beats the cadence skip (obs-display-budget.h) */
-			const uint64_t cost = obs_display_mv_cost_ns(ewma, display->render_peak_ns);
-			const uint64_t budget = obs_display_mv_budget_ns(interval);
-			const uint32_t max_skips = obs_display_max_consecutive_skips(interval);
-			if (obs_display_should_skip_k(effective_divisor, display->render_frame_counter, cost, elapsed,
-						      budget, display->render_consecutive_skips, max_skips)) {
-				display->render_consecutive_skips++;
-				return;
-			}
+	} else {
+		/* obs#130: the display-audit line, every ~5 s per gated non-MV display (the main
+		 * window's preview/program, any projector): its real render rate, the floor-forced
+		 * renders it deferred, its cost and the time used before it this tick. Runs before the
+		 * skip decision, so it emits during a stall too. gate_audit_id is assigned here, on the
+		 * graphics thread, the only thread that renders displays. REPORT-ONLY. */
+		if (display->gate_audit_id == 0) {
+			static uint32_t next_gate_audit_id;
+			display->gate_audit_id = ++next_gate_audit_id;
 		}
+		const uint64_t audit_now = os_gettime_ns();
+		if (display->render_audit_window_start_ns == 0)
+			display->render_audit_window_start_ns = audit_now;
+		const uint64_t pre_ns = (audit_now > tick_start) ? (audit_now - tick_start) : 0;
+		display->render_audit_pre_mv_sum_ns += pre_ns;
+		if (pre_ns > display->render_audit_pre_mv_max_ns)
+			display->render_audit_pre_mv_max_ns = pre_ns;
+		display->render_audit_tick_count++;
+		const uint64_t audit_elapsed = audit_now - display->render_audit_window_start_ns;
+		if (audit_elapsed >= MULTIVIEW_AUDIT_WINDOW_NS) {
+			const double win_s = (double)audit_elapsed / 1000000000.0;
+			const double canvas_fps = (interval != 0) ? 1000000000.0 / (double)interval : 0.0;
+			const uint32_t max_skips = obs_display_max_consecutive_skips(interval);
+			const double pre_ms = (display->render_audit_tick_count != 0)
+						      ? ((double)display->render_audit_pre_mv_sum_ns /
+							 (double)display->render_audit_tick_count) /
+								1000000.0
+						      : 0.0;
+			blog(LOG_INFO,
+			     "display-audit: id=%u cx=%u cy=%u vsync=%d rendered_fps=%.1f canvas_fps=%.0f floor_fps=%.1f min_fps=%.1f pre_ms=%.2f pre_max_ms=%.2f ewma_ms=%.2f peak_ms=%.2f budget_ms=%.2f deferred=%u",
+			     display->gate_audit_id, display->cx, display->cy, display->vsync ? 1 : 0,
+			     (double)display->render_audit_render_count / win_s, canvas_fps,
+			     obs_display_guaranteed_fps(canvas_fps, max_skips),
+			     obs_display_guaranteed_fps(canvas_fps, obs_display_hard_max_skips(max_skips)), pre_ms,
+			     (double)display->render_audit_pre_mv_max_ns / 1000000.0,
+			     (double)display->render_ewma_ns / 1000000.0, (double)display->render_peak_ns / 1000000.0,
+			     (double)obs_display_mv_budget_ns(interval) / 1000000.0,
+			     display->render_audit_defer_count);
+			display->render_audit_window_start_ns = audit_now;
+			display->render_audit_render_count = 0;
+			display->render_audit_pre_mv_sum_ns = 0;
+			display->render_audit_pre_mv_max_ns = 0;
+			display->render_audit_tick_count = 0;
+			display->render_audit_defer_count = 0;
+		}
+	}
+	/* obs#130: a vsync display (OBSProjector: the fullscreen program projector, imag's HDMI
+	 * IMAG projection) IS a program picture for the audience, not monitoring: never gated. */
+	if (!display->vsync && ewma != 0 && interval != 0 && tick_start != 0) {
+		const uint64_t now = os_gettime_ns();
+		const uint64_t elapsed = (now > tick_start) ? (now - tick_start) : 0;
+		/* obs#125: cost = max(EWMA, recent peak), a 70 % budget, an fps-based floor
+		 * (>= ~15 fps) that beats the cadence skip (obs-display-budget.h) */
+		const uint64_t cost = obs_display_mv_cost_ns(ewma, display->render_peak_ns);
+		const uint64_t budget = obs_display_mv_budget_ns(interval);
+		const uint32_t max_skips = obs_display_max_consecutive_skips(interval);
+		if (obs_display_should_skip_k(effective_divisor, display->render_frame_counter, cost, elapsed,
+					      budget, display->render_consecutive_skips, max_skips)) {
+			display->render_consecutive_skips++;
+			return;
+		}
+		/* obs#130: one floor-forced render per tick, and none that would overrun the tick,
+		 * below the hard cap */
+		const bool forced_taken = obs->video.display_forced_tick_ns == tick_start;
+		if (obs_display_floor_defer(cost, elapsed, budget, interval, display->render_consecutive_skips, max_skips,
+					    forced_taken)) {
+			display->render_consecutive_skips++;
+			display->render_audit_defer_count++;
+			return;
+		}
+		if (elapsed + cost > budget)
+			obs->video.display_forced_tick_ns = tick_start;
 	}
 
 	/* -------------------------------------------- */
@@ -444,10 +516,9 @@ void render_display(struct obs_display *display)
 
 	/* -------------------------------------------- */
 
-	/* camera-box #278: time the actual draw of a monitoring display so the budget gate
-	 * above can predict the next frame's cost. 0 for program/preview (divisor 0/1) — that
-	 * path stays untouched. */
-	const uint64_t render_begin_ns = (display->render_divisor > 1) ? os_gettime_ns() : 0;
+	/* camera-box #278: time the actual draw of a display so the budget gate above can
+	 * predict the next frame's cost. obs#130: every display, not only the Multiview. */
+	const uint64_t render_begin_ns = os_gettime_ns();
 
 	if (render_display_begin(display, cx, cy, update_color_space)) {
 		GS_DEBUG_MARKER_BEGIN(GS_DEBUG_COLOR_DISPLAY, "obs_display");
@@ -473,10 +544,10 @@ void render_display(struct obs_display *display)
 		gs_present_vsync(display->vsync);
 		gs_present();
 
-		/* camera-box #278: update this monitoring display's render-cost EWMA (α=1/4) from
-		 * the draw we just did — only after a real render (begin returned true), only for a
-		 * monitoring display (divisor>1). prev==0 (cold) seeds with the first measurement. */
-		if (display->render_divisor > 1) {
+		/* camera-box #278: update this display's render-cost EWMA (α=1/4) from the draw we
+		 * just did — only after a real render (begin returned true); obs#130: every display.
+		 * prev==0 (cold) seeds with the first measurement. */
+		{
 			const uint64_t dur = os_gettime_ns() - render_begin_ns;
 			const uint64_t prev = display->render_ewma_ns;
 			display->render_ewma_ns = prev ? (prev * 3 + dur) / 4 : dur;

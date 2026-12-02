@@ -341,6 +341,10 @@ struct obs_display {
 	/* obs#125: a decaying recent peak of this display's render ns (obs_display_mv_peak_update); the gate
 	 * tests max(EWMA, peak). Graphics-thread only, like render_ewma_ns. */
 	uint64_t render_peak_ns;
+	/* obs#130: the display-audit line's stable id (non-MV displays; assigned on the graphics
+	 * thread) and the floor-forced renders this display deferred in the audit window. */
+	uint32_t gate_audit_id;
+	uint32_t render_audit_defer_count;
 	uint32_t render_divisor;
 	uint32_t render_consecutive_skips;
 	uint32_t render_frame_counter;
@@ -541,6 +545,9 @@ struct obs_core_video {
 	 * so a monitoring display only renders when slack remains. Written + read only on the
 	 * graphics thread. */
 	uint64_t graphics_frame_start_ns;
+	/* obs#130: graphics_frame_start_ns of the tick whose one floor-forced (over-budget) display
+	 * render is taken, so a second display's floor waits a tick. Graphics thread only. */
+	uint64_t display_forced_tick_ns;
 	/* camera-box #1063: the PREVIOUS graphics tick's completed total frame_time_ns, published
 	 * at the END of obs_graphics_thread_loop(). obs_aux_sender_should_skip() gates on
 	 * max(elapsed, last_tick_total_ns) so an aux ndi_filter that decides EARLY in the tick
