@@ -182,9 +182,18 @@ fn the_graphics_line_names_the_slowest_display_and_its_call_132() {
                 tick=0.00ms output=0.00ms drm=0.00ms displays=100.82ms tasks=0.00ms sleep=0.00ms \
                 past_deadline=0.00ms";
     let split = "make_current=1.00ms resize=0.00ms draw=5.00ms swap=88.00ms ctx=7.00ms";
-    assert_eq!(get("MV"), format!("MV {head} display=mv2 {split} | box n/a"));
-    assert_eq!(get("PLAIN"), format!("PLAIN {head} display=1 {split} | box n/a"));
-    assert_eq!(get("NONE"), format!("NONE {head} display=none {split} | box n/a"));
+    assert_eq!(
+        get("MV"),
+        format!("MV {head} display=mv2 {split} | box n/a")
+    );
+    assert_eq!(
+        get("PLAIN"),
+        format!("PLAIN {head} display=1 {split} | box n/a")
+    );
+    assert_eq!(
+        get("NONE"),
+        format!("NONE {head} display=none {split} | box n/a")
+    );
 }
 
 /// render_displays() resets the probe and times the shared context; render_display() stamps its
@@ -213,6 +222,20 @@ fn the_display_stage_is_stamped_and_handed_to_the_probe_132() {
         "obs#132: render_displays times the context enter/leave"
     );
     assert!(reset < enter && enter < leave);
+    // review: the reset runs before the `data.valid` early return, so an iteration that renders
+    // no display never reports the previous iteration's display
+    let valid = rd.find("if (!obs->data.valid)").unwrap();
+    assert!(
+        reset < valid,
+        "obs#132: render_displays resets the probe before its data.valid early return"
+    );
+    let t0 = rd.find("const uint64_t ctx_t0 = os_gettime_ns();").unwrap();
+    let t1 = rd.find("const uint64_t ctx_t1 = os_gettime_ns();").unwrap();
+    let t2 = rd.find("const uint64_t ctx_t2 = os_gettime_ns();").unwrap();
+    let ctx = rd
+        .find("obs->video.display_probe.ctx_ns = (ctx_t1 - ctx_t0) + (os_gettime_ns() - ctx_t2);")
+        .expect("obs#132: ctx = the enter span + the leave span");
+    assert!(t0 < enter && enter < t1 && t1 < t2 && t2 < leave && leave < ctx);
 
     let lp = squash(&body_of(
         &video,
@@ -262,8 +285,17 @@ fn the_display_stage_is_stamped_and_handed_to_the_probe_132() {
         .find("obs_display_probe_note(&obs->video.display_probe,")
         .expect("obs#132: render_display notes its split");
     assert!(drawn < present && present < note);
+    // the exact hand-off: each stamp feeds its own slot
+    for needle in [
+        "uint64_t loaded_ns = render_begin_ns, resized_ns = render_begin_ns, drawn_ns = 0;",
+        "if (render_display_begin(display, cx, cy, update_color_space, &loaded_ns, &resized_ns)) {",
+        "const uint64_t end_ns = drawn_ns ? os_gettime_ns() : resized_ns;",
+        "obs_display_probe_note(&obs->video.display_probe, probe_id, render_begin_ns, loaded_ns, resized_ns, drawn_ns ? drawn_ns : resized_ns, end_ns);",
+    ] {
+        assert!(rd.contains(needle), "obs#132: render_display lacks `{needle}`");
+    }
     assert!(
-        rd.contains("display->render_divisor > 1 ? (OBS_DISPLAY_PROBE_MV | display->render_audit_id) : display->gate_audit_id"),
+        rd.contains("const uint64_t probe_id = display->render_divisor > 1 ? (OBS_DISPLAY_PROBE_MV | display->render_audit_id) : display->gate_audit_id;"),
         "obs#132: the MV is named by its monitor id, every other display by its display-audit id"
     );
 }
