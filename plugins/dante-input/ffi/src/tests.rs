@@ -853,3 +853,59 @@ fn the_kept_line_names_the_phase_starts_looks_and_last_error() {
         "dante-input kept: phase=waiting starts=0 looks=3 last_error=none"
     );
 }
+
+/// obs#138 review: an old device's pump left running past its stop (`Stopped::StillRunning`) that
+/// wakes between the new device's blocks (the lock free) still writes nothing: the ring has one
+/// writer, the newest start's.
+#[test]
+fn an_old_device_s_sink_writes_nothing_once_a_newer_start_has_its_sink() {
+    let seen_box = SeenBox::default();
+    let (mut first, mut feeder, feed, _gate) = pair(&seen_box, 1, 4096);
+    let mut second = first.again();
+    push(&mut first, 128, &[1.0; 128]);
+    assert_eq!(
+        feed.dropped.load(Ordering::Relaxed),
+        128,
+        "the old sink's block is dropped"
+    );
+    push(&mut second, 128, &[0.5; 128]);
+    let _ = feeder.drain();
+    let seen = seen_box.lock().unwrap().clone();
+    let samples: Vec<f32> = seen.iter().flat_map(|s| s.2[0].clone()).collect();
+    assert_eq!(samples, vec![0.5f32; 128], "only the newest device's audio");
+}
+
+/// obs#138 review: the keeper starts an ended device again within 2 s, so the status thread no
+/// longer sees it ended; the `dante-input error:` line comes from the keeper's state instead, once
+/// per end.
+#[test]
+fn each_end_by_itself_logs_one_error_line_from_the_keeper_s_state() {
+    let mut seen = None;
+    let k = |starts, e: Option<&str>| KeptState {
+        phase: Phase::Running,
+        starts,
+        last_error: e.map(str::to_owned),
+        looks: 1,
+    };
+    assert_eq!(ended_line(&mut seen, &k(1, None)), None);
+    assert_eq!(
+        ended_line(&mut seen, &k(1, Some("setup: no such interface"))),
+        None,
+        "a failed start is no end"
+    );
+    assert_eq!(
+        ended_line(&mut seen, &k(2, Some("the device ended: pump died"))).as_deref(),
+        Some(
+            "dante-input error: the device ended by itself: the device ended: pump died (the keeper starts it again)"
+        )
+    );
+    assert_eq!(
+        ended_line(&mut seen, &k(2, Some("the device ended: pump died"))),
+        None,
+        "logged once"
+    );
+    assert!(
+        ended_line(&mut seen, &k(3, Some("the device ended: pump died"))).is_some(),
+        "a later end with the same text is a new end"
+    );
+}
