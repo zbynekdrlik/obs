@@ -4,7 +4,13 @@
  *   module_test <dante-input.so> absent     HOME has no .camera-box/dante-input.toml:
  *                                           no source kind, no device.
  *   module_test <dante-input.so> bad-iface  the config names an interface the box lacks: the kind
- *                                           is registered, the device is not, `dante-input error:`.
+ *                                           is registered and the device waits for it (dlink::Kept,
+ *                                           obs#138), no `dante-input error:`.
+ *   module_test <dante-input.so> late-iface the interface is there with no IPv4 address (a venue's
+ *                                           power-up before the Dante VLAN's DHCP lease, 5.12.2026):
+ *                                           the device waits; DANTE_LATE_ADDR_CMD gives the address
+ *                                           3 s in; the device then runs by itself and its blocks
+ *                                           reach a source (obs#138).
  *   module_test <dante-input.so> running    the config names a real interface: the device runs, a
  *                                           source is created and destroyed, unload stops it.
  *   module_test <dante-input.so> running-tx the config also has `tx` (obs#41): OBS's track 1 mix
@@ -360,7 +366,7 @@ static void soak(double skew_ppm)
 	obs_source_set_audio_mixers(dante, 2);
 	obs_set_output_source(2, dante);
 
-	expect(logged_has("(device running)"), "the device runs");
+	expect(logged_within("dante-input kept: the device runs (start 1)", 5000), "the device runs");
 	expect(logged_within(" tx_priming=0", 20000), "the TX player primed on OBS's tone");
 	bool locked = false;
 	for (int waited = 0; waited < 60000 && !locked; waited += 500) {
@@ -475,7 +481,7 @@ static bool logged_within(const char *s, int ms)
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
-		fprintf(stderr, "usage: %s <dante-input.so> absent|bad-iface|running|running-tx|soak\n", argv[0]);
+		fprintf(stderr, "usage: %s <dante-input.so> absent|bad-iface|late-iface|running|running-tx|soak\n", argv[0]);
 		return 2;
 	}
 	const char *so = argv[1];
@@ -508,15 +514,39 @@ int main(int argc, char **argv)
 		expect(!logged_has("dante-input dlink:"), "no dlink line (no device)");
 	} else if (strcmp(mode, "bad-iface") == 0) {
 		expect(kind && strcmp(kind, "Dante input") == 0, "the dante_input kind is registered");
-		expect(logged_has("dante-input error:"), "the error line");
-		expect(logged_has("(device NOT running)"), "the device is not running");
+		expect(logged_has("(device kept)"), "the device is kept: it waits for its interface");
+		expect(logged_within("dante-input kept: phase=waiting starts=0", 4000),
+		       "the status thread says the device waits");
+		expect(!logged_has("dante-input error:"), "no error line: a missing interface is waited for");
+		expect(!logged_has("dante-input kept: the device runs"), "no device runs");
+	} else if (strcmp(mode, "late-iface") == 0) {
+		expect(kind && strcmp(kind, "Dante input") == 0, "the dante_input kind is registered");
+		expect(logged_has("(device kept)"), "the device is kept: it waits for its interface");
+		expect(logged_within("dante-input kept: phase=waiting starts=0", 4000),
+		       "the status thread says the device waits");
+		os_sleep_ms(3000);
+		expect(!logged_has("dante-input kept: the device runs"), "no device runs before the address");
+		const char *cmd = getenv("DANTE_LATE_ADDR_CMD");
+		expect(cmd != NULL, "DANTE_LATE_ADDR_CMD gives the interface its address");
+		expect(system(cmd) == 0, "the interface got its address");
+		expect(logged_within("dante-input kept: the device runs (start 1)", 15000),
+		       "the device runs by itself once its address is there");
+		obs_source_t *src = obs_source_create("dante_input", "Dante late", NULL, NULL);
+		expect(src != NULL, "a dante_input source is created");
+		expect(logged_within("dante-input source: first block delivered (", 3000),
+		       "a block reached the source within 3 s");
+		expect(logged_within("dante-input status: clock=", 4000), "the status line runs");
+		obs_source_release(src);
+		expect(logged_within("dante-input source: destroyed (0 source(s) left)", 3000),
+		       "the source is destroyed within 3 s");
 	} else if (strcmp(mode, "running") == 0) {
 		expect(kind && strcmp(kind, "Dante input") == 0, "the dante_input kind is registered");
-		expect(logged_has("(device running)"), "the device runs");
+		expect(logged_has("(device kept)"), "the device is kept");
+		expect(logged_within("dante-input kept: the device runs (start 1)", 5000), "the device runs");
 		obs_source_t *src = obs_source_create("dante_input", "Dante test", NULL, NULL);
 		expect(src != NULL, "a dante_input source is created");
-		expect(logged_has("dante-input source: 'Dante test' created (1 source(s) now; device running"),
-		       "the create line names the running device");
+		expect(logged_has("dante-input source: 'Dante test' created (1 source(s) now; device kept"),
+		       "the create line names the kept device");
 		expect(logged_has(", 2 channels at 48000 Hz)"), "OBS gets 48 kHz blocks from the 96 kHz network");
 		expect(logged_has("device_rate=96000 converts=true"), "the device runs at the network's 96 kHz");
 		/* The pump's blocks reach the source. */
@@ -528,7 +558,7 @@ int main(int argc, char **argv)
 		expect(logged_within("dante-input source: destroyed (0 source(s) left)", 3000),
 		       "the source is destroyed within 3 s");
 	} else if (strcmp(mode, "running-tx") == 0) {
-		expect(logged_has("(device running)"), "the device runs");
+		expect(logged_within("dante-input kept: the device runs (start 1)", 5000), "the device runs");
 		expect(logged_has("1 RX channels, 2 TX channels") || logged_has("2 RX channels, 2 TX channels"),
 		       "the device has its 2 TX channels");
 		expect(logged_has("dante-input start: TX taps OBS track 1 (mix 0) at 48000 Hz"),

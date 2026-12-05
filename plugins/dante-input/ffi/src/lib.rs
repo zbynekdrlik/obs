@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use dlink::{Block, Link, Map, Place, Process};
+use dlink::{Block, HostError, Kept, KeptState, Link, Map, Phase, Place, Process};
 
 pub mod config;
 pub mod status;
@@ -369,13 +369,25 @@ pub fn ring(channels: usize, frames: usize) -> (rtrb::Producer<f32>, rtrb::Consu
     rtrb::RingBuffer::new(channels.max(1) * frames.max(1))
 }
 
-/// The device's processor, on the pump thread: each block's f64 channels into the ring as
-/// interleaved f32 frames. No lock, no allocation, no call out.
-pub struct Sink {
+/// The ring's writing end: the sample ring, the stamp ring and the frames queued so far. It
+/// outlives each device the keeper starts (obs#138): every start's [`Sink`] writes the same ring,
+/// so the feeder and OBS see one timeline.
+struct Writer {
     ring: rtrb::Producer<f32>,
     stamps: rtrb::Producer<Stamp>,
     /// Frames queued so far: the next block's first frame index.
     written: u64,
+    /// The newest start's sink ([`Sink::again`] bumps it): an older sink writes nothing.
+    current: u64,
+}
+
+/// The device's processor, on the pump thread: each block's f64 channels into the ring as
+/// interleaved f32 frames. No allocation, no call out; the writer's lock is uncontended (one
+/// device runs at a time, obs#138), taken with `try_lock`, never waited for.
+pub struct Sink {
+    writer: Arc<Mutex<Writer>>,
+    /// This sink's start: it writes only while it is the writer's `current`.
+    generation: u64,
     /// The media start the next block continues at (the last block's start + its frames).
     next_start: Option<u64>,
     channels: usize,
@@ -390,47 +402,92 @@ impl Sink {
         feed: Arc<Feed>,
     ) -> Sink {
         Sink {
-            ring,
-            stamps,
-            written: 0,
+            writer: Arc::new(Mutex::new(Writer {
+                ring,
+                stamps,
+                written: 0,
+                current: 0,
+            })),
+            generation: 0,
             next_start: None,
             channels,
             feed,
         }
     }
 
-    /// obs#53: `frames` frames of silence for blocks the engine skipped, so OBS's timeline stays
-    /// contiguous (its stamp-placed ASRC would otherwise see the next block early and slew).
-    fn fill(&mut self, frames: u64) {
-        let n = self.channels;
-        let Ok(count) = usize::try_from(frames) else {
-            return;
+    /// obs#138: the processor of the keeper's next start, on the same ring. Its media timeline is
+    /// a new device's, so no skip is filled from the last device's blocks.
+    pub fn again(&self) -> Sink {
+        let generation = {
+            let mut w = self
+                .writer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            w.current += 1;
+            w.current
         };
-        let Ok(mut chunk) = self.ring.write_chunk_uninit(count * n) else {
-            self.feed.gaps_unfilled.fetch_add(1, Ordering::Relaxed);
-            return;
-        };
-        let (a, b) = chunk.as_mut_slices();
-        for slot in a.iter_mut().chain(b.iter_mut()) {
-            slot.write(0.0);
+        Sink {
+            writer: Arc::clone(&self.writer),
+            generation,
+            next_start: None,
+            channels: self.channels,
+            feed: Arc::clone(&self.feed),
         }
-        // SAFETY: every slot of the chunk was written above.
-        unsafe { chunk.commit_all() };
-        self.written += frames;
-        self.feed.gaps.fetch_add(1, Ordering::Relaxed);
-        self.feed.gap_frames.fetch_add(frames, Ordering::Relaxed);
     }
+}
+
+/// obs#53: `frames` frames of silence for blocks the engine skipped, so OBS's timeline stays
+/// contiguous (its stamp-placed ASRC would otherwise see the next block early and slew).
+fn fill(w: &mut Writer, n: usize, feed: &Feed, frames: u64) {
+    let Ok(count) = usize::try_from(frames) else {
+        return;
+    };
+    let Ok(mut chunk) = w.ring.write_chunk_uninit(count * n) else {
+        feed.gaps_unfilled.fetch_add(1, Ordering::Relaxed);
+        return;
+    };
+    let (a, b) = chunk.as_mut_slices();
+    for slot in a.iter_mut().chain(b.iter_mut()) {
+        slot.write(0.0);
+    }
+    // SAFETY: every slot of the chunk was written above.
+    unsafe { chunk.commit_all() };
+    w.written += frames;
+    feed.gaps.fetch_add(1, Ordering::Relaxed);
+    feed.gap_frames.fetch_add(frames, Ordering::Relaxed);
 }
 
 impl Process for Sink {
     fn process(&mut self, block: &mut Block<'_>) {
         let frames = block.frames();
         let start = block.start();
+        // obs#138: a device the keeper left running past its stop (`Stopped::StillRunning`) while
+        // the next one writes: never two writers on the ring; this block is dropped, counted.
+        let mut guard = match self.writer.try_lock() {
+            Ok(g) => g,
+            // A panic on an earlier pump leaves the ring itself whole: keep writing.
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.feed
+                    .dropped
+                    .fetch_add(frames as u64, Ordering::Relaxed);
+                return;
+            }
+        };
+        let w = &mut *guard;
+        // A device the keeper left running past its stop wakes after the next start's sink was
+        // made: its blocks are dropped, counted, never written beside the new device's.
+        if w.current != self.generation {
+            self.feed
+                .dropped
+                .fetch_add(frames as u64, Ordering::Relaxed);
+            return;
+        }
         if let (Some(st), Some(want)) = (start, self.next_start)
             && st > want
             && st - want <= GAP_FILL_MAX_FRAMES
         {
-            self.fill(st - want);
+            fill(w, self.channels, &self.feed, st - want);
         }
         // The timeline is written up to this block's start now (a skip filled, or a schedule
         // started again). A block the full ring drops leaves it there, so the next block fills the
@@ -438,7 +495,7 @@ impl Process for Sink {
         self.next_start = start;
         let n = self.channels;
         let have = block.inputs().min(n);
-        let Ok(mut chunk) = self.ring.write_chunk_uninit(frames * n) else {
+        let Ok(mut chunk) = w.ring.write_chunk_uninit(frames * n) else {
             self.feed
                 .dropped
                 .fetch_add(frames as u64, Ordering::Relaxed);
@@ -460,10 +517,9 @@ impl Process for Sink {
         if let Some(ns) = block.play_at() {
             // A full stamp ring (a feeder a long way behind) loses this one, counted: the feeder
             // carries the last play time on by the sample count until the next.
-            if self
-                .stamps
+            if w.stamps
                 .push(Stamp {
-                    frame: self.written,
+                    frame: w.written,
                     ns,
                 })
                 .is_err()
@@ -471,7 +527,8 @@ impl Process for Sink {
                 self.feed.stamps_dropped.fetch_add(1, Ordering::Relaxed);
             }
         }
-        self.written += frames as u64;
+        w.written += frames as u64;
+        drop(guard);
         // obs#96: hand the block to OBS now, not at the feeder's next poll
         if let Some(t) = self.feed.feeder_thread.get() {
             t.unpark();
@@ -778,7 +835,7 @@ fn feed_loop(mut feeder: Feeder, stop: &AtomicBool) {
 
 /// The running device, its status thread and the stop signal.
 pub struct DanteInput {
-    link: Arc<Mutex<Option<Link>>>,
+    link: Arc<Mutex<Option<Kept>>>,
     channels: u32,
     rate: u32,
     feed: Arc<Feed>,
@@ -888,8 +945,8 @@ impl DanteInput {
                 },
             ),
         );
-        let (tx_in, tx_pull) = match cfg.tx_track() {
-            0 => (None, None),
+        let tx_in = match cfg.tx_track() {
+            0 => None,
             track => {
                 let obs = cfg.obs_side_rate(obs_rate);
                 let buffer = link_cfg
@@ -906,49 +963,70 @@ impl DanteInput {
                         split.tx_path_ns + buffer.target_ns(),
                     ),
                 );
-                (Some(Arc::new(i)), Some(o))
+                // The pull made here proves the rate conversion at the start; each device start
+                // makes its own (obs#138).
+                drop(o);
+                Some(Arc::new(i))
             }
         };
-        let map = Map {
-            rx: (0..n).collect(),
-            tx: (0..cfg.tx.len()).collect(),
-        };
+        // obs#138 (dstack#537): dlink's keeper starts the device once its interface has its IPv4
+        // address, tries a failed start again every 5 s and starts it again on a new address or
+        // after an end by itself. `spawn` returns at once, so OBS's source registers either way.
+        // Each start builds its processor and TX pull anew on the same ring and FIFO.
         // The pump runs the RX ring (`Sink`); with TX, the device's TX thread fills the TX
         // channels from OBS's FIFO itself (obs#76, dlink's TX pull, dstack#363).
         let place = Place::Iface(cfg.iface.clone());
-        let link = match tx_pull {
-            Some(pull) => Link::start_tx_pulling(&link_cfg, &place, map, sink, pull),
-            None => Link::start(&link_cfg, &place, map, sink),
-        }
-        .map_err(|e| format!("the device did not start: {e}"))?;
+        let n_tx = cfg.tx.len();
+        let (name, iface) = (cfg.name.clone(), cfg.iface.clone());
+        let tx_starts = tx_in.clone();
+        // dtray's obs line: the hand-off to OBS, on dlink's own status thread.
+        let tray_feed = Arc::clone(&feed);
+        let tray = Arc::new(Mutex::new(tray::Tray::new(rate, Instant::now())));
+        let mut started = 0u64;
+        let start = move |place: &Place| -> Result<Link, HostError> {
+            let map = Map {
+                rx: (0..n).collect(),
+                tx: (0..n_tx).collect(),
+            };
+            let sink = sink.again();
+            let link = match &tx_starts {
+                Some(t) => {
+                    let pull = t.pull().map_err(HostError::Setup)?;
+                    Link::start_tx_pulling(&link_cfg, place, map, sink, pull)
+                }
+                None => Link::start(&link_cfg, place, map, sink),
+            }?;
+            let (tray_feed, tray) = (Arc::clone(&tray_feed), Arc::clone(&tray));
+            link.set_app_status(move || {
+                let counts = tray::Counts {
+                    delivered: tray_feed.delivered.load(Ordering::Relaxed),
+                    dropped: tray_feed.dropped.load(Ordering::Relaxed),
+                    max_obs_ns: tray_feed.max_obs_ns.load(Ordering::Relaxed),
+                };
+                match tray.lock() {
+                    Ok(mut t) => t.app_status(counts, Instant::now()),
+                    Err(_) => r#"{"line":"OBS: status lock poisoned","state":"error"}"#.to_owned(),
+                }
+            });
+            started += 1;
+            log(
+                LOG_INFO,
+                &format!(
+                    "dante-input kept: the device runs (start {started}): device {name} running on {iface}, {n} RX channels, {n_tx} TX channels"
+                ),
+            );
+            Ok(link)
+        };
+        let kept = Kept::spawn(place, start)
+            .map_err(|e| format!("the device's keeper did not start: {e}"))?;
         log(
             LOG_INFO,
             &format!(
-                "dante-input start: device {} running on {}, {n} RX channels, {} TX channels",
-                cfg.name,
-                cfg.iface,
-                cfg.tx.len()
+                "dante-input start: device {} kept on {} (dlink::Kept, obs#138): it runs once the interface has its IPv4 address, a failed start is tried again every 5 s, a new address or an end by itself starts it again; dtray shows the OBS hand-off (error on a dropped frame, warn after 2 s without audio)",
+                cfg.name, cfg.iface,
             ),
         );
-        // dtray's obs line: the hand-off to OBS, on dlink's own status thread.
-        let tray_feed = Arc::clone(&feed);
-        let tray = Mutex::new(tray::Tray::new(rate, Instant::now()));
-        link.set_app_status(move || {
-            let counts = tray::Counts {
-                delivered: tray_feed.delivered.load(Ordering::Relaxed),
-                dropped: tray_feed.dropped.load(Ordering::Relaxed),
-                max_obs_ns: tray_feed.max_obs_ns.load(Ordering::Relaxed),
-            };
-            match tray.lock() {
-                Ok(mut t) => t.app_status(counts, Instant::now()),
-                Err(_) => r#"{"line":"OBS: status lock poisoned","state":"error"}"#.to_owned(),
-            }
-        });
-        log(
-            LOG_INFO,
-            "dante-input start: dtray shows the OBS hand-off (error on a dropped frame, warn after 2 s without audio)",
-        );
-        let link = Arc::new(Mutex::new(Some(link)));
+        let link = Arc::new(Mutex::new(Some(kept)));
         let (stop, stopped) = mpsc::channel();
         let watched = Arc::clone(&link);
         let counted = Arc::clone(&feed);
@@ -1035,12 +1113,17 @@ impl DanteInput {
 
     /// dlink's status JSON (what dtray reads), the obs part as `app`; `None` once stopped.
     pub fn device_status(&self) -> Option<String> {
-        Some(self.link.lock().ok()?.as_ref()?.status())
+        self.link.lock().ok()?.as_ref()?.with(Link::status)
+    }
+
+    /// obs#138: the keeper's phase, starts, last error and looks; `None` once stopped.
+    pub fn kept(&self) -> Option<KeptState> {
+        Some(self.link.lock().ok()?.as_ref()?.state())
     }
 
     /// Why the device ended by itself, if it did.
     pub fn ended(&self) -> Option<String> {
-        self.link.lock().ok()?.as_ref()?.ended()
+        self.link.lock().ok()?.as_ref()?.with(Link::ended)?
     }
 
     /// Closes the gate (no callback reaches the plugin after this; one in flight is waited for),
@@ -1066,9 +1149,9 @@ impl DanteInput {
         if let Some(t) = self.status.take() {
             let _ = t.join();
         }
-        let link = self.link.lock().map(|mut l| l.take()).unwrap_or(None);
-        match link {
-            Some(link) => match link.stop() {
+        let kept = self.link.lock().map(|mut l| l.take()).unwrap_or(None);
+        match kept.map(Kept::stop) {
+            Some(Some(stopped)) => match stopped {
                 dlink::Stopped::StillRunning => log(
                     LOG_ERROR,
                     "dante-input error: the device did not end within the stop wait; its pump is left \
@@ -1079,6 +1162,10 @@ impl DanteInput {
                     &format!("dante-input stop: device stopped ({stopped:?})"),
                 ),
             },
+            Some(None) => log(
+                LOG_INFO,
+                "dante-input stop: no device was running (the keeper was waiting); keeper stopped",
+            ),
             None => log(LOG_INFO, "dante-input stop: no device was running"),
         }
     }
@@ -1086,14 +1173,15 @@ impl DanteInput {
 
 /// `take`: the status line's read, which starts the next window of the per-line maxima.
 fn status_of(
-    link: &Mutex<Option<Link>>,
+    link: &Mutex<Option<Kept>>,
     feed: &Feed,
     tx: Option<&TxIn>,
     take: bool,
 ) -> Option<Status> {
     let guard = link.lock().ok()?;
-    let l = guard.as_ref()?;
-    let mut st = Status::read(l.media(), feed.delivered.load(Ordering::Relaxed));
+    let mut st = guard
+        .as_ref()?
+        .with(|l| Status::read(l.media(), feed.delivered.load(Ordering::Relaxed)))?;
     st.obs_dropped = feed.dropped.load(Ordering::Relaxed);
     st.max_obs_us = feed.max_obs_ns.load(Ordering::Relaxed) / 1_000;
     st.stamp_jumps = feed.stamp_jumps.load(Ordering::Relaxed);
@@ -1116,13 +1204,17 @@ fn status_of(
 /// The engine pump's identity (its stats' address), its running count of late wakes, its recent ones (oldest first; the count is read
 /// first, so each counted wake is in them unless the ring dropped it) and its last whole minute's
 /// latest wake, µs (obs#71); none before a device and its pump run.
-fn pump_wakes(link: &Mutex<Option<Link>>) -> (usize, u64, Vec<status::LateWake>, Option<u64>) {
+fn pump_wakes(link: &Mutex<Option<Kept>>) -> (usize, u64, Vec<status::LateWake>, Option<u64>) {
     let Ok(guard) = link.lock() else {
         return (0, 0, Vec::new(), None);
     };
-    let Some(l) = guard.as_ref() else {
-        return (0, 0, Vec::new(), None);
-    };
+    guard
+        .as_ref()
+        .and_then(|k| k.with(pump_wakes_of))
+        .unwrap_or((0, 0, Vec::new(), None))
+}
+
+fn pump_wakes_of(l: &Link) -> (usize, u64, Vec<status::LateWake>, Option<u64>) {
     let media = l.media();
     let (pump, total, recent) = media
         .engine_stats()
@@ -1146,12 +1238,12 @@ fn pump_wakes(link: &Mutex<Option<Link>>) -> (usize, u64, Vec<status::LateWake>,
 }
 
 fn status_loop(
-    link: &Mutex<Option<Link>>,
+    link: &Mutex<Option<Kept>>,
     stopped: &mpsc::Receiver<()>,
     feed: &Feed,
     tx: Option<&TxIn>,
 ) {
-    let mut ended_logged = false;
+    let mut ended_seen = None;
     let mut lines = 0u32;
     let mut wake_log = status::WakeLog::default();
     let mut minute_logged = Instant::now();
@@ -1161,8 +1253,20 @@ fn status_loop(
             Err(RecvTimeoutError::Timeout) => {}
             _ => return,
         }
-        let Some(st) = status_of(link, feed, tx, true) else {
+        // obs#138: the keeper's state: an end by itself (the keeper starts the device again
+        // within 2 s, so the device is rarely seen ended), and the waits.
+        let Some(k) = link.lock().ok().and_then(|g| g.as_ref().map(Kept::state)) else {
             return;
+        };
+        if let Some(l) = ended_line(&mut ended_seen, &k) {
+            log(LOG_ERROR, &l);
+        }
+        let Some(st) = status_of(link, feed, tx, true) else {
+            // No device runs: the keeper waits for the interface or retries a start. The status
+            // line's start cadence (camera-box#1485) starts again with the next device.
+            log(LOG_INFO, &kept_line(&k));
+            lines = 0;
+            continue;
         };
         log(LOG_INFO, &st.line());
         lines = lines.saturating_add(1);
@@ -1187,20 +1291,39 @@ fn status_loop(
             log(LOG_INFO, &status::minute_wake_line(us));
             minute_logged = Instant::now();
         }
-        let ended = link
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().and_then(Link::ended));
-        if let Some(why) = ended
-            && !ended_logged
-        {
-            log(
-                LOG_ERROR,
-                &format!("dante-input error: the device ended by itself: {why}"),
-            );
-            ended_logged = true;
-        }
     }
+}
+
+/// obs#138: the error line of an end by itself in the keeper's state (`the device ended: ...`),
+/// once per end: `seen` holds the last one logged (the start count and its text).
+pub fn ended_line(seen: &mut Option<(u64, String)>, k: &KeptState) -> Option<String> {
+    let e = k.last_error.as_deref()?;
+    if !e.starts_with("the device ended") {
+        return None;
+    }
+    let now = (k.starts, e.to_owned());
+    if seen.as_ref() == Some(&now) {
+        return None;
+    }
+    *seen = Some(now);
+    Some(format!(
+        "dante-input error: the device ended by itself: {e} (the keeper starts it again)"
+    ))
+}
+
+/// obs#138: the keeper's line while no device runs (the `dante-input status:` line needs one).
+pub fn kept_line(k: &KeptState) -> String {
+    let phase = match k.phase {
+        Phase::Waiting => "waiting",
+        Phase::Running => "running",
+        Phase::Retrying => "retrying",
+    };
+    format!(
+        "dante-input kept: phase={phase} starts={} looks={} last_error={}",
+        k.starts,
+        k.looks,
+        k.last_error.as_deref().unwrap_or("none"),
+    )
 }
 
 fn write_err(err: *mut c_char, len: usize, msg: &str) {
