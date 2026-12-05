@@ -25,6 +25,8 @@ pub struct TxIn {
     stats: Arc<Stats>,
     track: u32,
     rate: u32,
+    /// The device's app rate the player reads at (obs#138: each start's player is made anew).
+    app_rate: u32,
     buffer: AppBuffer,
     cadence: Cadence,
     epoch: Instant,
@@ -143,35 +145,41 @@ fn tx_on(
     app_rate: u32,
     buffer: AppBuffer,
 ) -> Result<(TxIn, TxPull), String> {
-    let fifo = Arc::new(fifo);
-    let stats = Arc::new(Stats::default());
-    let player = Player::new(
-        Arc::clone(&fifo),
-        obs_rate,
+    let i = TxIn {
+        fifo: Arc::new(fifo),
+        stats: Arc::new(Stats::default()),
+        track,
+        rate: obs_rate,
         app_rate,
         buffer,
-        // OBS writes 1024-frame chunks (dlink v0.6.144, dstack #317: the player follows the
-        // producer's real chunk).
-        chunk_ns(OBS_CHUNK_FRAMES, obs_rate),
-        Arc::clone(&stats),
-    )
-    .map_err(|e| format!("the TX rate conversion {obs_rate} to {app_rate} Hz: {e}"))?;
-    Ok((
-        TxIn {
-            fifo,
-            stats,
-            track,
-            rate: obs_rate,
-            buffer,
-            cadence: Cadence::default(),
-            epoch: Instant::now(),
-            unpulled: AtomicU64::new(0),
-        },
-        TxPull::new(player, TX_CHANNELS),
-    ))
+        cadence: Cadence::default(),
+        epoch: Instant::now(),
+        unpulled: AtomicU64::new(0),
+    };
+    let pull = i.pull()?;
+    Ok((i, pull))
 }
 
 impl TxIn {
+    /// A TX pull on this FIFO for one start of the device (obs#138: dlink's keeper starts it again
+    /// on a new address or after an end by itself, each start with its own player); the FIFO and
+    /// the stats carry on.
+    pub fn pull(&self) -> Result<TxPull, String> {
+        let (obs_rate, app_rate) = (self.rate, self.app_rate);
+        let player = Player::new(
+            Arc::clone(&self.fifo),
+            obs_rate,
+            app_rate,
+            self.buffer,
+            // OBS writes 1024-frame chunks (dlink v0.6.144, dstack #317: the player follows the
+            // producer's real chunk).
+            chunk_ns(OBS_CHUNK_FRAMES, obs_rate),
+            Arc::clone(&self.stats),
+        )
+        .map_err(|e| format!("the TX rate conversion {obs_rate} to {app_rate} Hz: {e}"))?;
+        Ok(TxPull::new(player, TX_CHANNELS))
+    }
+
     /// The OBS track carried, from 1.
     pub fn track(&self) -> u32 {
         self.track

@@ -778,3 +778,78 @@ fn the_pump_wakes_the_feeder_when_it_writes_a_block() {
         t.elapsed()
     );
 }
+
+/// obs#138: dlink's keeper starts the device again (a new DHCP address, an end by itself) with a
+/// new processor. It writes the same ring after the last device's frames, and the new device's
+/// media timeline fills no skip from the old one's.
+#[test]
+fn a_restarted_device_s_sink_continues_the_ring_and_fills_no_skip_from_the_old_timeline() {
+    let seen_box = SeenBox::default();
+    let (mut first, mut feeder, feed, _gate) = pair(&seen_box, 1, 4096);
+    let t0 = 1_000_000_000i64;
+    push_media(&mut first, 128, &[1.0; 128], 10_000, t0);
+    let mut second = first.again();
+    drop(first);
+    // The new device's media clock is elsewhere: 500 frames on from where the old one stopped
+    // (within GAP_FILL_MAX_FRAMES), a skip the old sink would have filled with silence.
+    push_media(&mut second, 128, &[0.5; 128], 10_628, t0 + 5_000_000);
+    assert_eq!(
+        feeder.drain(),
+        Some(256),
+        "both devices' blocks, back to back"
+    );
+    let seen = seen_box.lock().unwrap().clone();
+    let samples: Vec<f32> = seen.iter().flat_map(|s| s.2[0].clone()).collect();
+    let mut want = vec![1.0f32; 128];
+    want.extend(vec![0.5f32; 128]);
+    assert_eq!(samples, want, "no silence between the two devices' blocks");
+    assert_eq!(feed.gaps.load(Ordering::Relaxed), 0, "no skip filled");
+    // A skip inside the new device's own timeline is still filled.
+    push_media(&mut second, 128, &[0.5; 128], 10_756 + 64, t0 + 10_000_000);
+    assert_eq!(feeder.drain(), Some(192));
+    assert_eq!(feed.gap_frames.load(Ordering::Relaxed), 64);
+}
+
+/// obs#138: an old device's pump still running past its stop (`Stopped::StillRunning`) while the
+/// next device writes: never two writers on the ring, the block is dropped and counted.
+#[test]
+fn a_block_from_a_second_writer_at_once_is_dropped_and_counted() {
+    let seen_box = SeenBox::default();
+    let (mut first, mut feeder, feed, _gate) = pair(&seen_box, 1, 4096);
+    let second = first.again();
+    let held = second.writer.lock().unwrap();
+    push(&mut first, 128, &[1.0; 128]);
+    drop(held);
+    assert_eq!(feed.dropped.load(Ordering::Relaxed), 128);
+    let _ = feeder.drain();
+    assert!(seen_box.lock().unwrap().is_empty(), "nothing reached OBS");
+    // The lock free again, the next block is written.
+    push(&mut first, 128, &[1.0; 128]);
+    let _ = feeder.drain();
+    assert_eq!(seen_box.lock().unwrap().len(), 1);
+}
+
+/// obs#138: the keeper's line while no device runs.
+#[test]
+fn the_kept_line_names_the_phase_starts_looks_and_last_error() {
+    let k = KeptState {
+        phase: Phase::Retrying,
+        starts: 2,
+        last_error: Some("setup: no such interface".into()),
+        looks: 17,
+    };
+    assert_eq!(
+        kept_line(&k),
+        "dante-input kept: phase=retrying starts=2 looks=17 last_error=setup: no such interface"
+    );
+    let w = KeptState {
+        phase: Phase::Waiting,
+        starts: 0,
+        last_error: None,
+        looks: 3,
+    };
+    assert_eq!(
+        kept_line(&w),
+        "dante-input kept: phase=waiting starts=0 looks=3 last_error=none"
+    );
+}

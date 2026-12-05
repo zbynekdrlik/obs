@@ -146,7 +146,7 @@ static void *dante_input_create(obs_data_t *settings, obs_source_t *source)
 	size_t n = sources.num;
 	pthread_mutex_unlock(&sources_mutex);
 	blog(LOG_INFO, "dante-input source: '%s' created (%zu source(s) now; device %s, %u channels at %u Hz)",
-	     obs_source_get_name(source), n, device ? "running" : "NOT running", device_channels,
+	     obs_source_get_name(source), n, device ? "kept" : "NOT running", device_channels,
 	     (unsigned)os_atomic_load_long(&device_rate));
 	return source;
 }
@@ -255,7 +255,7 @@ bool obs_module_load(void)
 	obs_register_source(&dante_input_info);
 	registered = true;
 	blog(LOG_INFO, "dante-input start: source kind %s registered (device %s)", DANTE_INPUT_ID,
-	     device ? "running" : "NOT running");
+	     device ? "kept" : "NOT running");
 	dstr_free(&path);
 	return true;
 }
