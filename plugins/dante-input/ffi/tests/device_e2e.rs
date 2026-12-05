@@ -18,6 +18,19 @@ static ONE_DEVICE: Mutex<()> = Mutex::new(());
 
 unsafe extern "C" fn drop_audio(_: *mut c_void, _: *const *const f32, _: u32, _: u32, _: u64) {}
 
+/// obs#138: the device starts through dlink's keeper, on its own thread, so `start` returns before
+/// the device may run. Waits (at most 10 s) until it does, its status readable.
+fn running(d: &DanteInput) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while d.status().is_none() {
+        assert!(
+            Instant::now() < until,
+            "the kept device did not run within 10 s"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn iface_ip() -> (String, String) {
     let iface = std::env::var("DANTE_INPUT_TEST_IFACE")
         .expect("DANTE_INPUT_TEST_IFACE names the interface this test runs the device on");
@@ -49,6 +62,7 @@ fn the_device_starts_on_its_ports_reports_status_and_frees_them_on_stop() {
     // OBS at 48 kHz on a 96 kHz network: dlink's 2:1 step.
     let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut())
         .expect("the device starts");
+    running(&d);
     assert_eq!(d.channels(), 2);
     assert_eq!(d.rate(), 48_000);
     for port in [24440, 28800, 24455, 31000, 31032] {
@@ -201,6 +215,7 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
     .unwrap();
     let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut())
         .expect("the device with TX starts");
+    running(&d);
     assert_eq!(d.tx_track(), 1);
     assert_eq!(d.tx_rate(), 48_000);
     let left = vec![0.25f32; 1024];
@@ -275,6 +290,7 @@ fn on_a_free_clock_the_tx_pull_stays_idle() {
     .unwrap();
     let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut())
         .expect("the device with TX starts");
+    running(&d);
     let left = vec![0.25f32; 1024];
     let right = vec![-0.25f32; 1024];
     let start = Instant::now();
@@ -304,4 +320,39 @@ fn on_a_free_clock_the_tx_pull_stays_idle() {
     assert_eq!(st.tx_overflows, 0, "{line}");
     assert_eq!(tx_pull_blocks(&v), 0, "{v}");
     d.stop();
+}
+
+/// obs#138 (dstack#537, camera-box#1569): a venue powers up, OBS starts before the Dante VLAN's
+/// DHCP lease. The source must register and the device wait for its interface (dlink::Kept), never
+/// fail the start: before, `start` returned "no such interface, or it has no IPv4 address" and the
+/// device stayed down until OBS was restarted by hand.
+#[test]
+fn a_device_whose_interface_is_not_there_yet_starts_waiting_and_stops_at_once() {
+    let _one = ONE_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dante-input.toml");
+    std::fs::write(
+        &path,
+        "name = \"obs-wait\"\niface = \"nosuch138\"\nrx = [\"Master L\", \"Master R\"]\n\
+         network_rate = 96000\narc_port = 24440\ncmc_port = 28800\nflows_port = 24455\nrx_port_base = 31000\ntx_port_base = 31032\n",
+    )
+    .unwrap();
+    let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut())
+        .expect("the start waits for the interface instead of failing");
+    assert_eq!(d.channels(), 2);
+    assert_eq!(d.rate(), 48_000);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        d.status().is_none(),
+        "no device runs while its interface is not there"
+    );
+    assert!(d.device_status().is_none(), "no dlink status while waiting");
+    assert_eq!(d.ended(), None, "a waiting device has not ended");
+    let t = Instant::now();
+    d.stop();
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "the stop ends the wait at once ({:?})",
+        t.elapsed()
+    );
 }
