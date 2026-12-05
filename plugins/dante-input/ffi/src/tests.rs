@@ -810,21 +810,21 @@ fn a_restarted_device_s_sink_continues_the_ring_and_fills_no_skip_from_the_old_t
     assert_eq!(feed.gap_frames.load(Ordering::Relaxed), 64);
 }
 
-/// obs#138: an old device's pump still running past its stop (`Stopped::StillRunning`) while the
-/// next device writes: never two writers on the ring, the block is dropped and counted.
+/// obs#138: the writer's lock held at the moment the current sink's pump writes (`again` making
+/// the next start's sink): the pump never waits, the block is dropped and counted.
 #[test]
 fn a_block_from_a_second_writer_at_once_is_dropped_and_counted() {
     let seen_box = SeenBox::default();
-    let (mut first, mut feeder, feed, _gate) = pair(&seen_box, 1, 4096);
-    let second = first.again();
-    let held = second.writer.lock().unwrap();
-    push(&mut first, 128, &[1.0; 128]);
+    let (first, mut feeder, feed, _gate) = pair(&seen_box, 1, 4096);
+    let mut current = first.again();
+    let held = first.writer.lock().unwrap();
+    push(&mut current, 128, &[1.0; 128]);
     drop(held);
     assert_eq!(feed.dropped.load(Ordering::Relaxed), 128);
     let _ = feeder.drain();
     assert!(seen_box.lock().unwrap().is_empty(), "nothing reached OBS");
     // The lock free again, the next block is written.
-    push(&mut first, 128, &[1.0; 128]);
+    push(&mut current, 128, &[1.0; 128]);
     let _ = feeder.drain();
     assert_eq!(seen_box.lock().unwrap().len(), 1);
 }
