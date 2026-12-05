@@ -377,6 +377,8 @@ struct Writer {
     stamps: rtrb::Producer<Stamp>,
     /// Frames queued so far: the next block's first frame index.
     written: u64,
+    /// The newest start's sink ([`Sink::again`] bumps it): an older sink writes nothing.
+    current: u64,
 }
 
 /// The device's processor, on the pump thread: each block's f64 channels into the ring as
@@ -384,6 +386,8 @@ struct Writer {
 /// device runs at a time, obs#138), taken with `try_lock`, never waited for.
 pub struct Sink {
     writer: Arc<Mutex<Writer>>,
+    /// This sink's start: it writes only while it is the writer's `current`.
+    generation: u64,
     /// The media start the next block continues at (the last block's start + its frames).
     next_start: Option<u64>,
     channels: usize,
@@ -402,7 +406,9 @@ impl Sink {
                 ring,
                 stamps,
                 written: 0,
+                current: 0,
             })),
+            generation: 0,
             next_start: None,
             channels,
             feed,
@@ -412,8 +418,17 @@ impl Sink {
     /// obs#138: the processor of the keeper's next start, on the same ring. Its media timeline is
     /// a new device's, so no skip is filled from the last device's blocks.
     pub fn again(&self) -> Sink {
+        let generation = {
+            let mut w = self
+                .writer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            w.current += 1;
+            w.current
+        };
         Sink {
             writer: Arc::clone(&self.writer),
+            generation,
             next_start: None,
             channels: self.channels,
             feed: Arc::clone(&self.feed),
@@ -460,6 +475,14 @@ impl Process for Sink {
             }
         };
         let w = &mut *guard;
+        // A device the keeper left running past its stop wakes after the next start's sink was
+        // made: its blocks are dropped, counted, never written beside the new device's.
+        if w.current != self.generation {
+            self.feed
+                .dropped
+                .fetch_add(frames as u64, Ordering::Relaxed);
+            return;
+        }
         if let (Some(st), Some(want)) = (start, self.next_start)
             && st > want
             && st - want <= GAP_FILL_MAX_FRAMES
@@ -1220,7 +1243,7 @@ fn status_loop(
     feed: &Feed,
     tx: Option<&TxIn>,
 ) {
-    let mut ended_logged = false;
+    let mut ended_seen = None;
     let mut lines = 0u32;
     let mut wake_log = status::WakeLog::default();
     let mut minute_logged = Instant::now();
@@ -1230,13 +1253,19 @@ fn status_loop(
             Err(RecvTimeoutError::Timeout) => {}
             _ => return,
         }
+        // obs#138: the keeper's state: an end by itself (the keeper starts the device again
+        // within 2 s, so the device is rarely seen ended), and the waits.
+        let Some(k) = link.lock().ok().and_then(|g| g.as_ref().map(Kept::state)) else {
+            return;
+        };
+        if let Some(l) = ended_line(&mut ended_seen, &k) {
+            log(LOG_ERROR, &l);
+        }
         let Some(st) = status_of(link, feed, tx, true) else {
-            // obs#138: no device runs: the keeper waits for the interface or retries a start.
-            let Some(k) = link.lock().ok().and_then(|g| g.as_ref().map(Kept::state)) else {
-                return;
-            };
+            // No device runs: the keeper waits for the interface or retries a start. The status
+            // line's start cadence (camera-box#1485) starts again with the next device.
             log(LOG_INFO, &kept_line(&k));
-            lines = lines.saturating_add(1);
+            lines = 0;
             continue;
         };
         log(LOG_INFO, &st.line());
@@ -1262,25 +1291,24 @@ fn status_loop(
             log(LOG_INFO, &status::minute_wake_line(us));
             minute_logged = Instant::now();
         }
-        let ended = link
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().and_then(|k| k.with(Link::ended)))
-            .flatten();
-        if ended.is_none() {
-            // obs#138: the keeper started the device again; a later end is logged again.
-            ended_logged = false;
-        }
-        if let Some(why) = ended
-            && !ended_logged
-        {
-            log(
-                LOG_ERROR,
-                &format!("dante-input error: the device ended by itself: {why}"),
-            );
-            ended_logged = true;
-        }
     }
+}
+
+/// obs#138: the error line of an end by itself in the keeper's state (`the device ended: ...`),
+/// once per end: `seen` holds the last one logged (the start count and its text).
+pub fn ended_line(seen: &mut Option<(u64, String)>, k: &KeptState) -> Option<String> {
+    let e = k.last_error.as_deref()?;
+    if !e.starts_with("the device ended") {
+        return None;
+    }
+    let now = (k.starts, e.to_owned());
+    if seen.as_ref() == Some(&now) {
+        return None;
+    }
+    *seen = Some(now);
+    Some(format!(
+        "dante-input error: the device ended by itself: {e} (the keeper starts it again)"
+    ))
 }
 
 /// obs#138: the keeper's line while no device runs (the `dante-input status:` line needs one).
