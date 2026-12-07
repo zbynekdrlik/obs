@@ -176,6 +176,12 @@ int main(void)
 		CHECK(!cb_jxs_out_resend_words(line, small, sizeof small) && strcmp(small, "kept") == 0,
 		      "an out too small takes nothing (never a cut word)");
 		CHECK(!cb_jxs_out_resend_words(NULL, w, sizeof w), "NULL line takes nothing");
+		strcpy(w, "kept");
+		CHECK(!cb_jxs_out_resend_words("jxs send: fps=1 resend_requests=3 (issue 1387) resent=1 resend_missed=0"
+					       " resend_capped=0 resend_fails=2 pace_restarts=0",
+					       w, sizeof w) &&
+			      strcmp(w, "kept") == 0,
+		      "an (issue N) tail inside the resend run takes nothing (never logged twice, obs#140 review)");
 	}
 
 	printf("%s\n", failures ? "jxs-output-retry: FAILED" : "jxs-output-retry: all checks passed");
