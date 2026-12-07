@@ -118,7 +118,8 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
  * forwarder keeps the sender's words for it: from `resend_requests=` up to the ` (issue` tail (or the
  * line's end), so a sender-only word vstack adds after resend_fails rides along too (obs#140: the
  * pace words, vstack#37). False (out untouched) for a line without a whole resend_* run up to a
- * non-empty resend_fails value, or an out too small to hold the words whole. */
+ * non-empty resend_fails value, a ` (issue` inside that run, or an out too small to hold the words
+ * whole (the nine words at their largest values take ~300 bytes of the 512). */
 #define CB_JXS_OUT_RESEND_WORDS_LEN 512
 #define CB_JXS_OUT_RESEND_WORDS_NONE                                              \
 	"resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-" \
@@ -138,7 +139,9 @@ static inline bool cb_jxs_out_resend_words(const char *line, char *out, size_t l
 	const char *value = fails + strlen(" resend_fails=");
 	if (*value == ' ' || *value == '\0')
 		return false;
-	const char *end = strstr(value, " (issue");
+	const char *end = strstr(start, " (issue");
+	if (end && end < value)
+		return false; /* a tail inside the resend run: not the sender's line shape */
 	if (!end)
 		end = value + strlen(value);
 	while (end > value && end[-1] == ' ')
