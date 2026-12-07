@@ -111,15 +111,18 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
 	return (int8_t)v;
 }
 
-/* The resend counters are not in cbjxs_send_stats (v0.1.25): only the sender's own status line
- * carries them, `... resend_requests=N resent=N resend_missed=N resend_capped=N resend_fails=N ...`
- * (`-` each while resends are off). The output drops that line (cb_jxs_out_forward_line) and logs its
- * own, so the forwarder keeps these five words for it. Copies from `resend_requests=` through the end
- * of the `resend_fails=` value into out; false (out untouched) for a line without them or an out too
- * small to hold them whole. */
-#define CB_JXS_OUT_RESEND_WORDS_LEN 160
-#define CB_JXS_OUT_RESEND_WORDS_NONE \
-	"resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"
+/* The resend and pace counters are not in cbjxs_send_stats (v0.1.25): only the sender's own status
+ * line carries them, `... resend_requests=N resent=N resend_missed=N resend_capped=N resend_fails=N
+ * pace_credit_sends=N pace_restarts=N pace_late_us_max=N pace_train_bytes_max=N (issue 1387)`
+ * (`-` each while off). The output drops that line (cb_jxs_out_forward_line) and logs its own, so the
+ * forwarder keeps the sender's words for it: from `resend_requests=` up to the ` (issue` tail (or the
+ * line's end), so a sender-only word vstack adds after resend_fails rides along too (obs#140: the
+ * pace words, vstack#37). False (out untouched) for a line without a whole resend_* run up to a
+ * non-empty resend_fails value, or an out too small to hold the words whole. */
+#define CB_JXS_OUT_RESEND_WORDS_LEN 512
+#define CB_JXS_OUT_RESEND_WORDS_NONE                                              \
+	"resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-" \
+	" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-"
 
 static inline bool cb_jxs_out_resend_words(const char *line, char *out, size_t len)
 {
@@ -132,11 +135,14 @@ static inline bool cb_jxs_out_resend_words(const char *line, char *out, size_t l
 	const char *fails = strstr(start, " resend_fails=");
 	if (!fails)
 		return false;
-	const char *end = fails + strlen(" resend_fails=");
-	if (*end == ' ' || *end == '\0')
+	const char *value = fails + strlen(" resend_fails=");
+	if (*value == ' ' || *value == '\0')
 		return false;
-	while (*end && *end != ' ')
-		end++;
+	const char *end = strstr(value, " (issue");
+	if (!end)
+		end = value + strlen(value);
+	while (end > value && end[-1] == ' ')
+		end--;
 	const size_t n = (size_t)(end - start);
 	if (n + 1 > len)
 		return false;

@@ -135,7 +135,7 @@ struct jxs_output {
 	int64_t last_stamp_100ns = 0;
 };
 
-/* obs#120: the five resend words of the sender's last status line (cb_jxs_out_resend_words), for
+/* obs#120/#140: the resend and pace words of the sender's last status line (cb_jxs_out_resend_words), for
  * the output's own line; the one program output is the only sender in the process. */
 static std::mutex g_resend_words_mutex;
 static char g_resend_words[CB_JXS_OUT_RESEND_WORDS_LEN] = CB_JXS_OUT_RESEND_WORDS_NONE;
