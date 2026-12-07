@@ -135,12 +135,32 @@ int main(void)
 		char w[CB_JXS_OUT_RESEND_WORDS_LEN] = "x";
 		CHECK(!cb_jxs_out_forward_line(line), "the sender's status line is not forwarded");
 		CHECK(cb_jxs_out_resend_words(line, w, sizeof w) &&
-			      strcmp(w, "resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4") == 0,
-		      "the resend words are taken whole from the status line");
+			      strcmp(w, "resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4"
+					" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-") == 0,
+		      "the sender's words are taken whole from the status line, resend_* and pace_* (obs#140)");
+		/* obs#140: vstack#37 reads the pace words; the largest values still fit whole */
+		const char *pace =
+			"jxs send: fps=30.0 bpp=6 resend_requests=18446744073709551615 resent=18446744073709551615"
+			" resend_missed=18446744073709551615 resend_capped=18446744073709551615"
+			" resend_fails=18446744073709551615 pace_credit_sends=18446744073709551615"
+			" pace_restarts=18446744073709551615 pace_late_us_max=4294967295"
+			" pace_train_bytes_max=4294967295 (issue 1387)";
+		CHECK(cb_jxs_out_resend_words(pace, w, sizeof w) &&
+			      strncmp(w, "resend_requests=18446744073709551615 ", 37) == 0 &&
+			      strstr(w, " pace_credit_sends=18446744073709551615 pace_restarts=18446744073709551615"
+					" pace_late_us_max=4294967295 pace_train_bytes_max=4294967295") &&
+			      w[strlen(w) - 1] == '5' && !strstr(w, "(issue"),
+		      "the pace words ride along, largest values whole, never the (issue N) tail (obs#140)");
 		const char *off = "jxs send: fps=30.0 resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"
 				  " pace_credit_sends=- (issue 1387)";
-		CHECK(cb_jxs_out_resend_words(off, w, sizeof w) && strcmp(w, CB_JXS_OUT_RESEND_WORDS_NONE) == 0,
-		      "resends off reads five dashes");
+		CHECK(cb_jxs_out_resend_words(off, w, sizeof w) &&
+			      strcmp(w, "resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"
+					" pace_credit_sends=-") == 0,
+		      "resends off reads five dashes, and the pace word after them");
+		CHECK(strcmp(CB_JXS_OUT_RESEND_WORDS_NONE,
+			     "resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"
+			     " pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-") == 0,
+		      "before the sender's first line all nine words read - (obs#140)");
 		const char *end = "jxs send: fps=1 resend_requests=9 resent=8 resend_missed=7 resend_capped=6 resend_fails=5";
 		CHECK(cb_jxs_out_resend_words(end, w, sizeof w) && strstr(w, "resend_fails=5") && w[strlen(w) - 1] == '5',
 		      "the words at the line's very end are taken");
