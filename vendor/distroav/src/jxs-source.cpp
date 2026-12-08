@@ -289,7 +289,7 @@ static void jxs_log_status(jxs_source *s, const cbjxs_stats &now, const cbjxs_st
 		"jxs-source '%s': fps=%.2f frames=%" PRIu64 " lost_slices=%" PRIu64 " concealed=%" PRIu64
 		" undecodable=%" PRIu64 " reopens=%" PRIu64 " decoder_reopens=%" PRIu64 " bpp=%u.%02u"
 		" reports=%" PRIu64 " report_errors=%" PRIu64 " dropped_unread=%" PRIu64 " foreign=%" PRIu64
-		" foreign_sender=%" PRIu64 " camera=%u link_mbps=%u hold_ms=%u max_missing_dgrams=%u asked_datagrams=%" PRIu64
+		" foreign_sender=%" PRIu64 " camera=%u link_mbps=%u jumbo_dgrams=%" PRIu64 " probes=%" PRIu64 " hold_ms=%u max_missing_dgrams=%u asked_datagrams=%" PRIu64
 		" asked_slices=%" PRIu64 " asked_again=%" PRIu64 " recovered=%" PRIu64 " too_late=%" PRIu64
 		" requests_sent=%" PRIu64 " frames_skipped=%" PRIu64
 		" decoder_opens=%u fec_repaired=%" PRIu64 " (issue 1387)",
@@ -301,6 +301,9 @@ static void jxs_log_status(jxs_source *s, const cbjxs_stats &now, const cbjxs_st
 		/* obs#134 (vstack#47, ABI 8): datagrams from another address than jxs_sender */
 		now.foreign_sender - prev.foreign_sender, (unsigned)now.camera_id,
 		(unsigned)now.link_mbps,
+		/* obs#143 (vstack#58, ABI 9): this window's datagrams longer than 1472 (the sender runs
+		 * jumbo) and the sender's jumbo probes this receiver answered, next to the link speed */
+		now.jumbo_dgrams - prev.jumbo_dgrams, now.probes - prev.probes,
 		/* obs#120 (vstack#38, ABI 7): the hold's reserve, the most datagrams one frame missed this
 		 * window (held or not), and this window's deltas of the hold's counters */
 		(unsigned)hold.hold_ms, (unsigned)hold.max_missing_dgrams,
