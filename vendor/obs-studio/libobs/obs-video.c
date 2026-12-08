@@ -1318,8 +1318,8 @@ void obs_mixes_mutex_note_hold(const char *site, uint64_t locked_ns, uint64_t un
  * taken first, with mixes_mutex free. The other order stays legal: the mix free paths hold mixes_mutex
  * and then enter graphics (obs_free_video_mix), so this thread never WAITS for mixes_mutex while it
  * holds graphics: a busy mixes_mutex sends it back to upstream's order (graphics left, mixes_mutex
- * taken, graphics per mix). A view-less mix is freed with graphics left: obs_free_video_mix joins its
- * encode thread, which takes graphics. */
+ * taken, graphics per mix). View-less mixes are freed after every viewed mix rendered, with graphics
+ * left: obs_free_video_mix joins the encode thread, which takes graphics. */
 static inline void output_frames(void)
 {
 	gs_enter_context(obs->video.graphics);
@@ -1330,15 +1330,25 @@ static inline void output_frames(void)
 		pthread_mutex_lock(&obs->video.mixes_mutex);
 	}
 	const uint64_t mixes_locked_ns = os_gettime_ns();
+	/* every viewed mix renders under the one graphics hold; the view-less ones are freed after, so a
+	 * view-less mix ahead of a viewed one never sends the render back to the old order */
+	bool view_less = false;
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
 		struct obs_core_video_mix *mix = obs->video.mixes.array[i];
-		if (mix->view) {
+		if (mix->view)
 			output_frame(mix);
-		} else {
-			if (graphics_held) {
-				gs_leave_context();
-				graphics_held = false;
-			}
+		else
+			view_less = true;
+	}
+	if (view_less) {
+		if (graphics_held) {
+			gs_leave_context();
+			graphics_held = false;
+		}
+		for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
+			struct obs_core_video_mix *mix = obs->video.mixes.array[i];
+			if (mix->view)
+				continue;
 			obs->video.mixes.array[i] = NULL;
 			obs_free_video_mix(mix);
 			da_erase(obs->video.mixes, i);
