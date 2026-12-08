@@ -663,6 +663,16 @@ jobs:
           cmake --build build
           build/jxs-output-retry
 
+      # obs#136 (strih-snv 2.12.2026): a new receiver of '2ME PGM' got video but no audio; the main NDI
+      # output's audit line now carries its audio side (vendor/distroav/src/ndi-output-audit.h).
+      - name: Test the NDI output audit's audio words (obs#136)
+        working-directory: tests/ndi-output-audit-136
+        run: |
+          set -euo pipefail
+          cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build
+          build/ndi-output-audit
+
       - name: Test the loudness meter against the EBU reference (camera-box#1436)
         working-directory: tests/loudness-ebur128
         run: |
