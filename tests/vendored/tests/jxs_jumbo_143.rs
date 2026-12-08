@@ -41,7 +41,10 @@ fn the_pinned_receiver_abi_counts_jumbo_datagrams_and_probes() {
         .and_then(|rest| rest.split('u').next())
         .and_then(|n| n.trim().parse().ok())
         .expect("obs#143: the pinned header has no CBJXS_ABI_VERSION");
-    assert!(abi >= 9, "obs#143: the pinned vstack's receiver ABI is {abi}, below 9");
+    assert!(
+        abi >= 9,
+        "obs#143: the pinned vstack's receiver ABI is {abi}, below 9"
+    );
     assert!(
         header.contains("uint64_t jumbo_dgrams;") && header.contains("uint64_t probes;"),
         "obs#143: cbjxs_stats has no jumbo_dgrams / probes at the pinned vstack"
@@ -134,7 +137,11 @@ fn the_window_line_carries_this_window_s_jumbo_datagrams_and_probes() {
     assert!(run.status.success(), "obs#143: the harness failed");
     let stdout = String::from_utf8_lossy(&run.stdout).to_string();
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines.len(), 2, "obs#143: two window lines expected:\n{stdout}");
+    assert_eq!(
+        lines.len(),
+        2,
+        "obs#143: two window lines expected:\n{stdout}"
+    );
     assert!(
         lines[0].contains(" link_mbps=0 jumbo_dgrams=4000 probes=1 hold_ms=0 "),
         "obs#143: the window's jumbo deltas sit between link_mbps and hold_ms: {}",
