@@ -28,6 +28,7 @@
 #include "ndi-sender-port.h"
 #include <cstdio>
 #endif
+#include "ndi-output-audit.h"
 
 // #include "plugin-support.h"
 
@@ -220,6 +221,8 @@ typedef struct {
 	uint64_t audit_send_wait_ns;
 	uint64_t audit_max_send_wait_ns;
 	std::chrono::time_point<std::chrono::steady_clock> audit_last_log;
+	// obs#136: the audio side of the audit line (ndi-output-audit.h)
+	struct ndi_out_audio_audit audio_audit;
 } ndi_output_t;
 
 const char *ndi_output_getname(void *)
@@ -276,6 +279,7 @@ void *ndi_output_create(obs_data_t *settings, obs_output_t *output)
 	o->audit_send_wait_ns = 0;
 	o->audit_max_send_wait_ns = 0;
 	o->audit_last_log = std::chrono::steady_clock::time_point();
+	ndi_out_audio_audit_init(&o->audio_audit);
 
 	obs_log(LOG_DEBUG, "-ndi_output_create(name='%s', groups='%s', ...)", name, groups);
 	return o;
@@ -680,6 +684,18 @@ void ndi_output_destroy(void *data)
 	bfree(o);
 }
 
+// obs#136: a receiver joining or leaving is INFO (the video and audio paths both look, once a second,
+// under ndi_sender_mutex), so a receiver that got no audio can be matched to its connect time and to
+// the audit line's audio words.
+static void ndi_output_note_connections(ndi_output_t *o, int nc)
+{
+	if (nc == o->no_connections)
+		return;
+	obs_log(LOG_INFO, "ndi-output '%s': receivers %d -> %d (audio sent so far %ld) (obs#136)", o->ndi_name,
+		o->no_connections, nc, os_atomic_load_long(&o->audio_audit.sent));
+	o->no_connections = nc;
+}
+
 void ndi_output_rawvideo(void *data, video_data *frame)
 {
 	auto o = (ndi_output_t *)data;
@@ -704,16 +720,10 @@ void ndi_output_rawvideo(void *data, video_data *frame)
 		int nc = ndiLib->send_get_no_connections(o->ndi_sender, 0);
 		o->last_conn_check = now;
 
-		if (nc != o->no_connections) {
-			auto ndi_source = ndiLib->send_get_source_name(o->ndi_sender);
-			if (nc <= 0)
-				obs_log(LOG_DEBUG, "NDI Output video '%s' has no connections.", ndi_source->p_ndi_name);
-			else if (o->no_connections == 0)
-				obs_log(LOG_DEBUG, "NDI Output video '%s' has %d connections.", ndi_source->p_ndi_name,
-					nc);
-			o->no_connections = nc;
-		}
+		ndi_output_note_connections(o, nc);
 	}
+	// obs#136: the audit line's receiver count, read under the lock the audio path writes it under
+	const int audit_connections = o->no_connections;
 
 	pthread_mutex_unlock(&o->ndi_sender_mutex);
 
@@ -767,12 +777,15 @@ void ndi_output_rawvideo(void *data, video_data *frame)
 		o->audit_last_log = send_end;
 	if (send_end - o->audit_last_log >= std::chrono::seconds(5)) {
 		o->audit_last_log = send_end;
+		char audio_words[NDI_OUT_AUDIO_WORDS_LEN];
+		ndi_out_audio_words(&o->audio_audit, audit_connections, audio_words, sizeof audio_words);
 		obs_log(LOG_INFO,
 			"genlock-ndi-output audit '%s': offered=%llu sent=%llu dropped=%llu "
-			"send_wait_ms=%.3f max_send_wait_ms=%.3f (#874)",
+			"send_wait_ms=%.3f max_send_wait_ms=%.3f%s (#874)",
 			o->ndi_name, (unsigned long long)o->audit_offered, (unsigned long long)o->audit_sent,
 			(unsigned long long)(o->audit_offered - o->audit_sent),
-			(double)o->audit_send_wait_ns / 1.0e6, (double)o->audit_max_send_wait_ns / 1.0e6);
+			(double)o->audit_send_wait_ns / 1.0e6, (double)o->audit_max_send_wait_ns / 1.0e6,
+			audio_words);
 	}
 }
 
@@ -796,15 +809,7 @@ void ndi_output_rawaudio(void *data, audio_data *frame)
 
 		int nc = ndiLib->send_get_no_connections(o->ndi_sender, 0);
 
-		if (nc != o->no_connections) {
-			auto ndi_source = ndiLib->send_get_source_name(o->ndi_sender);
-			if (nc <= 0)
-				obs_log(LOG_DEBUG, "NDI Output audio '%s' has no connections.", ndi_source->p_ndi_name);
-			else if (o->no_connections == 0)
-				obs_log(LOG_DEBUG, "NDI Output audio '%s' has %d connections.", ndi_source->p_ndi_name,
-					nc);
-			o->no_connections = nc;
-		}
+		ndi_output_note_connections(o, nc);
 	}
 
 	pthread_mutex_unlock(&o->ndi_sender_mutex);
@@ -842,7 +847,9 @@ void ndi_output_rawaudio(void *data, audio_data *frame)
 
 	audio_frame.p_data = o->audio_conv_buffer;
 
+	const uint64_t audio_send_start = os_gettime_ns();
 	ndiLib->send_send_audio_v3(o->ndi_sender, &audio_frame);
+	ndi_out_audio_note(&o->audio_audit, audio_send_start, os_gettime_ns());
 }
 
 obs_output_info create_ndi_output_info()
