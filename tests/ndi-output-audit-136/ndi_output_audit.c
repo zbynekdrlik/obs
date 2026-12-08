@@ -8,6 +8,7 @@
 
 #include "ndi-output-audit.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -64,6 +65,12 @@ int main(void)
 	ndi_out_audio_words(&a, -1, w, sizeof w);
 	CHECK(strcmp(w, " audio_sent=14 audio_send_max_ms=0.000 audio_gap_max_ms=0.0 connections=-1") == 0,
 	      "a backward clock counts the send but adds no time; a failed connection read stays -1");
+
+	/* a gap past a 32-bit long's microseconds is capped, never negative (Windows' long) */
+	const uint64_t max_us = UINT64_MAX / 1000ULL;
+	const long want = max_us > (uint64_t)LONG_MAX ? LONG_MAX : (long)max_us;
+	CHECK(ndi_out_audio_us(UINT64_MAX) == want && want > 0 && ndi_out_audio_us(21333333ULL) == 21333,
+	      "ns to us is positive and capped at LONG_MAX (32-bit long), exact below it");
 
 	char small[8] = "kept";
 	CHECK(ndi_out_audio_words(&a, 0, small, sizeof small) == 0 && small[0] == 0,

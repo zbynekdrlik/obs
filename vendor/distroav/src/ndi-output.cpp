@@ -26,9 +26,9 @@
 #include <string>
 #ifdef __linux__
 #include "ndi-sender-port.h"
-#include "ndi-output-audit.h"
 #include <cstdio>
 #endif
+#include "ndi-output-audit.h"
 
 // #include "plugin-support.h"
 
@@ -722,6 +722,8 @@ void ndi_output_rawvideo(void *data, video_data *frame)
 
 		ndi_output_note_connections(o, nc);
 	}
+	// obs#136: the audit line's receiver count, read under the lock the audio path writes it under
+	const int audit_connections = o->no_connections;
 
 	pthread_mutex_unlock(&o->ndi_sender_mutex);
 
@@ -776,7 +778,7 @@ void ndi_output_rawvideo(void *data, video_data *frame)
 	if (send_end - o->audit_last_log >= std::chrono::seconds(5)) {
 		o->audit_last_log = send_end;
 		char audio_words[NDI_OUT_AUDIO_WORDS_LEN];
-		ndi_out_audio_words(&o->audio_audit, o->no_connections, audio_words, sizeof audio_words);
+		ndi_out_audio_words(&o->audio_audit, audit_connections, audio_words, sizeof audio_words);
 		obs_log(LOG_INFO,
 			"genlock-ndi-output audit '%s': offered=%llu sent=%llu dropped=%llu "
 			"send_wait_ms=%.3f max_send_wait_ms=%.3f%s (#874)",

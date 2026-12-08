@@ -13,6 +13,7 @@
 
 #include <util/threading.h>
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -40,14 +41,21 @@ static inline void ndi_out_audio_max(volatile long *slot, long v)
 		cur = os_atomic_load_long(slot);
 }
 
+/* ns -> us, capped at LONG_MAX (a 32-bit long on Windows holds ~35 min of us) */
+static inline long ndi_out_audio_us(uint64_t ns)
+{
+	const uint64_t us = ns / 1000ULL;
+	return us > (uint64_t)LONG_MAX ? LONG_MAX : (long)us;
+}
+
 /* one audio callback: the send call's start and end (a monotonic ns clock) */
 static inline void ndi_out_audio_note(struct ndi_out_audio_audit *a, uint64_t start_ns, uint64_t end_ns)
 {
 	os_atomic_inc_long(&a->sent);
 	if (end_ns > start_ns)
-		ndi_out_audio_max(&a->send_max_us, (long)((end_ns - start_ns) / 1000ULL));
+		ndi_out_audio_max(&a->send_max_us, ndi_out_audio_us(end_ns - start_ns));
 	if (a->last_start_ns && start_ns > a->last_start_ns)
-		ndi_out_audio_max(&a->gap_max_us, (long)((start_ns - a->last_start_ns) / 1000ULL));
+		ndi_out_audio_max(&a->gap_max_us, ndi_out_audio_us(start_ns - a->last_start_ns));
 	a->last_start_ns = start_ns;
 }
 
