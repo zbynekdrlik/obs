@@ -110,6 +110,25 @@ static inline bool cb_jxs_sender_setting(char *out, size_t len, const char *v)
 	return true;
 }
 
+/* obs#147: a plain dotted IPv4 address, as the library reads one (cbjxs_set_sender): four octets
+ * 0..255, no leading zero, nothing around them. */
+static inline bool cb_jxs_ipv4_ok(const char *v)
+{
+	if (!v)
+		return false;
+	for (int octet = 0; octet < 4; octet++) {
+		if (octet > 0 && *v++ != '.')
+			return false;
+		const char *first = v;
+		unsigned n = 0;
+		while (*v >= '0' && *v <= '9' && v - first < 3)
+			n = n * 10u + (unsigned)(*v++ - '0');
+		if (v == first || n > 255u || (*first == '0' && v - first > 1))
+			return false;
+	}
+	return *v == '\0';
+}
+
 /* obs#100: store a cpulist (NULL = none). A list longer than the field holds is refused, never cut
  * (a cut prefix can still read as a valid, wrong cpulist): the field is left empty, so no pinning,
  * and false tells the caller to say so. Always terminated. */

@@ -497,15 +497,24 @@ struct jxs_pick_item {
 };
 
 /* obs#147 (camera-box#1561): the sender a manifest entry declares: `inputs[i].sender` (next to
- * `label`), else the entry's own settings.jxs_sender (the program entry). "" = anyone, also for a
- * value the setting would refuse as too long. */
+ * `label`), or without one the entry's own settings.jxs_sender (the program entry). "" = anyone. A
+ * value the receiver would refuse reads as "" too, with a warning: a refused sender keeps the
+ * previous camera's filter on (jxs_apply_sender), and the picked camera would stay black. */
 static std::string jxs_declared_sender(obs_data_t *input, obs_data_t *st)
 {
 	char sender[CB_JXS_SENDER_MAX];
-	cb_jxs_sender_setting(sender, sizeof sender, obs_data_get_string(input, "sender"));
-	if (!sender[0])
-		cb_jxs_sender_setting(sender, sizeof sender, obs_data_get_string(st, PROP_JXS_SENDER));
-	return sender;
+	const char *declared = obs_data_get_string(input, "sender");
+	bool ok = cb_jxs_sender_setting(sender, sizeof sender, declared);
+	if (ok && !sender[0]) {
+		declared = obs_data_get_string(st, PROP_JXS_SENDER);
+		ok = cb_jxs_sender_setting(sender, sizeof sender, declared);
+	}
+	if (ok && (!sender[0] || cb_jxs_ipv4_ok(sender)))
+		return sender;
+	obs_log(LOG_WARNING,
+		"jxs-source: the manifest's sender \"%s\" is not an IPv4 address -- a pick of that camera takes any sender (obs#147)",
+		declared);
+	return "";
 }
 
 /* The cameras the box declares, in manifest order, one item per valid (port, camera) pair of the
