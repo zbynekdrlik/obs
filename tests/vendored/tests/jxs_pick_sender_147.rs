@@ -32,6 +32,18 @@ fn pick_block(src: &str) -> &str {
     &src[start..end]
 }
 
+/// The settings keys as shipped, so a renamed key cannot pass against a stale copy here.
+fn shipped_keys(src: &str) -> String {
+    ["PORT", "CAMERA", "PICK", "SENDER"]
+        .map(|key| {
+            let define = format!("#define PROP_JXS_{key} ");
+            src.lines()
+                .find(|line| line.starts_with(&define))
+                .unwrap_or_else(|| panic!("obs#147: no `{define}` in {SOURCE}"))
+        })
+        .join("\n")
+}
+
 const HARNESS: &str = r#"
 #include <cstdint>
 #include <cstdio>
@@ -132,10 +144,10 @@ static size_t obs_property_list_add_string(obs_property_t *p, const char *, cons
 	return (size_t)p->items++;
 }
 
-#define PROP_JXS_PORT "jxs_port"
-#define PROP_JXS_CAMERA "jxs_camera"
-#define PROP_JXS_PICK "jxs_pick"
-#define PROP_JXS_SENDER "jxs_sender"
+#define LOG_WARNING 200
+#define obs_log(level, ...) ((void)(level), printf("log: "), printf(__VA_ARGS__), printf("\n"))
+
+SHIPPED_KEYS
 #define JXS_SEED_MANIFEST "/fake/jxs-seed.json"
 
 LIFTED
@@ -185,7 +197,13 @@ int main()
 			entry(7100, 100, nullptr, "10.77.9.202"),
 			entry(7004, 4, "  10.77.9.64\t", "10.0.0.1"),
 			entry(7005, 5, too_long.c_str(), nullptr),
-			entry(7006, 6, "", "10.77.9.66")};
+			entry(7006, 6, "", "10.77.9.66"),
+			entry(7007, 7, too_long.c_str(), "10.77.9.202"),
+			entry(7008, 8, "cam8.lan", "10.77.9.202"),
+			entry(7010, 10, nullptr, "10.77.9"),
+			entry(7011, 11, "10.77.9.256", nullptr),
+			entry(7012, 12, "10.77.9.071", nullptr),
+			entry(7013, 13, "255.0.10.9", nullptr)};
 	obs_data manifest;
 	manifest.arrs["inputs"] = &inputs;
 	manifest_file = &manifest;
@@ -196,6 +214,14 @@ int main()
 	pick("the input-level sender wins, trimmed", "7004:4", true, 7004, 4, "10.77.9.64");
 	pick("an oversized sender accepts any, never the old camera's", "7005:5", true, 7005, 5, "");
 	pick("an empty input-level sender falls back to the entry's own", "7006:6", true, 7006, 6, "10.77.9.66");
+	/* review: a sender the receiver would refuse leaves the OLD camera's filter on, so it reads as
+	 * none; a refused input-level sender never takes the entry's other one */
+	pick("an oversized sender never falls back", "7007:7", true, 7007, 7, "");
+	pick("a host name is no sender", "7008:8", true, 7008, 8, "");
+	pick("a short address is no sender", "7010:10", true, 7010, 10, "");
+	pick("an octet past 255 is no sender", "7011:11", true, 7011, 11, "");
+	pick("a leading zero is no sender (the library refuses it)", "7012:12", true, 7012, 12, "");
+	pick("0 and 255 are octets", "7013:13", true, 7013, 13, "255.0.10.9");
 	pick("a pick the manifest no longer lists accepts any", "7009:9", true, 7009, 9, "");
 	pick("the custom entry changes nothing", CB_JXS_PICK_CUSTOM, false, 7001, 1, "10.77.9.61");
 
@@ -213,11 +239,21 @@ int main()
 		jxs_pick_list(&list, &s);
 		const bool refresh = jxs_pick_modified(nullptr, nullptr, &st);
 		const bool ok = !refresh && st.strs["jxs_pick"] == "7002:2" && st.strs["jxs_sender"] == "10.77.9.99" &&
-				list.items == 8 && refs == 0;
+				list.items == 14 && refs == 0;
 		printf("%s opening the properties keeps a typed sender: [%s] items=%d refs=%d\n", ok ? "ok  " : "FAIL",
 		       st.strs["jxs_sender"].c_str(), list.items, refs);
 		if (!ok)
 			fails++;
+	}
+
+	/* the new pair reopens the receiver, which then takes the new sender (jxs_sender_134 pins that) */
+	{
+		const cb_jxs_config a = {7001, 1, 0, 100, {0}, 0};
+		const cb_jxs_config b = {7002, 2, 0, 100, {0}, 0};
+		if (!cb_jxs_reopen_needed(a, b)) {
+			printf("FAIL a picked pair must reopen the receiver\n");
+			fails++;
+		}
 	}
 
 	manifest_file = nullptr;
@@ -237,8 +273,10 @@ fn a_kamera_pick_writes_the_picked_camera_s_sender() {
     fs::create_dir_all(&dir).expect("obs#147: create the scratch dir");
     let harness = dir.join("harness.cpp");
     let bin = dir.join("harness.bin");
-    fs::write(&harness, HARNESS.replace("LIFTED", pick_block(&src)))
-        .expect("obs#147: write the harness");
+    let code = HARNESS
+        .replace("SHIPPED_KEYS", &shipped_keys(&src))
+        .replace("LIFTED", pick_block(&src));
+    fs::write(&harness, code).expect("obs#147: write the harness");
     let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".to_string());
     let out = Command::new(&cxx)
         .args(["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-O1", "-I"])
