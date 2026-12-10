@@ -76,7 +76,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "dante-input-ffi"
-version = "0.4.83"
+version = "0.4.84"
 dependencies = [
  "dlink",
  "libc",
@@ -91,8 +91,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "0.6.264"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.264#26a061158a67618a2850e36b573737195e0d6220"
+version = "0.6.281"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.281#6056d4b16ec4ad26f5d26e37bc146bd8425fe65b"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -103,8 +103,8 @@ dependencies = [
 
 [[package]]
 name = "dstack"
-version = "0.6.264"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.264#26a061158a67618a2850e36b573737195e0d6220"
+version = "0.6.281"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.281#6056d4b16ec4ad26f5d26e37bc146bd8425fe65b"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -126,13 +126,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "0.6.264"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.264#26a061158a67618a2850e36b573737195e0d6220"
+version = "0.6.281"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.281#6056d4b16ec4ad26f5d26e37bc146bd8425fe65b"
 
 [[package]]
 name = "dstack-resample"
-version = "0.6.264"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.264#26a061158a67618a2850e36b573737195e0d6220"
+version = "0.6.281"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.281#6056d4b16ec4ad26f5d26e37bc146bd8425fe65b"
 dependencies = [
  "rubato",
 ]
@@ -282,7 +282,7 @@ dependencies = [
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.264#26a061158a67618a2850e36b573737195e0d6220"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.281#6056d4b16ec4ad26f5d26e37bc146bd8425fe65b"
 dependencies = [
  "fastrand",
  "flume",
