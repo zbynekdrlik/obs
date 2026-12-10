@@ -493,7 +493,29 @@ static const char *jxs_source_getname(void *)
 struct jxs_pick_item {
 	std::string value;
 	std::string label;
+	std::string sender; /* obs#147: the camera's jxs_sender; "" = anyone */
 };
+
+/* obs#147 (camera-box#1561): the sender a manifest entry declares: `inputs[i].sender` (next to
+ * `label`), or without one the entry's own settings.jxs_sender (the program entry). "" = anyone. A
+ * value the receiver would refuse reads as "" too, with a warning: a refused sender keeps the
+ * previous camera's filter on (jxs_apply_sender), and the picked camera would stay black. */
+static std::string jxs_declared_sender(obs_data_t *input, obs_data_t *st)
+{
+	char sender[CB_JXS_SENDER_MAX];
+	const char *declared = obs_data_get_string(input, "sender");
+	bool ok = cb_jxs_sender_setting(sender, sizeof sender, declared);
+	if (ok && !sender[0]) {
+		declared = obs_data_get_string(st, PROP_JXS_SENDER);
+		ok = cb_jxs_sender_setting(sender, sizeof sender, declared);
+	}
+	if (ok && (!sender[0] || cb_jxs_ipv4_ok(sender)))
+		return sender;
+	obs_log(LOG_WARNING,
+		"jxs-source: the manifest's sender \"%s\" is not an IPv4 address -- a pick of that camera takes any sender (obs#147)",
+		declared);
+	return "";
+}
 
 /* The cameras the box declares, in manifest order, one item per valid (port, camera) pair of the
  * manifest's `inputs`, each pair once. A missing file is no item; an unparseable one reads as an
@@ -518,7 +540,7 @@ static std::vector<jxs_pick_item> jxs_declared_cameras(const char *path)
 			for (const jxs_pick_item &it : items)
 				seen = seen || it.value == value;
 			if (!seen)
-				items.push_back({value, label});
+				items.push_back({value, label, jxs_declared_sender(input, st)});
 		}
 		obs_data_release(st);
 		obs_data_release(input);
@@ -552,8 +574,10 @@ static void jxs_pick_list(obs_property_t *list, jxs_source *s)
 	obs_data_release(settings);
 }
 
-/* A picked camera writes the pair (and refreshes, so the two number fields show it); the custom
- * entry leaves the numbers to the operator. */
+/* A picked camera writes the pair and its sender (and refreshes, so the fields show them); the custom
+ * entry leaves them to the operator. obs#147: the old camera's jxs_sender would refuse the picked
+ * camera's datagrams as foreign (vstack#47) and the input would stay black, so a camera with no
+ * declared sender writes "" (anyone). An unchanged pair (opening the properties) writes nothing. */
 static bool jxs_pick_modified(obs_properties_t *, obs_property_t *, obs_data_t *settings)
 {
 	uint16_t port = 0;
@@ -564,6 +588,13 @@ static bool jxs_pick_modified(obs_properties_t *, obs_property_t *, obs_data_t *
 		return false;
 	obs_data_set_int(settings, PROP_JXS_PORT, port);
 	obs_data_set_int(settings, PROP_JXS_CAMERA, camera);
+	const std::string picked = obs_data_get_string(settings, PROP_JXS_PICK);
+	std::string sender;
+	for (const jxs_pick_item &it : jxs_declared_cameras(JXS_SEED_MANIFEST)) {
+		if (it.value == picked)
+			sender = it.sender;
+	}
+	obs_data_set_string(settings, PROP_JXS_SENDER, sender.c_str());
 	return true;
 }
 
