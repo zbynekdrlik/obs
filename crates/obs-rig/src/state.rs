@@ -48,8 +48,20 @@ pub fn write(path: &Path, state: State) -> Result<(), String> {
     }
     let tmp = path.with_extension("tmp");
     let text = serde_json::to_string(&StateFile { state }).expect("state serializes");
-    std::fs::write(&tmp, text + "\n").map_err(|e| format!("state file {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("state file {}: {e}", path.display()))
+    let err = |p: &Path, e: std::io::Error| format!("state file {}: {e}", p.display());
+    // Synced before and after the rename: a power cut right after `off` must not leave an empty
+    // file, which `allowed` would read as "let OBS start".
+    let mut f = std::fs::File::create(&tmp).map_err(|e| err(&tmp, e))?;
+    std::io::Write::write_all(&mut f, (text + "\n").as_bytes()).map_err(|e| err(&tmp, e))?;
+    f.sync_all().map_err(|e| err(&tmp, e))?;
+    std::fs::rename(&tmp, path).map_err(|e| err(path, e))?;
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    std::fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| format!("state dir {}: {e}", dir.display()))
 }
 
 /// The exit code of `obs-rig allowed`, for an `ExecCondition=` on the OBS unit: 0 lets the unit

@@ -1,5 +1,5 @@
 //! obs#151: the shipped binary end to end. `obs-rig serve` on a real port, plain HTTP over TCP,
-//! a recording fake of `systemctl --user` (an external tool), then SIGINT for a clean stop.
+//! a recording fake of `systemctl --user` (an external tool), then SIGTERM (what systemd sends) for a clean stop.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -117,7 +117,7 @@ fn serve_answers_the_contract_and_stops_on_sigint() {
 
     let pid = server.0.id().to_string();
     assert!(Command::new("kill")
-        .args(["-INT", &pid])
+        .args(["-TERM", &pid])
         .status()
         .unwrap()
         .success());
@@ -128,7 +128,7 @@ fn serve_answers_the_contract_and_stops_on_sigint() {
         }
         assert!(
             Instant::now() < deadline,
-            "obs-rig serve did not stop on SIGINT"
+            "obs-rig serve did not stop on SIGTERM"
         );
         std::thread::sleep(Duration::from_millis(50));
     };
@@ -143,6 +143,7 @@ fn serve_answers_the_contract_and_stops_on_sigint() {
         .unwrap();
     assert!(log.contains("state off, unit was active: stopped"), "{log}");
     assert!(log.contains("state change applied"), "{log}");
+    assert!(log.contains("SIGTERM: stopping"), "{log}");
     assert!(
         log.contains("serve-binary-test"),
         "the caller is not logged: {log}"
@@ -191,6 +192,23 @@ fn serve_refuses_an_empty_token_file_and_a_taken_port() {
         .output()
         .unwrap();
     assert_eq!(missing.status.code(), Some(2));
+
+    // An address without a name must not be dropped silently in favour of the identity file.
+    let lone = Command::new(env!("CARGO_BIN_EXE_obs-rig"))
+        .args([
+            "serve",
+            "--listen",
+            "127.0.0.1:1",
+            "--unit",
+            "x.service",
+            "--state-file",
+        ])
+        .arg(&st)
+        .args(["--machine-address", "10.0.0.5"])
+        .output()
+        .unwrap();
+    assert_eq!(lone.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&lone.stderr).contains("--machine-name"));
 
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port();

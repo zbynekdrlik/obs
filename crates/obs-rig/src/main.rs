@@ -38,7 +38,7 @@ enum Cmd {
         #[arg(long, requires = "machine_address")]
         machine_name: Option<String>,
         /// One of the machine's rig IPv4 addresses (repeat it for each).
-        #[arg(long)]
+        #[arg(long, requires = "machine_name")]
         machine_address: Vec<String>,
         /// A root-only file holding the bearer token a PUT must carry.
         #[arg(long)]
@@ -109,6 +109,7 @@ fn main() {
                 unit: unit::Unit {
                     systemctl,
                     name: unit,
+                    limit: unit::SYSTEMCTL_LIMIT,
                 },
                 token,
             };
@@ -137,7 +138,15 @@ fn main() {
                 let app = obs_rig::router(svc).into_make_service_with_connect_info::<SocketAddr>();
                 if let Err(e) = axum::serve(listener, app)
                     .with_graceful_shutdown(async {
-                        let _ = tokio::signal::ctrl_c().await;
+                        // systemd stops the unit with SIGTERM; a change in flight finishes first.
+                        let mut term = tokio::signal::unix::signal(
+                            tokio::signal::unix::SignalKind::terminate(),
+                        )
+                        .expect("SIGTERM handler");
+                        tokio::select! {
+                            _ = tokio::signal::ctrl_c() => tracing::info!("SIGINT: stopping"),
+                            _ = term.recv() => tracing::info!("SIGTERM: stopping"),
+                        }
                     })
                     .await
                 {

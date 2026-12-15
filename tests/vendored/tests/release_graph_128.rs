@@ -124,7 +124,12 @@ fn the_strih_obs_build_keeps_its_compiler_cache() {
 /// the strih job needs the obs-rig job and stages its binary as bin/obs-rig.
 #[test]
 fn the_strih_bundle_carries_the_rig_service() {
-    let wf = read(WF);
+    // Comment lines dropped: a commented-out step must not pass.
+    let wf: String = read(WF)
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .map(|l| format!("{l}\n"))
+        .collect();
     let strih_needs = needs(&wf, "linux-genlock-build-strih");
     assert!(
         strih_needs.iter().any(|n| n == "obs-rig"),
@@ -137,11 +142,11 @@ fn the_strih_bundle_carries_the_rig_service() {
         "obs#151: the strih job does not download the obs-rig binary"
     );
     assert!(
-        strih.contains("install -m 0755 obs-rig-bin/obs-rig stage/bin/obs-rig"),
+        strih.contains("install -D -m 0755 obs-rig-bin/obs-rig stage/bin/obs-rig"),
         "obs#151: the strih stage has no executable bin/obs-rig"
     );
     let job = &wf[wf.find("\n  obs-rig:\n").expect("obs#151: no obs-rig job")..];
-    let job = &job[..job[1..].find("\n  # ").unwrap_or(job.len())];
+    let job = &job[..job[1..].find("\n  vendored-tests:\n").unwrap_or(job.len())];
     for want in [
         "cargo fmt --check",
         "cargo clippy --locked --all-targets -- -D warnings",

@@ -54,6 +54,7 @@ impl Rig {
             unit: unit::Unit {
                 systemctl: self.p("systemctl"),
                 name: UNIT.into(),
+                limit: std::time::Duration::from_secs(20),
             },
             token: None,
         }
@@ -333,4 +334,46 @@ fn the_binary_reports_its_version() {
         String::from_utf8_lossy(&out.stdout).trim(),
         format!("obs-rig {}", env!("CARGO_PKG_VERSION"))
     );
+}
+
+#[tokio::test]
+async fn a_failed_start_is_400_and_keeps_the_off() {
+    let rig = Rig::new("inactive");
+    obs_rig::state::write(&rig.p("state/obs-rig.json"), obs_rig::State::Off).unwrap();
+    rig.touch("fail-start");
+    let (app, _) = app(rig.cfg());
+    let (code, s) = call(&app, put(r#"{"state":"on"}"#)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(
+        s["error"]
+            .as_str()
+            .unwrap()
+            .contains("start strih-obs.service failed"),
+        "{s}"
+    );
+    assert_eq!(
+        read_state(&rig.p("state/obs-rig.json")),
+        "{\"state\":\"off\"}\n"
+    );
+}
+
+#[tokio::test]
+async fn a_hung_systemctl_is_400_and_frees_the_change_lock() {
+    let rig = Rig::new("active");
+    rig.touch("hang-stop");
+    let mut cfg = rig.cfg();
+    cfg.unit.limit = std::time::Duration::from_millis(500);
+    let (app, _) = app(cfg);
+    let t0 = std::time::Instant::now();
+    let (code, s) = call(&app, put(r#"{"state":"off"}"#)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{s}");
+    assert!(s["error"].as_str().unwrap().contains("no answer in"), "{s}");
+    assert!(t0.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(
+        read_state(&rig.p("state/obs-rig.json")),
+        "{\"state\":\"on\"}\n"
+    );
+    std::fs::remove_file(rig.p("hang-stop")).unwrap();
+    let (code, _) = call(&app, put(r#"{"state":"off"}"#)).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "the lock stayed taken");
 }

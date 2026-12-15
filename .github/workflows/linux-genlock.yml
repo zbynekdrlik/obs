@@ -1187,7 +1187,7 @@ jobs:
           echo "staged loudness-dock.so from: $loud_so -> $plugin_lib_dir/"
           # obs#151: the rig service (rig-service contract v2), next to bin/obs. An artifact drops
           # the executable bit, so it is set here; the tarball keeps it.
-          install -m 0755 obs-rig-bin/obs-rig stage/bin/obs-rig
+          install -D -m 0755 obs-rig-bin/obs-rig stage/bin/obs-rig
           stage/bin/obs-rig --version
 
           git rev-parse HEAD > stage/GENLOCK_BUILD_SHA.txt
