@@ -50,6 +50,8 @@ on:
       - 'vstack.pin'
       # obs#1 / camera-box#1485: the dante_input source (C) and its Rust device (dlink).
       - 'plugins/**'
+      # obs#151: the rig service (crates/obs-rig), built and staged by this workflow.
+      - 'crates/**'
       # camera-box#1387: the libobs and obs-websocket tests the strih job builds and runs.
       - 'tests/**'
       - '.github/workflows/linux-genlock.yml'

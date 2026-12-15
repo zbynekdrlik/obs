@@ -130,6 +130,13 @@ fn the_strih_bundle_carries_the_rig_service() {
         .filter(|l| !l.trim_start().starts_with('#'))
         .map(|l| format!("{l}\n"))
         .collect();
+    // A change to obs-rig alone must run this workflow (27234fc did not: no crates/** path).
+    let paths = &wf[wf.find("    paths:\n").expect("obs#151: no push paths")..];
+    let paths = &paths[..paths.find("\npermissions:").unwrap_or(paths.len())];
+    assert!(
+        paths.contains("      - 'crates/**'\n"),
+        "obs#151: an obs-rig-only push would not run CI"
+    );
     let strih_needs = needs(&wf, "linux-genlock-build-strih");
     assert!(
         strih_needs.iter().any(|n| n == "obs-rig"),
