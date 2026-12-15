@@ -1,6 +1,8 @@
 //! obs#151: the rig-service contract v2 through the real router, with a recording fake of
 //! `systemctl --user` (an external tool) in place of the real one.
 
+mod common;
+
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
@@ -8,7 +10,6 @@ use http_body_util::BodyExt;
 use obs_rig::{machine, unit, Config, Service};
 use serde_json::Value;
 use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -22,18 +23,7 @@ struct Rig {
 impl Rig {
     fn new(active: &str) -> Rig {
         let dir = tempfile::tempdir().unwrap();
-        let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake-systemctl.sh");
-        let wrapper = dir.path().join("systemctl");
-        std::fs::write(
-            &wrapper,
-            format!(
-                "#!/bin/bash\nset -euo pipefail\nFAKE_DIR='{}' exec bash '{}' \"$@\"\n",
-                sq(&dir.path().display().to_string()),
-                sq(&fake.display().to_string())
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::fake_systemctl(dir.path());
         std::fs::write(dir.path().join("active"), format!("{active}\n")).unwrap();
         std::fs::write(
             dir.path().join("machine.json"),
@@ -463,7 +453,33 @@ async fn reconcile_skips_a_round_while_a_change_runs_and_never_starts_obs() {
     assert!(!rig.calls().iter().any(|c| c.starts_with("start")));
 }
 
-/// A path inside a single-quoted shell word: each `'` closes, escapes and reopens the quote.
-fn sq(s: &str) -> String {
-    s.replace('\'', "'\\''")
+#[tokio::test]
+async fn another_obs_rig_holding_the_state_lock_blocks_changes_and_reconcile() {
+    let rig = Rig::new("active");
+    obs_rig::state::write(&rig.p("state/obs-rig.json"), obs_rig::State::Off).unwrap();
+    let svc = Service::new(rig.cfg());
+    let router = obs_rig::router(svc.clone()).layer(MockConnectInfo(
+        "10.77.9.1:40000".parse::<SocketAddr>().unwrap(),
+    ));
+    // Another process's flock: a separate open file description conflicts like one.
+    let held = obs_rig::state::try_lock(&rig.p("state/obs-rig.json"))
+        .unwrap()
+        .expect("free lock");
+    assert!(obs_rig::state::try_lock(&rig.p("state/obs-rig.json"))
+        .unwrap()
+        .is_none());
+    let (code, s) = call(&router, put(r#"{"state":"on"}"#)).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{s}");
+    let did = obs_rig::reconcile(&svc).await;
+    assert!(did.text.contains("another obs-rig"), "{did:?}");
+    assert!(
+        rig.calls().is_empty(),
+        "nothing may run while the lock is held"
+    );
+
+    drop(held);
+    let did = obs_rig::reconcile(&svc).await;
+    assert!(did.acted && did.text.contains("stopped"), "{did:?}");
+    let (code, _) = call(&router, put(r#"{"state":"on"}"#)).await;
+    assert_eq!(code, StatusCode::ACCEPTED);
 }

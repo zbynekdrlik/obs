@@ -64,6 +64,41 @@ pub fn write(path: &Path, state: State) -> Result<(), String> {
         .map_err(|e| format!("state dir {}: {e}", dir.display()))
 }
 
+/// The lock that serialises a change and a reconcile across every obs-rig on the same state file:
+/// an exclusive `flock` on `<state file>.lock`, held while the returned file lives. `None` when
+/// another holder has it (nothing waits).
+pub fn try_lock(path: &Path) -> Result<Option<StateLock>, String> {
+    let lock = path.with_extension("lock");
+    if let Some(dir) = lock.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("state dir {}: {e}", dir.display()))?;
+        }
+    }
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock)
+        .map_err(|e| format!("state lock {}: {e}", lock.display()))?;
+    match f.try_lock() {
+        Ok(()) => Ok(Some(StateLock(f))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("state lock {}: {e}", lock.display())),
+    }
+}
+
+/// A held state lock. Dropping it unlocks explicitly: a child forked meanwhile (systemctl) shares
+/// the open file until its exec closes it, and a plain close would leave the lock with that child
+/// for that moment.
+pub struct StateLock(std::fs::File);
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// The exit code of `obs-rig allowed`, for an `ExecCondition=` on the OBS unit: 0 lets the unit
 /// start, 1 skips it cleanly.
 pub fn allowed_exit_code(path: &Path) -> (i32, Option<String>) {

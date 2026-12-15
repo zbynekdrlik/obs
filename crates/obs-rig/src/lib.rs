@@ -242,6 +242,21 @@ async fn put_state(
         );
         return error(StatusCode::CONFLICT, "another state change runs");
     };
+    let _file_lock = match state::try_lock(&svc.cfg.state_file) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            tracing::warn!(
+                caller,
+                asked = want.as_str(),
+                "state change refused: another obs-rig holds the state lock"
+            );
+            return error(StatusCode::CONFLICT, "another obs-rig changes the state");
+        }
+        Err(e) => {
+            tracing::error!(caller, error = %e, "state change refused: no state lock");
+            return error(StatusCode::BAD_REQUEST, e);
+        }
+    };
     match apply(&svc, want, &caller).await {
         Ok(()) => (StatusCode::ACCEPTED, Json(status(&svc).await)).into_response(),
         Err(e) => error(StatusCode::BAD_REQUEST, e),
@@ -267,6 +282,23 @@ pub async fn reconcile(svc: &Service) -> Reconciled {
             text: "a change runs: skipped".into(),
         };
     };
+    // Across processes too: an obs-rig exiting on a taken port must not stop an OBS that the
+    // live one is switching on.
+    let _file_lock = match state::try_lock(&svc.cfg.state_file) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            return Reconciled {
+                acted: false,
+                text: "another obs-rig holds the state lock: skipped".into(),
+            }
+        }
+        Err(e) => {
+            return Reconciled {
+                acted: false,
+                text: format!("no state lock ({e}): skipped"),
+            }
+        }
+    };
     enforce(svc).await
 }
 
@@ -284,17 +316,13 @@ pub const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(
 async fn enforce(svc: &Service) -> Reconciled {
     let (acted, text) = match state::read(&svc.cfg.state_file) {
         Ok(State::Off) => match svc.cfg.unit.activity().await {
-            // The state is read again right before the stop: another obs-rig on the same files
-            // (an exiting one whose port was taken) may have switched it on meanwhile.
-            Ok(a) if a.running() && state::read(&svc.cfg.state_file) == Ok(State::Off) => {
-                match svc.cfg.unit.stop().await {
-                    Ok(()) => (true, format!("state off, unit was {}: stopped", a.word)),
-                    Err(e) => (
-                        true,
-                        format!("state off, unit was {}: stop failed: {e}", a.word),
-                    ),
-                }
-            }
+            Ok(a) if a.running() => match svc.cfg.unit.stop().await {
+                Ok(()) => (true, format!("state off, unit was {}: stopped", a.word)),
+                Err(e) => (
+                    true,
+                    format!("state off, unit was {}: stop failed: {e}", a.word),
+                ),
+            },
             Ok(a) => (false, format!("state off, unit {}: nothing to do", a.word)),
             Err(e) => (false, format!("state off, unit unknown: {e}")),
         },

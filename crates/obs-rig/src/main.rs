@@ -133,9 +133,9 @@ fn main() {
                         tracing::error!(%listen, error = %e, "cannot listen");
                         // Off must hold even when the API cannot run. Bounded by the systemctl
                         // limit (at most two calls); no HTTP is served, so this process never
-                        // reaches the change path. Next to a live obs-rig, reconcile reads the
-                        // state again right before its stop, so it never stops an OBS the live one
-                        // has just switched on (a sub-millisecond window remains).
+                        // reaches the change path. Next to a live obs-rig, the state lock
+                        // (`state::try_lock`) keeps it from stopping an OBS the live one is
+                        // switching on: it skips while that change runs.
                         let did = obs_rig::reconcile(&svc).await;
                         tracing::warn!("reconcile before exit: {}", did.text);
                         std::process::exit(1);

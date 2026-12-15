@@ -1,10 +1,10 @@
 //! obs#151: the shipped binary end to end. `obs-rig serve` on a real port, plain HTTP over TCP,
 //! a recording fake of `systemctl --user` (an external tool), then SIGTERM (what systemd sends) for a clean stop.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -43,18 +43,7 @@ impl Drop for Server {
 #[test]
 fn serve_answers_the_contract_and_stops_on_sigint() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake-systemctl.sh");
-    let systemctl = dir.path().join("systemctl");
-    std::fs::write(
-        &systemctl,
-        format!(
-            "#!/bin/bash\nset -euo pipefail\nFAKE_DIR='{}' exec bash '{}' \"$@\"\n",
-            sq(&dir.path().display().to_string()),
-            sq(&fake.display().to_string())
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let systemctl = common::fake_systemctl(dir.path());
     std::fs::write(dir.path().join("active"), "active\n").unwrap();
     let state = dir.path().join("obs-rig.json");
     // Off before the start: the service must stop the running OBS unit at once.
@@ -105,7 +94,21 @@ fn serve_answers_the_contract_and_stops_on_sigint() {
     );
     assert_eq!(s["health"], "ok");
 
-    let (code, body) = http(port, "PUT", "/api/state", r#"{"state":"on"}"#).unwrap();
+    // The start check may still hold the change lock for a moment after OBS stopped: the
+    // contract's answer then is 409, and a client asks again.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (code, body) = loop {
+        let r = http(port, "PUT", "/api/state", r#"{"state":"on"}"#).unwrap();
+        if r.0 != 409 {
+            break r;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the change lock was never free: {}",
+            r.1
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert_eq!(code, 202, "{body}");
     let s: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(s["state"], "on");
@@ -217,18 +220,7 @@ fn serve_refuses_an_empty_token_file_and_a_taken_port() {
     assert!(String::from_utf8_lossy(&lone.stderr).contains("--machine-name"));
 
     // A taken port with the state off and OBS running: serve still stops OBS, then exits 1.
-    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake-systemctl.sh");
-    let systemctl = dir.path().join("systemctl");
-    std::fs::write(
-        &systemctl,
-        format!(
-            "#!/bin/bash\nset -euo pipefail\nFAKE_DIR='{}' exec bash '{}' \"$@\"\n",
-            sq(&dir.path().display().to_string()),
-            sq(&fake.display().to_string())
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let systemctl = common::fake_systemctl(dir.path());
     std::fs::write(dir.path().join("active"), "active\n").unwrap();
     obs_rig::state::write(&st, obs_rig::State::Off).unwrap();
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -256,9 +248,4 @@ fn serve_refuses_an_empty_token_file_and_a_taken_port() {
             .trim(),
         "inactive"
     );
-}
-
-/// A path inside a single-quoted shell word: each `'` closes, escapes and reopens the quote.
-fn sq(s: &str) -> String {
-    s.replace('\'', "'\\''")
 }
