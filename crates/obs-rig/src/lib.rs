@@ -181,18 +181,15 @@ pub async fn apply(svc: &Service, want: State, caller: &str) -> Result<(), Strin
         State::Off => svc.cfg.unit.stop().await,
     };
     if let Err(e) = done {
-        // Timed out: systemd's job may still run, so the file keeps what was asked; the status
-        // shows the mismatch as `bad` until the unit settles. Failed: systemctl answered, so the
-        // file follows what the unit does now (only an unknown unit puts the old state back).
+        // Failed (systemctl answered no): the change is refused, the old state goes back.
+        // Timed out: systemd's job may still run, so the asked state stays; the status shows a
+        // mismatch as `bad`, and `reconcile` stops a unit that still runs while the state is off.
+        // No second systemctl call here, so a hang never holds the change lock twice.
         let kept = match &e {
             unit::ChangeError::TimedOut(_) => want,
-            unit::ChangeError::Failed(_) => match svc.cfg.unit.activity().await {
-                Ok(a) if a.running() => State::On,
-                Ok(_) => State::Off,
-                Err(_) => before,
-            },
+            unit::ChangeError::Failed(_) => before,
         };
-        tracing::error!(caller, before = before.as_str(), asked = want.as_str(), kept = kept.as_str(), error = %e, "state change failed; state file follows the unit");
+        tracing::error!(caller, before = before.as_str(), asked = want.as_str(), kept = kept.as_str(), error = %e, "state change failed");
         if let Err(back) = state::write(&svc.cfg.state_file, kept) {
             // The file may now disagree with the unit; the status compares the two on every
             // read and reports it as `bad`.
@@ -258,9 +255,22 @@ pub fn router(svc: Arc<Service>) -> Router {
         .with_state(svc)
 }
 
-/// At start: an off service makes sure OBS does not run (the boot autostart may have started it
-/// before the unit's `ExecCondition=` was installed). Returns what it did, for the log.
-pub async fn enforce_at_start(svc: &Service) -> String {
+/// Off must hold: an off service makes sure OBS does not run. It runs at the start (the boot
+/// autostart may have started OBS before the unit's `ExecCondition=` was installed) and then every
+/// `RECONCILE_EVERY` (a timed-out stop whose job never ran, or a start by hand). It never starts
+/// OBS: `On` leaves the unit to its own `Restart=on-failure` and the operator. It skips a round
+/// while a change runs. Returns what it did, for the log.
+pub async fn reconcile(svc: &Service) -> String {
+    let Ok(_guard) = svc.change.try_lock() else {
+        return "a change runs: skipped".into();
+    };
+    enforce(svc).await
+}
+
+/// How often `reconcile` runs.
+pub const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn enforce(svc: &Service) -> String {
     match state::read(&svc.cfg.state_file) {
         Ok(State::Off) => match svc.cfg.unit.activity().await {
             Ok(a) if a.running() => match svc.cfg.unit.stop().await {

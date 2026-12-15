@@ -126,8 +126,22 @@ fn main() {
             let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
             rt.block_on(async move {
                 let svc = Service::new(cfg);
-                let did = obs_rig::enforce_at_start(&svc).await;
+                let did = obs_rig::reconcile(&svc).await;
                 tracing::info!(run_id = %svc.run_id, "start check: {did}");
+                let bg = svc.clone();
+                tokio::spawn(async move {
+                    let mut tick = tokio::time::interval(obs_rig::RECONCILE_EVERY);
+                    tick.tick().await;
+                    loop {
+                        tick.tick().await;
+                        let did = obs_rig::reconcile(&bg).await;
+                        if did.contains("stop") {
+                            tracing::warn!("reconcile: {did}");
+                        } else {
+                            tracing::debug!("reconcile: {did}");
+                        }
+                    }
+                });
                 let listener = match tokio::net::TcpListener::bind(listen).await {
                     Ok(l) => l,
                     Err(e) => {

@@ -281,16 +281,16 @@ async fn a_token_guards_the_write_but_not_the_status() {
 async fn at_start_an_off_service_stops_a_running_obs_and_an_on_one_leaves_it() {
     let rig = Rig::new("active");
     let svc = Service::new(rig.cfg());
-    let did = obs_rig::enforce_at_start(&svc).await;
+    let did = obs_rig::reconcile(&svc).await;
     assert!(did.contains("state on"), "{did}");
     assert!(rig.calls().is_empty());
 
     obs_rig::state::write(&rig.p("state/obs-rig.json"), obs_rig::State::Off).unwrap();
-    let did = obs_rig::enforce_at_start(&svc).await;
+    let did = obs_rig::reconcile(&svc).await;
     assert!(did.contains("stopped"), "{did}");
     assert_eq!(rig.calls(), vec![format!("stop {UNIT}")]);
 
-    let did = obs_rig::enforce_at_start(&svc).await;
+    let did = obs_rig::reconcile(&svc).await;
     assert!(did.contains("nothing to do"), "{did}");
     assert_eq!(rig.calls().len(), 1);
 }
@@ -370,7 +370,7 @@ async fn a_hung_systemctl_is_400_and_frees_the_change_lock() {
     assert!(s["error"].as_str().unwrap().contains("no answer in"), "{s}");
     assert!(t0.elapsed() < std::time::Duration::from_secs(10));
     // Timed out: systemd's job may still run, so the file keeps what was asked, and the status
-    // shows the unit that still runs as bad until it settles.
+    // shows the unit that still runs as bad until it settles or reconcile stops it.
     assert_eq!(
         read_state(&rig.p("state/obs-rig.json")),
         "{\"state\":\"off\"}\n"
@@ -399,4 +399,66 @@ async fn a_timed_out_stop_that_did_stop_obs_keeps_the_off_it_reached() {
     let (_, st) = call(&app, get_status()).await;
     assert_eq!(st["state"], "off");
     assert_eq!(st["health"], "ok");
+}
+
+#[tokio::test]
+async fn a_timed_out_start_keeps_on_and_shows_bad_until_obs_runs() {
+    let rig = Rig::new("inactive");
+    obs_rig::state::write(&rig.p("state/obs-rig.json"), obs_rig::State::Off).unwrap();
+    rig.touch("hang-start");
+    let mut cfg = rig.cfg();
+    cfg.unit.limit = std::time::Duration::from_millis(500);
+    let (app, _) = app(cfg);
+    let (code, s) = call(&app, put(r#"{"state":"on"}"#)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{s}");
+    assert_eq!(
+        read_state(&rig.p("state/obs-rig.json")),
+        "{\"state\":\"on\"}\n"
+    );
+    let (_, st) = call(&app, get_status()).await;
+    assert_eq!(st["health"], "bad", "{st}");
+}
+
+#[tokio::test]
+async fn reconcile_stops_obs_left_running_after_a_timed_out_stop() {
+    let rig = Rig::new("active");
+    rig.touch("hang-stop");
+    let mut cfg = rig.cfg();
+    cfg.unit.limit = std::time::Duration::from_millis(500);
+    let svc = Service::new(cfg);
+    let router = obs_rig::router(svc.clone()).layer(MockConnectInfo(
+        "10.77.9.1:40000".parse::<SocketAddr>().unwrap(),
+    ));
+    let (code, _) = call(&router, put(r#"{"state":"off"}"#)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    std::fs::remove_file(rig.p("hang-stop")).unwrap();
+    let did = obs_rig::reconcile(&svc).await;
+    assert!(did.contains("stopped"), "{did}");
+    let (_, st) = call(&router, get_status()).await;
+    assert_eq!(st["state"], "off");
+    assert_eq!(st["health"], "ok");
+}
+
+#[tokio::test]
+async fn reconcile_skips_a_round_while_a_change_runs_and_never_starts_obs() {
+    let rig = Rig::new("active");
+    rig.touch("slow");
+    let svc = Service::new(rig.cfg());
+    let router = obs_rig::router(svc.clone()).layer(MockConnectInfo(
+        "10.77.9.1:40000".parse::<SocketAddr>().unwrap(),
+    ));
+    let change = call(&router, put(r#"{"state":"off"}"#));
+    let during = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        obs_rig::reconcile(&svc).await
+    };
+    let ((code, _), did) = tokio::join!(change, during);
+    assert_eq!(code, StatusCode::ACCEPTED);
+    assert!(did.contains("skipped"), "{did}");
+
+    // On with a stopped unit: reconcile leaves it (the operator or Restart= decides).
+    obs_rig::state::write(&rig.p("state/obs-rig.json"), obs_rig::State::On).unwrap();
+    let did = obs_rig::reconcile(&svc).await;
+    assert!(did.contains("state on"), "{did}");
+    assert!(!rig.calls().iter().any(|c| c.starts_with("start")));
 }
