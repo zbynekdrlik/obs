@@ -260,29 +260,44 @@ pub fn router(svc: Arc<Service>) -> Router {
 /// `RECONCILE_EVERY` (a timed-out stop whose job never ran, or a start by hand). It never starts
 /// OBS: `On` leaves the unit to its own `Restart=on-failure` and the operator. It skips a round
 /// while a change runs. Returns what it did, for the log.
-pub async fn reconcile(svc: &Service) -> String {
+pub async fn reconcile(svc: &Service) -> Reconciled {
     let Ok(_guard) = svc.change.try_lock() else {
-        return "a change runs: skipped".into();
+        return Reconciled {
+            acted: false,
+            text: "a change runs: skipped".into(),
+        };
     };
     enforce(svc).await
+}
+
+/// What one `reconcile` round did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reconciled {
+    /// It tried to stop OBS (stopped, or the stop failed).
+    pub acted: bool,
+    pub text: String,
 }
 
 /// How often `reconcile` runs.
 pub const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
-async fn enforce(svc: &Service) -> String {
-    match state::read(&svc.cfg.state_file) {
+async fn enforce(svc: &Service) -> Reconciled {
+    let (acted, text) = match state::read(&svc.cfg.state_file) {
         Ok(State::Off) => match svc.cfg.unit.activity().await {
             Ok(a) if a.running() => match svc.cfg.unit.stop().await {
-                Ok(()) => format!("state off, unit was {}: stopped", a.word),
-                Err(e) => format!("state off, unit was {}: stop failed: {e}", a.word),
+                Ok(()) => (true, format!("state off, unit was {}: stopped", a.word)),
+                Err(e) => (
+                    true,
+                    format!("state off, unit was {}: stop failed: {e}", a.word),
+                ),
             },
-            Ok(a) => format!("state off, unit {}: nothing to do", a.word),
-            Err(e) => format!("state off, unit unknown: {e}"),
+            Ok(a) => (false, format!("state off, unit {}: nothing to do", a.word)),
+            Err(e) => (false, format!("state off, unit unknown: {e}")),
         },
-        Ok(State::On) => "state on: unit left as it is".into(),
-        Err(e) => format!("{e}: unit left as it is"),
-    }
+        Ok(State::On) => (false, "state on: unit left as it is".into()),
+        Err(e) => (false, format!("{e}: unit left as it is")),
+    };
+    Reconciled { acted, text }
 }
 
 #[cfg(test)]

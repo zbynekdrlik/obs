@@ -126,22 +126,7 @@ fn main() {
             let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
             rt.block_on(async move {
                 let svc = Service::new(cfg);
-                let did = obs_rig::reconcile(&svc).await;
-                tracing::info!(run_id = %svc.run_id, "start check: {did}");
-                let bg = svc.clone();
-                tokio::spawn(async move {
-                    let mut tick = tokio::time::interval(obs_rig::RECONCILE_EVERY);
-                    tick.tick().await;
-                    loop {
-                        tick.tick().await;
-                        let did = obs_rig::reconcile(&bg).await;
-                        if did.contains("stop") {
-                            tracing::warn!("reconcile: {did}");
-                        } else {
-                            tracing::debug!("reconcile: {did}");
-                        }
-                    }
-                });
+                // Listen first: a slow systemctl in the first reconcile must not keep the API down.
                 let listener = match tokio::net::TcpListener::bind(listen).await {
                     Ok(l) => l,
                     Err(e) => {
@@ -149,6 +134,23 @@ fn main() {
                         std::process::exit(1);
                     }
                 };
+                tracing::info!(run_id = %svc.run_id, %listen, "listening");
+                let bg = svc.clone();
+                tokio::spawn(async move {
+                    // The first tick is at once: the start check. Then every RECONCILE_EVERY; a
+                    // round that ran long is not made up with a burst.
+                    let mut tick = tokio::time::interval(obs_rig::RECONCILE_EVERY);
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tick.tick().await;
+                        let did = obs_rig::reconcile(&bg).await;
+                        if did.acted {
+                            tracing::warn!("reconcile: {}", did.text);
+                        } else {
+                            tracing::debug!("reconcile: {}", did.text);
+                        }
+                    }
+                });
                 let app = obs_rig::router(svc).into_make_service_with_connect_info::<SocketAddr>();
                 if let Err(e) = axum::serve(listener, app)
                     .with_graceful_shutdown(async {

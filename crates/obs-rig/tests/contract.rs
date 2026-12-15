@@ -282,16 +282,16 @@ async fn at_start_an_off_service_stops_a_running_obs_and_an_on_one_leaves_it() {
     let rig = Rig::new("active");
     let svc = Service::new(rig.cfg());
     let did = obs_rig::reconcile(&svc).await;
-    assert!(did.contains("state on"), "{did}");
+    assert!(did.text.contains("state on"), "{did:?}");
     assert!(rig.calls().is_empty());
 
     obs_rig::state::write(&rig.p("state/obs-rig.json"), obs_rig::State::Off).unwrap();
     let did = obs_rig::reconcile(&svc).await;
-    assert!(did.contains("stopped"), "{did}");
+    assert!(did.text.contains("stopped"), "{did:?}");
     assert_eq!(rig.calls(), vec![format!("stop {UNIT}")]);
 
     let did = obs_rig::reconcile(&svc).await;
-    assert!(did.contains("nothing to do"), "{did}");
+    assert!(did.text.contains("nothing to do"), "{did:?}");
     assert_eq!(rig.calls().len(), 1);
 }
 
@@ -433,7 +433,7 @@ async fn reconcile_stops_obs_left_running_after_a_timed_out_stop() {
     assert_eq!(code, StatusCode::BAD_REQUEST);
     std::fs::remove_file(rig.p("hang-stop")).unwrap();
     let did = obs_rig::reconcile(&svc).await;
-    assert!(did.contains("stopped"), "{did}");
+    assert!(did.text.contains("stopped"), "{did:?}");
     let (_, st) = call(&router, get_status()).await;
     assert_eq!(st["state"], "off");
     assert_eq!(st["health"], "ok");
@@ -454,11 +454,11 @@ async fn reconcile_skips_a_round_while_a_change_runs_and_never_starts_obs() {
     };
     let ((code, _), did) = tokio::join!(change, during);
     assert_eq!(code, StatusCode::ACCEPTED);
-    assert!(did.contains("skipped"), "{did}");
+    assert!(did.text.contains("skipped"), "{did:?}");
 
     // On with a stopped unit: reconcile leaves it (the operator or Restart= decides).
     obs_rig::state::write(&rig.p("state/obs-rig.json"), obs_rig::State::On).unwrap();
     let did = obs_rig::reconcile(&svc).await;
-    assert!(did.contains("state on"), "{did}");
+    assert!(did.text.contains("state on"), "{did:?}");
     assert!(!rig.calls().iter().any(|c| c.starts_with("start")));
 }

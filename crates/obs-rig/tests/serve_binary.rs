@@ -81,11 +81,17 @@ fn serve_answers_the_contract_and_stops_on_sigint() {
     );
 
     let deadline = Instant::now() + Duration::from_secs(10);
+    // The API answers at once; the start check (the first reconcile) stops OBS right after.
     let status = loop {
         if let Some(r) = http(port, "GET", "/api/status", "") {
-            break r;
+            if r.1.contains("\"active\":\"inactive\"") {
+                break r;
+            }
         }
-        assert!(Instant::now() < deadline, "obs-rig serve never answered");
+        assert!(
+            Instant::now() < deadline,
+            "obs-rig serve never answered with OBS stopped"
+        );
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(status.0, 200);
