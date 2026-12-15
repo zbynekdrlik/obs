@@ -284,13 +284,17 @@ pub const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(
 async fn enforce(svc: &Service) -> Reconciled {
     let (acted, text) = match state::read(&svc.cfg.state_file) {
         Ok(State::Off) => match svc.cfg.unit.activity().await {
-            Ok(a) if a.running() => match svc.cfg.unit.stop().await {
-                Ok(()) => (true, format!("state off, unit was {}: stopped", a.word)),
-                Err(e) => (
-                    true,
-                    format!("state off, unit was {}: stop failed: {e}", a.word),
-                ),
-            },
+            // The state is read again right before the stop: another obs-rig on the same files
+            // (an exiting one whose port was taken) may have switched it on meanwhile.
+            Ok(a) if a.running() && state::read(&svc.cfg.state_file) == Ok(State::Off) => {
+                match svc.cfg.unit.stop().await {
+                    Ok(()) => (true, format!("state off, unit was {}: stopped", a.word)),
+                    Err(e) => (
+                        true,
+                        format!("state off, unit was {}: stop failed: {e}", a.word),
+                    ),
+                }
+            }
             Ok(a) => (false, format!("state off, unit {}: nothing to do", a.word)),
             Err(e) => (false, format!("state off, unit unknown: {e}")),
         },

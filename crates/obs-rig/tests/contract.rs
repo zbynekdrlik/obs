@@ -28,8 +28,8 @@ impl Rig {
             &wrapper,
             format!(
                 "#!/bin/bash\nset -euo pipefail\nFAKE_DIR='{}' exec bash '{}' \"$@\"\n",
-                dir.path().display(),
-                fake.display()
+                sq(&dir.path().display().to_string()),
+                sq(&fake.display().to_string())
             ),
         )
         .unwrap();
@@ -461,4 +461,9 @@ async fn reconcile_skips_a_round_while_a_change_runs_and_never_starts_obs() {
     let did = obs_rig::reconcile(&svc).await;
     assert!(did.text.contains("state on"), "{did:?}");
     assert!(!rig.calls().iter().any(|c| c.starts_with("start")));
+}
+
+/// A path inside a single-quoted shell word: each `'` closes, escapes and reopens the quote.
+fn sq(s: &str) -> String {
+    s.replace('\'', "'\\''")
 }

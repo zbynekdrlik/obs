@@ -49,8 +49,8 @@ fn serve_answers_the_contract_and_stops_on_sigint() {
         &systemctl,
         format!(
             "#!/bin/bash\nset -euo pipefail\nFAKE_DIR='{}' exec bash '{}' \"$@\"\n",
-            dir.path().display(),
-            fake.display()
+            sq(&dir.path().display().to_string()),
+            sq(&fake.display().to_string())
         ),
     )
     .unwrap();
@@ -223,8 +223,8 @@ fn serve_refuses_an_empty_token_file_and_a_taken_port() {
         &systemctl,
         format!(
             "#!/bin/bash\nset -euo pipefail\nFAKE_DIR='{}' exec bash '{}' \"$@\"\n",
-            dir.path().display(),
-            fake.display()
+            sq(&dir.path().display().to_string()),
+            sq(&fake.display().to_string())
         ),
     )
     .unwrap();
@@ -256,4 +256,9 @@ fn serve_refuses_an_empty_token_file_and_a_taken_port() {
             .trim(),
         "inactive"
     );
+}
+
+/// A path inside a single-quoted shell word: each `'` closes, escapes and reopens the quote.
+fn sq(s: &str) -> String {
+    s.replace('\'', "'\\''")
 }
