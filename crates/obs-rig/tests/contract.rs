@@ -369,10 +369,14 @@ async fn a_hung_systemctl_is_400_and_frees_the_change_lock() {
     assert_eq!(code, StatusCode::BAD_REQUEST, "{s}");
     assert!(s["error"].as_str().unwrap().contains("no answer in"), "{s}");
     assert!(t0.elapsed() < std::time::Duration::from_secs(10));
+    // Timed out: systemd's job may still run, so the file keeps what was asked, and the status
+    // shows the unit that still runs as bad until it settles.
     assert_eq!(
         read_state(&rig.p("state/obs-rig.json")),
-        "{\"state\":\"on\"}\n"
+        "{\"state\":\"off\"}\n"
     );
+    let (_, st) = call(&app, get_status()).await;
+    assert_eq!(st["health"], "bad", "{st}");
     std::fs::remove_file(rig.p("hang-stop")).unwrap();
     let (code, _) = call(&app, put(r#"{"state":"off"}"#)).await;
     assert_eq!(code, StatusCode::ACCEPTED, "the lock stayed taken");

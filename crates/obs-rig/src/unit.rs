@@ -32,8 +32,25 @@ impl Activity {
     }
 }
 
+/// Why a start or stop did not complete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeError {
+    /// systemctl gave no answer in time: its job may still run.
+    TimedOut(String),
+    /// systemctl answered (or could not run): the change did not happen as asked.
+    Failed(String),
+}
+
+impl std::fmt::Display for ChangeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ChangeError::TimedOut(t) | ChangeError::Failed(t) => f.write_str(t),
+        }
+    }
+}
+
 impl Unit {
-    async fn run(&self, verb: &str) -> Result<std::process::Output, String> {
+    async fn run(&self, verb: &str) -> Result<std::process::Output, ChangeError> {
         let call = Command::new(&self.systemctl)
             .args(["--user", verb, &self.name])
             .kill_on_drop(true)
@@ -43,24 +60,24 @@ impl Unit {
         // tens of seconds, so it is well above that.
         match tokio::time::timeout(self.limit, call).await {
             Ok(r) => r.map_err(|e| {
-                format!(
+                ChangeError::Failed(format!(
                     "{} --user {verb} {}: {e}",
                     self.systemctl.display(),
                     self.name
-                )
+                ))
             }),
-            Err(_) => Err(format!(
-                "systemctl --user {verb} {}: no answer in {} s",
+            Err(_) => Err(ChangeError::TimedOut(format!(
+                "systemctl --user {verb} {}: no answer in {} ms",
                 self.name,
-                self.limit.as_secs()
-            )),
+                self.limit.as_millis()
+            ))),
         }
     }
 
     /// The unit's activity. `is-active` exits non-zero for a stopped unit, so only its word counts;
     /// an empty answer (systemctl could not ask) is an error.
     pub async fn activity(&self) -> Result<Activity, String> {
-        let out = self.run("is-active").await?;
+        let out = self.run("is-active").await.map_err(|e| e.to_string())?;
         let word = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if word.is_empty() {
             return Err(format!(
@@ -72,25 +89,25 @@ impl Unit {
         Ok(Activity { word })
     }
 
-    async fn verb(&self, verb: &str) -> Result<(), String> {
+    async fn verb(&self, verb: &str) -> Result<(), ChangeError> {
         let out = self.run(verb).await?;
         if out.status.success() {
             Ok(())
         } else {
-            Err(format!(
+            Err(ChangeError::Failed(format!(
                 "systemctl --user {verb} {} failed ({}): {}",
                 self.name,
                 out.status,
                 String::from_utf8_lossy(&out.stderr).trim()
-            ))
+            )))
         }
     }
 
-    pub async fn start(&self) -> Result<(), String> {
+    pub async fn start(&self) -> Result<(), ChangeError> {
         self.verb("start").await
     }
 
-    pub async fn stop(&self) -> Result<(), String> {
+    pub async fn stop(&self) -> Result<(), ChangeError> {
         self.verb("stop").await
     }
 }

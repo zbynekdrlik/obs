@@ -176,23 +176,29 @@ pub async fn apply(svc: &Service, want: State, caller: &str) -> Result<(), Strin
         }
         return Err(e);
     }
-    let done = match want {
+    let done: Result<(), unit::ChangeError> = match want {
         State::On => svc.cfg.unit.start().await,
         State::Off => svc.cfg.unit.stop().await,
     };
     if let Err(e) = done {
-        // A timed-out systemctl may still have changed the unit (its job runs on), so the file
-        // follows what the unit does now; only an unknown unit puts the old state back.
-        let kept = match svc.cfg.unit.activity().await {
-            Ok(a) if a.running() => State::On,
-            Ok(_) => State::Off,
-            Err(_) => before,
+        // Timed out: systemd's job may still run, so the file keeps what was asked; the status
+        // shows the mismatch as `bad` until the unit settles. Failed: systemctl answered, so the
+        // file follows what the unit does now (only an unknown unit puts the old state back).
+        let kept = match &e {
+            unit::ChangeError::TimedOut(_) => want,
+            unit::ChangeError::Failed(_) => match svc.cfg.unit.activity().await {
+                Ok(a) if a.running() => State::On,
+                Ok(_) => State::Off,
+                Err(_) => before,
+            },
         };
         tracing::error!(caller, before = before.as_str(), asked = want.as_str(), kept = kept.as_str(), error = %e, "state change failed; state file follows the unit");
         if let Err(back) = state::write(&svc.cfg.state_file, kept) {
+            // The file may now disagree with the unit; the status compares the two on every
+            // read and reports it as `bad`.
             tracing::error!(error = %back, "could not write the kept state");
         }
-        return Err(e);
+        return Err(e.to_string());
     }
     let after = svc.cfg.unit.activity().await;
     tracing::info!(
