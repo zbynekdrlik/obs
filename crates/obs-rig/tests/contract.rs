@@ -496,3 +496,18 @@ fn sq_survives_a_quote_in_the_path() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "active");
 }
+
+#[tokio::test]
+async fn a_lock_that_cannot_be_taken_is_500_without_a_path() {
+    let rig = Rig::new("active");
+    // The lock's place is a directory: opening it for writing fails.
+    std::fs::create_dir_all(rig.p("state/obs-rig.json.lock")).unwrap();
+    let (app, _) = app(rig.cfg());
+    let (code, s) = call(&app, put(r#"{"state":"off"}"#)).await;
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR, "{s}");
+    let e = s["error"].as_str().unwrap();
+    assert!(e.contains("state lock"), "{e}");
+    assert!(!e.contains('/'), "the answer must not carry a path: {e}");
+    assert!(rig.calls().is_empty());
+    assert_eq!(read_state(&rig.p("state/obs-rig.json")), "<none>");
+}
