@@ -169,7 +169,10 @@ fn the_strih_bundle_carries_the_rig_service() {
         .map(|(at, _)| at)
         .expect("obs#151: no job after obs-rig");
     let job = &job[..end];
-    assert!(job.contains("name: obs-rig rig service"), "obs#151: wrong job slice");
+    assert!(
+        job.contains("name: obs-rig rig service"),
+        "obs#151: wrong job slice"
+    );
     for want in [
         "cargo fmt --check",
         "cargo clippy --locked --all-targets -- -D warnings",
