@@ -216,17 +216,44 @@ fn serve_refuses_an_empty_token_file_and_a_taken_port() {
     assert_eq!(lone.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&lone.stderr).contains("--machine-name"));
 
+    // A taken port with the state off and OBS running: serve still stops OBS, then exits 1.
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake-systemctl.sh");
+    let systemctl = dir.path().join("systemctl");
+    std::fs::write(
+        &systemctl,
+        format!(
+            "#!/bin/bash\nset -euo pipefail\nFAKE_DIR='{}' exec bash '{}' \"$@\"\n",
+            dir.path().display(),
+            fake.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.path().join("active"), "active\n").unwrap();
+    obs_rig::state::write(&st, obs_rig::State::Off).unwrap();
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port();
     let out = Command::new(env!("CARGO_BIN_EXE_obs-rig"))
         .args(["serve", "--listen", &format!("127.0.0.1:{port}")])
         .args(["--unit", "x.service", "--state-file"])
         .arg(&st)
-        .args(["--systemctl", "/nonexistent/systemctl"])
+        .arg("--systemctl")
+        .arg(&systemctl)
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let log = String::from_utf8_lossy(&out.stdout);
     assert!(log.contains("cannot listen"), "{log}");
-    assert!(log.contains("reconcile before exit"), "{log}");
+    assert!(
+        log.contains("reconcile before exit: state off, unit was active: stopped"),
+        "{log}"
+    );
+    let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+    assert!(calls.lines().any(|l| l == "stop x.service"), "{calls}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("active"))
+            .unwrap()
+            .trim(),
+        "inactive"
+    );
 }

@@ -131,7 +131,10 @@ fn main() {
                     Ok(l) => l,
                     Err(e) => {
                         tracing::error!(%listen, error = %e, "cannot listen");
-                        // Off must hold even when the API cannot run.
+                        // Off must hold even when the API cannot run. Bounded by the systemctl
+                        // limit (at most two calls); no HTTP is served, so this process never
+                        // reaches the change path. If the port holder is a live obs-rig, both
+                        // only ever stop an off OBS, so the overlap is harmless.
                         let did = obs_rig::reconcile(&svc).await;
                         tracing::warn!("reconcile before exit: {}", did.text);
                         std::process::exit(1);
