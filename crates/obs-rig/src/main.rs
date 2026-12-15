@@ -131,9 +131,14 @@ fn main() {
                     Ok(l) => l,
                     Err(e) => {
                         tracing::error!(%listen, error = %e, "cannot listen");
+                        // Off must hold even when the API cannot run.
+                        let did = obs_rig::reconcile(&svc).await;
+                        tracing::warn!("reconcile before exit: {}", did.text);
                         std::process::exit(1);
                     }
                 };
+                // While the first reconcile runs, the status may briefly show `off` with OBS still
+                // active (health bad) for the length of one systemctl call.
                 tracing::info!(run_id = %svc.run_id, %listen, "listening");
                 let bg = svc.clone();
                 tokio::spawn(async move {

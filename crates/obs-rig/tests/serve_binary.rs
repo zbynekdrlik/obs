@@ -226,5 +226,7 @@ fn serve_refuses_an_empty_token_file_and_a_taken_port() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("cannot listen"));
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(log.contains("cannot listen"), "{log}");
+    assert!(log.contains("reconcile before exit"), "{log}");
 }
