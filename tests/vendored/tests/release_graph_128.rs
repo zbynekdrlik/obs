@@ -119,3 +119,35 @@ fn the_strih_obs_build_keeps_its_compiler_cache() {
         "obs#128: the ubuntu-ci preset no longer builds through ccache"
     );
 }
+
+/// obs#151: every strih bundle carries the rig service (dcontroller's rig-service contract v2), so
+/// the strih job needs the obs-rig job and stages its binary as bin/obs-rig.
+#[test]
+fn the_strih_bundle_carries_the_rig_service() {
+    let wf = read(WF);
+    let strih_needs = needs(&wf, "linux-genlock-build-strih");
+    assert!(
+        strih_needs.iter().any(|n| n == "obs-rig"),
+        "obs#151: the strih build no longer waits for obs-rig: {strih_needs:?}"
+    );
+    let strih = &wf[wf.find("\n  linux-genlock-build-strih:\n").unwrap()..];
+    let strih = &strih[..strih.find("\n  publish-release:\n").unwrap()];
+    assert!(
+        strih.contains("name: obs-rig-bin"),
+        "obs#151: the strih job does not download the obs-rig binary"
+    );
+    assert!(
+        strih.contains("install -m 0755 obs-rig-bin/obs-rig stage/bin/obs-rig"),
+        "obs#151: the strih stage has no executable bin/obs-rig"
+    );
+    let job = &wf[wf.find("\n  obs-rig:\n").expect("obs#151: no obs-rig job")..];
+    let job = &job[..job[1..].find("\n  # ").unwrap_or(job.len())];
+    for want in [
+        "cargo fmt --check",
+        "cargo clippy --locked --all-targets -- -D warnings",
+        "cargo llvm-cov --locked --fail-under-lines",
+        "VERSION matches the obs-rig crate version",
+    ] {
+        assert!(job.contains(want), "obs#151: the obs-rig job lost '{want}'");
+    }
+}

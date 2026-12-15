@@ -367,6 +367,53 @@ jobs:
           DANTE_INPUT_TEST_CLOCK: "1"
         run: cargo llvm-cov --locked --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '60' }} -- --nocapture
 
+  # obs#151: the forked OBS's rig service (dcontroller's rig-service contract v2). Built on the strih
+  # runner image (the strih boxes' glibc) and staged by the strih bundle as bin/obs-rig.
+  obs-rig:
+    name: obs-rig rig service (fmt, clippy, tests, coverage, release build)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: crates/obs-rig
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: VERSION matches the obs-rig crate version
+        run: |
+          set -euo pipefail
+          want="$(tr -d '[:space:]' < ../../VERSION)"
+          got="$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys;print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="obs-rig"))')"
+          if [ "$want" != "$got" ]; then echo "ERROR: VERSION says $want, crates/obs-rig/Cargo.toml says $got"; exit 1; fi
+          echo "version $want"
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests under the coverage gate (new code, 80 %)
+        run: cargo llvm-cov --locked --fail-under-lines 80 -- --nocapture
+      - name: Release build
+        run: |
+          set -euo pipefail
+          cargo build --locked --release
+          got="$(target/release/obs-rig --version)"
+          want="obs-rig $(tr -d '[:space:]' < ../../VERSION)"
+          if [ "$got" != "$want" ]; then echo "ERROR: '$got', want '$want'"; exit 1; fi
+          echo "$got"
+      - name: Upload the binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-rig-bin
+          path: crates/obs-rig/target/release/obs-rig
+          if-no-files-found: error
+
   # obs#1 (section C point 6): the vendored-source regression guards moved from camera-box. A Rust
   # test crate (tests/vendored) of std-only integration tests: source anchors on vendor/**, and
   # harnesses that lift vendored C into tests/c programs and compile them with cc/g++.
@@ -421,7 +468,7 @@ jobs:
     name: Full Linux genlock bundle -- strih variant (issue 1317)
     # obs#128: runs in parallel with the vendored C++ compile gate (~17 min, mostly apt), which
     # guards the release from publish-release's needs instead of holding this job back.
-    needs: [dante-input-ffi]
+    needs: [dante-input-ffi, obs-rig]
     # issue 1317 (owner ROZHODNUTÉ 18.9.): the strih-snv notebook runs Ubuntu 26.04 (resolute) --
     # noble's ffmpeg/Qt sonames (libavcodec60 / Qt 6.4) do not exist there, so the strih bundle must
     # be built on the 26.04 runner or it cannot load on the box. ONLY this job moves; the imag-parity
@@ -1063,6 +1110,13 @@ jobs:
           need "$src/sync-test-output.cpp" 'signal_handler_disconnect(obs_get_signal_handler(), "source_remove", cb_measure_source_removed, st);'
           need "$src/sync-test-output-measure.cpp" 'camerabox::cb_measure_hold_drop_removed(st->cb_measure_src_mutex, st->cb_measure_src, removed)'
 
+      # obs#151: the rig service's binary from the obs-rig job.
+      - name: Download the obs-rig binary (obs#151)
+        uses: actions/download-artifact@v4
+        with:
+          name: obs-rig-bin
+          path: obs-rig-bin
+
       - name: Stage artifact (OBS rundir + distroav.so + data + build SHA + strih flags marker)
         run: |
           set -euo pipefail
@@ -1131,6 +1185,10 @@ jobs:
           cp -a vendor/obs-loudness-dock/data/. "$data_root/loudness-dock/"
           if [ ! -f "$data_root/loudness-dock/locale/en-US.ini" ]; then echo "ERROR: the loudness dock locale did not stage (camera-box#1436)"; exit 1; fi
           echo "staged loudness-dock.so from: $loud_so -> $plugin_lib_dir/"
+          # obs#151: the rig service (rig-service contract v2), next to bin/obs. An artifact drops
+          # the executable bit, so it is set here; the tarball keeps it.
+          install -m 0755 obs-rig-bin/obs-rig stage/bin/obs-rig
+          stage/bin/obs-rig --version
 
           git rev-parse HEAD > stage/GENLOCK_BUILD_SHA.txt
           # obs#1 point 3: OBS_RELEASE.txt names the release tag (a dev build says tag=none), the obs

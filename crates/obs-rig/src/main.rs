@@ -1,0 +1,150 @@
+use clap::{Parser, Subcommand};
+use obs_rig::{machine, state, unit, Config, Service};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(
+    name = "obs-rig",
+    version,
+    about = "The forked OBS's rig service (rig-service contract v2)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Serve the contract's /api/status and /api/state.
+    Serve {
+        /// Address and port to listen on, e.g. 0.0.0.0:8897.
+        #[arg(long)]
+        listen: SocketAddr,
+        /// The OBS user unit this service switches.
+        #[arg(long)]
+        unit: String,
+        /// Where the on/off is kept.
+        #[arg(long)]
+        state_file: PathBuf,
+        /// The machine identity file mediabox writes.
+        #[arg(
+            long,
+            default_value = "/etc/mediabox/machine.json",
+            conflicts_with = "machine_name"
+        )]
+        machine_file: PathBuf,
+        /// The machine's rig name, on a box mediabox does not set up (needs --machine-address).
+        #[arg(long, requires = "machine_address")]
+        machine_name: Option<String>,
+        /// One of the machine's rig IPv4 addresses (repeat it for each).
+        #[arg(long)]
+        machine_address: Vec<String>,
+        /// A root-only file holding the bearer token a PUT must carry.
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+        /// The systemctl to drive the unit with.
+        #[arg(long, default_value = "systemctl")]
+        systemctl: PathBuf,
+    },
+    /// Exit 0 when OBS is on and 1 when it is off: the OBS unit's ExecCondition=.
+    Allowed {
+        #[arg(long)]
+        state_file: PathBuf,
+    },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Allowed { state_file } => {
+            let (code, warn) = state::allowed_exit_code(&state_file);
+            if let Some(w) = warn {
+                eprintln!("obs-rig allowed: {w}");
+            }
+            std::process::exit(code);
+        }
+        Cmd::Serve {
+            listen,
+            unit,
+            state_file,
+            machine_file,
+            machine_name,
+            machine_address,
+            token_file,
+            systemctl,
+        } => {
+            tracing_subscriber::fmt()
+                .with_env_filter(
+                    tracing_subscriber::EnvFilter::try_from_default_env()
+                        .unwrap_or_else(|_| "debug".into()),
+                )
+                // The journal keeps plain text: colour codes only on a terminal.
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
+                .init();
+            let machine = match machine_name {
+                Some(name) => machine::Source::Config {
+                    name,
+                    addresses: machine_address,
+                },
+                None => machine::Source::File(machine_file),
+            };
+            let token = match token_file {
+                Some(p) => match std::fs::read_to_string(&p) {
+                    Ok(t) if !t.trim().is_empty() => Some(t.trim().to_string()),
+                    Ok(_) => {
+                        eprintln!("obs-rig: token file {} is empty", p.display());
+                        std::process::exit(2);
+                    }
+                    Err(e) => {
+                        eprintln!("obs-rig: token file {}: {e}", p.display());
+                        std::process::exit(2);
+                    }
+                },
+                None => None,
+            };
+            let cfg = Config {
+                machine,
+                state_file,
+                unit: unit::Unit {
+                    systemctl,
+                    name: unit,
+                },
+                token,
+            };
+            tracing::info!(
+                version = obs_rig::VERSION,
+                %listen,
+                unit = %cfg.unit.name,
+                state_file = %cfg.state_file.display(),
+                machine = ?cfg.machine,
+                systemctl = %cfg.unit.systemctl.display(),
+                token = cfg.token.is_some(),
+                "obs-rig starting"
+            );
+            let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+            rt.block_on(async move {
+                let svc = Service::new(cfg);
+                let did = obs_rig::enforce_at_start(&svc).await;
+                tracing::info!(run_id = %svc.run_id, "start check: {did}");
+                let listener = match tokio::net::TcpListener::bind(listen).await {
+                    Ok(l) => l,
+                    Err(e) => {
+                        tracing::error!(%listen, error = %e, "cannot listen");
+                        std::process::exit(1);
+                    }
+                };
+                let app = obs_rig::router(svc).into_make_service_with_connect_info::<SocketAddr>();
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(async {
+                        let _ = tokio::signal::ctrl_c().await;
+                    })
+                    .await
+                {
+                    tracing::error!(error = %e, "server stopped");
+                    std::process::exit(1);
+                }
+            });
+        }
+    }
+}

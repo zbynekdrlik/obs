@@ -1,0 +1,107 @@
+//! The OBS unit, driven through `systemctl --user` (camera-box's `strih-obs.service`). The path of
+//! `systemctl` is a flag, so the tests run a recording fake of that external tool.
+
+use std::path::PathBuf;
+use tokio::process::Command;
+
+#[derive(Debug, Clone)]
+pub struct Unit {
+    pub systemctl: PathBuf,
+    pub name: String,
+}
+
+/// What `systemctl is-active` says, folded to what the status needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activity {
+    /// The raw word: active, activating, deactivating, inactive, failed, ...
+    pub word: String,
+}
+
+impl Activity {
+    /// The unit runs or is starting: OBS holds (or is about to hold) devices.
+    pub fn running(&self) -> bool {
+        matches!(
+            self.word.as_str(),
+            "active" | "activating" | "reloading" | "refreshing"
+        )
+    }
+}
+
+impl Unit {
+    async fn run(&self, verb: &str) -> Result<std::process::Output, String> {
+        Command::new(&self.systemctl)
+            .args(["--user", verb, &self.name])
+            .output()
+            .await
+            .map_err(|e| {
+                format!(
+                    "{} --user {verb} {}: {e}",
+                    self.systemctl.display(),
+                    self.name
+                )
+            })
+    }
+
+    /// The unit's activity. `is-active` exits non-zero for a stopped unit, so only its word counts;
+    /// an empty answer (systemctl could not ask) is an error.
+    pub async fn activity(&self) -> Result<Activity, String> {
+        let out = self.run("is-active").await?;
+        let word = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if word.is_empty() {
+            return Err(format!(
+                "systemctl --user is-active {}: no answer ({})",
+                self.name,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(Activity { word })
+    }
+
+    async fn verb(&self, verb: &str) -> Result<(), String> {
+        let out = self.run(verb).await?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "systemctl --user {verb} {} failed ({}): {}",
+                self.name,
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    }
+
+    pub async fn start(&self) -> Result<(), String> {
+        self.verb("start").await
+    }
+
+    pub async fn stop(&self) -> Result<(), String> {
+        self.verb("stop").await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_words() {
+        for w in ["active", "activating", "reloading", "refreshing"] {
+            assert!(Activity { word: w.into() }.running(), "{w}");
+        }
+        for w in ["inactive", "failed", "deactivating", "maintenance"] {
+            assert!(!Activity { word: w.into() }.running(), "{w}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_systemctl_is_an_error_naming_it() {
+        let u = Unit {
+            systemctl: "/nonexistent/systemctl".into(),
+            name: "strih-obs.service".into(),
+        };
+        let e = u.activity().await.unwrap_err();
+        assert!(e.contains("/nonexistent/systemctl"), "{e}");
+        assert!(u.stop().await.is_err());
+    }
+}

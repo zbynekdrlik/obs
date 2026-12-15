@@ -1,0 +1,292 @@
+//! `obs-rig`: the forked OBS's rig service (dcontroller's rig-service contract v2, obs#151).
+//!
+//! OBS has no HTTP API of its own, and a plugin dies with OBS, so it cannot say `off`. This small
+//! service runs next to camera-box's OBS unit (`strih-obs.service`) and:
+//! - reports the machine (section 2) from `/etc/mediabox/machine.json` or its own flags;
+//! - reports and sets OBS's on/off (section 3) by starting and stopping that unit, with the off kept
+//!   in a state file that `obs-rig allowed` reads as the unit's `ExecCondition=`.
+
+pub mod machine;
+pub mod state;
+pub mod unit;
+
+use axum::extract::{ConnectInfo, State as AxState};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+pub use state::State;
+
+pub const APP: &str = "obs";
+pub const CONTRACT: u32 = 2;
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub machine: machine::Source,
+    pub state_file: PathBuf,
+    pub unit: unit::Unit,
+    /// The bearer token a `PUT` must carry, when set. Never logged.
+    pub token: Option<String>,
+}
+
+pub struct Service {
+    pub cfg: Config,
+    pub run_id: String,
+    /// Held for the whole of one change: a second `PUT` meanwhile gets 409, nothing queues.
+    change: Mutex<()>,
+}
+
+impl Service {
+    pub fn new(cfg: Config) -> Arc<Self> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        Arc::new(Service {
+            cfg,
+            run_id: format!("{:x}-{:x}", nanos, std::process::id()),
+            change: Mutex::new(()),
+        })
+    }
+}
+
+/// Health from the state asked and the unit's activity (contract section 3: an off service that
+/// is fine is `ok`).
+pub fn judge(
+    state: State,
+    activity: &Result<unit::Activity, String>,
+) -> (&'static str, Vec<String>) {
+    match (state, activity) {
+        (_, Err(e)) => ("bad", vec![e.clone()]),
+        (State::On, Ok(a)) if a.word == "active" => ("ok", vec![]),
+        (State::On, Ok(a)) if a.running() => {
+            ("warn", vec![format!("OBS is starting ({})", a.word)])
+        }
+        (State::On, Ok(a)) => ("bad", vec![format!("OBS is on but its unit is {}", a.word)]),
+        (State::Off, Ok(a)) if a.running() => (
+            "bad",
+            vec![format!("OBS is off but its unit is {}", a.word)],
+        ),
+        (State::Off, Ok(_)) => ("ok", vec![]),
+    }
+}
+
+fn worse(a: &'static str, b: &'static str) -> &'static str {
+    let rank = |h| match h {
+        "bad" => 2,
+        "warn" => 1,
+        _ => 0,
+    };
+    if rank(b) > rank(a) {
+        b
+    } else {
+        a
+    }
+}
+
+/// The status (contract sections 1-3).
+pub async fn status(svc: &Service) -> Value {
+    let mut problems = Vec::new();
+    let mut health = "ok";
+    let (state, state_err) = match state::read(&svc.cfg.state_file) {
+        Ok(s) => (s, None),
+        Err(e) => (State::On, Some(e)),
+    };
+    if let Some(e) = state_err {
+        health = worse(health, "bad");
+        problems.push(format!("{e}; treated as on"));
+    }
+    let activity = svc.cfg.unit.activity().await;
+    let (h, p) = judge(state, &activity);
+    health = worse(health, h);
+    problems.extend(p);
+    let mut out = json!({
+        "app": APP,
+        "version": VERSION,
+        "run_id": svc.run_id,
+        "contract": CONTRACT,
+        "state": state.as_str(),
+        "switchable": true,
+        "obs": {
+            "unit": svc.cfg.unit.name,
+            "active": activity.as_ref().map(|a| a.word.clone()).ok(),
+        },
+    });
+    match machine::load(&svc.cfg.machine) {
+        Ok(m) => out["machine"] = json!(m),
+        Err(e) => {
+            health = worse(health, "bad");
+            problems.push(e);
+        }
+    }
+    out["health"] = json!(health);
+    out["problems"] = json!(problems);
+    out
+}
+
+fn error(code: StatusCode, text: impl Into<String>) -> Response {
+    (code, Json(json!({ "error": text.into() }))).into_response()
+}
+
+fn authorized(svc: &Service, headers: &HeaderMap) -> bool {
+    let Some(want) = svc.cfg.token.as_deref() else {
+        return true;
+    };
+    let got = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    // Compare every byte, so the time does not tell how much of the token matched.
+    got.len() == want.len()
+        && got
+            .bytes()
+            .zip(want.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+fn parse_body(body: &str) -> Result<State, String> {
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("body is not JSON: {e}"))?;
+    match v.get("state").and_then(Value::as_str) {
+        Some("on") => Ok(State::On),
+        Some("off") => Ok(State::Off),
+        Some(other) => Err(format!("state {other:?} is not \"on\" or \"off\"")),
+        None => Err("body has no \"state\"".into()),
+    }
+}
+
+/// Apply one change: the file first (so a reboot during the change keeps what was asked), then
+/// the unit. A failed unit change puts the file back and is refused.
+pub async fn apply(svc: &Service, want: State, caller: &str) -> Result<(), String> {
+    let before = state::read(&svc.cfg.state_file).unwrap_or(State::On);
+    tracing::info!(caller, before = before.as_str(), asked = want.as_str(), unit = %svc.cfg.unit.name, "state change asked");
+    state::write(&svc.cfg.state_file, want)?;
+    let done = match want {
+        State::On => svc.cfg.unit.start().await,
+        State::Off => svc.cfg.unit.stop().await,
+    };
+    if let Err(e) = done {
+        tracing::error!(caller, before = before.as_str(), asked = want.as_str(), error = %e, "state change failed; state file put back");
+        if let Err(back) = state::write(&svc.cfg.state_file, before) {
+            tracing::error!(error = %back, "could not put the state file back");
+        }
+        return Err(e);
+    }
+    let after = svc.cfg.unit.activity().await;
+    tracing::info!(
+        caller,
+        before = before.as_str(),
+        asked = want.as_str(),
+        unit_after = %after.as_ref().map(|a| a.word.as_str()).unwrap_or("unknown"),
+        "state change applied"
+    );
+    Ok(())
+}
+
+async fn get_status(AxState(svc): AxState<Arc<Service>>) -> Json<Value> {
+    Json(status(&svc).await)
+}
+
+async fn put_state(
+    AxState(svc): AxState<Arc<Service>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-");
+    let caller = format!("{peer} ({agent})");
+    if !authorized(&svc, &headers) {
+        tracing::warn!(caller, "state change refused: no valid bearer token");
+        return error(StatusCode::UNAUTHORIZED, "a valid bearer token is required");
+    }
+    let want = match parse_body(&body) {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::warn!(caller, error = %e, "state change refused: bad body");
+            return error(StatusCode::BAD_REQUEST, e);
+        }
+    };
+    let Ok(_guard) = svc.change.try_lock() else {
+        tracing::warn!(
+            caller,
+            asked = want.as_str(),
+            "state change refused: another change runs"
+        );
+        return error(StatusCode::CONFLICT, "another state change runs");
+    };
+    match apply(&svc, want, &caller).await {
+        Ok(()) => (StatusCode::ACCEPTED, Json(status(&svc).await)).into_response(),
+        Err(e) => error(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+pub fn router(svc: Arc<Service>) -> Router {
+    Router::new()
+        .route("/api/status", get(get_status))
+        .route("/api/state", axum::routing::put(put_state))
+        .with_state(svc)
+}
+
+/// At start: an off service makes sure OBS does not run (the boot autostart may have started it
+/// before the unit's `ExecCondition=` was installed). Returns what it did, for the log.
+pub async fn enforce_at_start(svc: &Service) -> String {
+    match state::read(&svc.cfg.state_file) {
+        Ok(State::Off) => match svc.cfg.unit.activity().await {
+            Ok(a) if a.running() => match svc.cfg.unit.stop().await {
+                Ok(()) => format!("state off, unit was {}: stopped", a.word),
+                Err(e) => format!("state off, unit was {}: stop failed: {e}", a.word),
+            },
+            Ok(a) => format!("state off, unit {}: nothing to do", a.word),
+            Err(e) => format!("state off, unit unknown: {e}"),
+        },
+        Ok(State::On) => "state on: unit left as it is".into(),
+        Err(e) => format!("{e}: unit left as it is"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn act(w: &str) -> Result<unit::Activity, String> {
+        Ok(unit::Activity { word: w.into() })
+    }
+
+    #[test]
+    fn health_follows_state_and_unit() {
+        assert_eq!(judge(State::On, &act("active")).0, "ok");
+        assert_eq!(judge(State::On, &act("activating")).0, "warn");
+        assert_eq!(judge(State::On, &act("failed")).0, "bad");
+        assert_eq!(judge(State::Off, &act("inactive")).0, "ok");
+        assert_eq!(judge(State::Off, &act("failed")).0, "ok");
+        assert_eq!(judge(State::Off, &act("active")).0, "bad");
+        assert_eq!(judge(State::On, &Err("x".into())).0, "bad");
+    }
+
+    #[test]
+    fn body_parsing() {
+        assert_eq!(parse_body(r#"{"state":"off"}"#).unwrap(), State::Off);
+        assert_eq!(parse_body(r#"{"state":"on"}"#).unwrap(), State::On);
+        assert!(parse_body(r#"{"state":"OFF"}"#).is_err());
+        assert!(parse_body(r#"{}"#).is_err());
+        assert!(parse_body("off").is_err());
+    }
+
+    #[test]
+    fn worse_keeps_the_worst() {
+        assert_eq!(worse("ok", "warn"), "warn");
+        assert_eq!(worse("bad", "warn"), "bad");
+        assert_eq!(worse("warn", "ok"), "warn");
+    }
+}

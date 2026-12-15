@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+# A recording fake of `systemctl --user <verb> <unit>` for obs-rig's tests (an external tool).
+# FAKE_DIR holds: active (the unit's word), calls (one line per call), fail-<verb> (that verb
+# fails), slow (start/stop sleep 1 s).
+dir="${FAKE_DIR:?}"
+[ "$1" = "--user" ] || { echo "want --user" >&2; exit 64; }
+verb="$2"
+unit="$3"
+echo "$verb $unit" >> "$dir/calls"
+if [ -f "$dir/fail-$verb" ]; then echo "fake: $verb refused" >&2; exit 1; fi
+case "$verb" in
+  is-active)
+    word="$(cat "$dir/active" 2>/dev/null || echo inactive)"
+    echo "$word"
+    [ "$word" = active ] ;;
+  start) if [ -f "$dir/slow" ]; then sleep 1; fi; echo active > "$dir/active" ;;
+  stop) if [ -f "$dir/slow" ]; then sleep 1; fi; echo inactive > "$dir/active" ;;
+  *) echo "fake: unknown verb $verb" >&2; exit 64 ;;
+esac
