@@ -119,3 +119,66 @@ fn the_strih_obs_build_keeps_its_compiler_cache() {
         "obs#128: the ubuntu-ci preset no longer builds through ccache"
     );
 }
+
+/// obs#151: every strih bundle carries the rig service (dcontroller's rig-service contract v2), so
+/// the strih job needs the obs-rig job and stages its binary as bin/obs-rig.
+#[test]
+fn the_strih_bundle_carries_the_rig_service() {
+    // Comment lines dropped: a commented-out step must not pass.
+    let wf: String = read(WF)
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    // A change to obs-rig alone must run this workflow (27234fc did not: no crates/** path).
+    let paths = &wf[wf.find("    paths:\n").expect("obs#151: no push paths")..];
+    let paths = &paths[..paths.find("\npermissions:").unwrap_or(paths.len())];
+    assert!(
+        paths.contains("      - 'crates/**'\n"),
+        "obs#151: an obs-rig-only push would not run CI"
+    );
+    let strih_needs = needs(&wf, "linux-genlock-build-strih");
+    assert!(
+        strih_needs.iter().any(|n| n == "obs-rig"),
+        "obs#151: the strih build no longer waits for obs-rig: {strih_needs:?}"
+    );
+    let strih = &wf[wf.find("\n  linux-genlock-build-strih:\n").unwrap()..];
+    let strih = &strih[..strih.find("\n  publish-release:\n").unwrap()];
+    assert!(
+        strih.contains("name: obs-rig-bin"),
+        "obs#151: the strih job does not download the obs-rig binary"
+    );
+    assert!(
+        strih.contains("install -D -m 0755 obs-rig-bin/obs-rig stage/bin/obs-rig"),
+        "obs#151: the strih stage has no executable bin/obs-rig"
+    );
+    let job = &wf[wf.find("\n  obs-rig:\n").expect("obs#151: no obs-rig job")..];
+    // The job ends at the next top-level job key, whatever its name.
+    let end = job[1..]
+        .split_inclusive('\n')
+        .scan(1usize, |pos, l| {
+            let at = *pos;
+            *pos += l.len();
+            Some((at, l))
+        })
+        .skip(1)
+        .find(|(_, l)| {
+            let l = l.trim_end_matches('\n');
+            l.len() > 3 && l.starts_with("  ") && !l.starts_with("   ") && l.ends_with(':')
+        })
+        .map(|(at, _)| at)
+        .expect("obs#151: no job after obs-rig");
+    let job = &job[..end];
+    assert!(
+        job.contains("name: obs-rig rig service"),
+        "obs#151: wrong job slice"
+    );
+    for want in [
+        "cargo fmt --check",
+        "cargo clippy --locked --all-targets -- -D warnings",
+        "cargo llvm-cov --locked --fail-under-lines",
+        "VERSION matches the obs-rig crate version",
+    ] {
+        assert!(job.contains(want), "obs#151: the obs-rig job lost '{want}'");
+    }
+}

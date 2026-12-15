@@ -15,3 +15,4 @@ The forked OBS. Start with `docs/HANDOVER.md`.
 - frontend log / console copy (do_log, --quiet-stdout-after-log-open) → `.claude/rules/frontend-log.md`
 - DistroAV GPU readback (NDI preview / filter stagesurface ring) → `.claude/rules/distroav-readback.md`
 - display gate (render_display budget / fps floor, every display) → `.claude/rules/mv-gate.md`
+- obs-rig (rig-service contract v2, OBS on/off, machine) → `.claude/rules/obs-rig.md`
