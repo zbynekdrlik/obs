@@ -38,6 +38,14 @@ pub fn read(path: &Path) -> Result<State, String> {
     }
 }
 
+/// `<path>.<suffix>`: appended to the whole name, so `a.json` and `a.yaml` never share one.
+pub fn beside(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".");
+    s.push(suffix);
+    s.into()
+}
+
 /// Write the state atomically (a temporary file renamed over the old one).
 pub fn write(path: &Path, state: State) -> Result<(), String> {
     if let Some(dir) = path.parent() {
@@ -46,7 +54,7 @@ pub fn write(path: &Path, state: State) -> Result<(), String> {
                 .map_err(|e| format!("state dir {}: {e}", dir.display()))?;
         }
     }
-    let tmp = path.with_extension("tmp");
+    let tmp = beside(path, "tmp");
     let text = serde_json::to_string(&StateFile { state }).expect("state serializes");
     let err = |p: &Path, e: std::io::Error| format!("state file {}: {e}", p.display());
     // Synced before and after the rename: a power cut right after `off` must not leave an empty
@@ -68,7 +76,7 @@ pub fn write(path: &Path, state: State) -> Result<(), String> {
 /// an exclusive `flock` on `<state file>.lock`, held while the returned file lives. `None` when
 /// another holder has it (nothing waits).
 pub fn try_lock(path: &Path) -> Result<Option<StateLock>, String> {
-    let lock = path.with_extension("lock");
+    let lock = beside(path, "lock");
     if let Some(dir) = lock.parent() {
         if !dir.as_os_str().is_empty() {
             std::fs::create_dir_all(dir)
@@ -126,7 +134,7 @@ mod tests {
         );
         write(&p, State::On).unwrap();
         assert_eq!(read(&p).unwrap(), State::On);
-        assert!(!p.with_extension("tmp").exists());
+        assert!(!beside(&p, "tmp").exists());
     }
 
     #[test]
@@ -147,6 +155,20 @@ mod tests {
         assert_eq!(allowed_exit_code(&p), (0, None));
         write(&p, State::Off).unwrap();
         assert_eq!(allowed_exit_code(&p), (1, None));
+    }
+
+    #[test]
+    fn lock_and_temp_names_append_to_the_whole_name() {
+        let p = Path::new("/x/obs-rig.json");
+        assert_eq!(beside(p, "lock"), Path::new("/x/obs-rig.json.lock"));
+        assert_ne!(
+            beside(p, "lock"),
+            beside(Path::new("/x/obs-rig.yaml"), "lock")
+        );
+        assert_ne!(
+            beside(Path::new("/x/s.lock"), "lock"),
+            Path::new("/x/s.lock")
+        );
     }
 
     #[test]

@@ -103,6 +103,11 @@ fn serve_answers_the_contract_and_stops_on_sigint() {
             break r;
         }
         assert!(
+            r.1.contains("another state change runs"),
+            "a 409 that is not the start check's lock: {}",
+            r.1
+        );
+        assert!(
             Instant::now() < deadline,
             "the change lock was never free: {}",
             r.1

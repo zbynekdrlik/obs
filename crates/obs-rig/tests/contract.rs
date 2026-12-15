@@ -483,3 +483,16 @@ async fn another_obs_rig_holding_the_state_lock_blocks_changes_and_reconcile() {
     let (code, _) = call(&router, put(r#"{"state":"on"}"#)).await;
     assert_eq!(code, StatusCode::ACCEPTED);
 }
+
+#[test]
+fn sq_survives_a_quote_in_the_path() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = base.path().join("it's here");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("active"), "active\n").unwrap();
+    let out = std::process::Command::new(common::fake_systemctl(&dir))
+        .args(["--user", "is-active", "x.service"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "active");
+}

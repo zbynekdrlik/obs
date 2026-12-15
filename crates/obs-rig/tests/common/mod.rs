@@ -24,16 +24,3 @@ pub fn fake_systemctl(dir: &Path) -> PathBuf {
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     wrapper
 }
-
-#[test]
-fn sq_survives_a_quote_in_the_path() {
-    let base = tempfile::tempdir().unwrap();
-    let dir = base.path().join("it's here");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("active"), "active\n").unwrap();
-    let out = std::process::Command::new(fake_systemctl(&dir))
-        .args(["--user", "is-active", "x.service"])
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "active");
-}

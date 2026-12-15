@@ -254,7 +254,10 @@ async fn put_state(
         }
         Err(e) => {
             tracing::error!(caller, error = %e, "state change refused: no state lock");
-            return error(StatusCode::BAD_REQUEST, e);
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the state lock cannot be taken (see the service log)",
+            );
         }
     };
     match apply(&svc, want, &caller).await {
