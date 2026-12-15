@@ -377,3 +377,22 @@ async fn a_hung_systemctl_is_400_and_frees_the_change_lock() {
     let (code, _) = call(&app, put(r#"{"state":"off"}"#)).await;
     assert_eq!(code, StatusCode::ACCEPTED, "the lock stayed taken");
 }
+
+#[tokio::test]
+async fn a_timed_out_stop_that_did_stop_obs_keeps_the_off_it_reached() {
+    let rig = Rig::new("active");
+    rig.touch("late-stop");
+    let mut cfg = rig.cfg();
+    cfg.unit.limit = std::time::Duration::from_millis(500);
+    let (app, _) = app(cfg);
+    let (code, s) = call(&app, put(r#"{"state":"off"}"#)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{s}");
+    assert_eq!(
+        read_state(&rig.p("state/obs-rig.json")),
+        "{\"state\":\"off\"}\n",
+        "the unit stopped, so the file must say off"
+    );
+    let (_, st) = call(&app, get_status()).await;
+    assert_eq!(st["state"], "off");
+    assert_eq!(st["health"], "ok");
+}

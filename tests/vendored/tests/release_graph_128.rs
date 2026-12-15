@@ -146,7 +146,23 @@ fn the_strih_bundle_carries_the_rig_service() {
         "obs#151: the strih stage has no executable bin/obs-rig"
     );
     let job = &wf[wf.find("\n  obs-rig:\n").expect("obs#151: no obs-rig job")..];
-    let job = &job[..job[1..].find("\n  vendored-tests:\n").unwrap_or(job.len())];
+    // The job ends at the next top-level job key, whatever its name.
+    let end = job[1..]
+        .split_inclusive('\n')
+        .scan(1usize, |pos, l| {
+            let at = *pos;
+            *pos += l.len();
+            Some((at, l))
+        })
+        .skip(1)
+        .find(|(_, l)| {
+            let l = l.trim_end_matches('\n');
+            l.len() > 3 && l.starts_with("  ") && !l.starts_with("   ") && l.ends_with(':')
+        })
+        .map(|(at, _)| at)
+        .expect("obs#151: no job after obs-rig");
+    let job = &job[..end];
+    assert!(job.contains("name: obs-rig rig service"), "obs#151: wrong job slice");
     for want in [
         "cargo fmt --check",
         "cargo clippy --locked --all-targets -- -D warnings",

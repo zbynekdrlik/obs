@@ -168,15 +168,29 @@ fn parse_body(body: &str) -> Result<State, String> {
 pub async fn apply(svc: &Service, want: State, caller: &str) -> Result<(), String> {
     let before = state::read(&svc.cfg.state_file).unwrap_or(State::On);
     tracing::info!(caller, before = before.as_str(), asked = want.as_str(), unit = %svc.cfg.unit.name, "state change asked");
-    state::write(&svc.cfg.state_file, want)?;
+    if let Err(e) = state::write(&svc.cfg.state_file, want) {
+        // The rename may have landed before a later step failed: put the old state back.
+        tracing::error!(caller, before = before.as_str(), asked = want.as_str(), error = %e, "state file write failed; nothing applied");
+        if let Err(back) = state::write(&svc.cfg.state_file, before) {
+            tracing::error!(error = %back, "could not put the state file back");
+        }
+        return Err(e);
+    }
     let done = match want {
         State::On => svc.cfg.unit.start().await,
         State::Off => svc.cfg.unit.stop().await,
     };
     if let Err(e) = done {
-        tracing::error!(caller, before = before.as_str(), asked = want.as_str(), error = %e, "state change failed; state file put back");
-        if let Err(back) = state::write(&svc.cfg.state_file, before) {
-            tracing::error!(error = %back, "could not put the state file back");
+        // A timed-out systemctl may still have changed the unit (its job runs on), so the file
+        // follows what the unit does now; only an unknown unit puts the old state back.
+        let kept = match svc.cfg.unit.activity().await {
+            Ok(a) if a.running() => State::On,
+            Ok(_) => State::Off,
+            Err(_) => before,
+        };
+        tracing::error!(caller, before = before.as_str(), asked = want.as_str(), kept = kept.as_str(), error = %e, "state change failed; state file follows the unit");
+        if let Err(back) = state::write(&svc.cfg.state_file, kept) {
+            tracing::error!(error = %back, "could not write the kept state");
         }
         return Err(e);
     }
