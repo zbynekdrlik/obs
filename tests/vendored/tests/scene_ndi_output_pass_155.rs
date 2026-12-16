@@ -362,7 +362,7 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
 
     // A video sender attaches to its scene (the pass's weak reference and the scene shown, as a
     // projector shows it) on filter_add, and detaches on filter_remove and in destroy.
-    // obs_source_restore_filters sets or clears a parent with neither call: the tick follows it.
+    // obs_source_restore_filters calls filter_remove / filter_add for the filters it drops / creates.
     let attach = body(
         &filter,
         "static void ndi_filter_attach(ndi_filter_t *f, obs_source_t *parent)",

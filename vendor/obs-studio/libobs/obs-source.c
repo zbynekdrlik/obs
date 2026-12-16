@@ -11502,15 +11502,19 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	 * a scene's NDI sender stops / starts showing its scene on undo/redo of a filter paste. The
 	 * callbacks only: no filter_add / filter_remove signals (the frontend updates its list
 	 * itself). In each callback the filter's parent is the source, as on obs_source_filter_remove
-	 * (ndi_filter disconnects its scene's rename handler through it); a dropped filter's parent is
-	 * cleared again afterwards. The cur_filters refs keep the dropped ones alive until the release
+	 * (ndi_filter disconnects its scene's rename handler through it), and a dropped filter's
+	 * target is the one it had in the old list; both are cleared again afterwards. The cur_filters refs keep the dropped ones alive until the release
 	 * below, and source->filters holds the created ones. */
 	for (size_t i = 0; i < dropped.num; i++) {
 		obs_source_t *filter = dropped.array[i];
 		if (filter->info.filter_remove) {
+			/* Its old place: the filter below it in the old list, or the source. */
+			size_t at = da_find(cur_filters, &filter, 0);
 			filter->filter_parent = source;
+			filter->filter_target = (at + 1 < cur_filters.num) ? cur_filters.array[at + 1] : source;
 			filter->info.filter_remove(filter->context.data, source);
 			filter->filter_parent = NULL;
+			filter->filter_target = NULL;
 		}
 	}
 	for (size_t i = 0; i < added.num; i++) {

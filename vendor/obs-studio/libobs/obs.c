@@ -3050,8 +3050,9 @@ bool obs_aux_sender_should_skip_excluding(uint32_t render_divisor, uint32_t fram
 	const uint32_t effective_divisor = obs_effective_render_divisor(render_divisor, interval);
 	const uint64_t now = os_gettime_ns();
 	const uint64_t elapsed = (now > tick_start) ? (now - tick_start) : 0;
-	/* camera-box #1063: an aux ndi_filter can decide EARLY in the tick (before output_frames()
-	 * has accrued into `elapsed`), reading false budget headroom and under-throttling. Take the
+	/* camera-box #1063: a surface that decides EARLY in the tick (the DRM HDMI Multiview, before
+	 * output_frames() has accrued into `elapsed`; the ndi_filter senders use the obs#155 aux pass
+	 * instead) reads false budget headroom and under-throttles. Take the
 	 * larger of `elapsed` and the PREVIOUS tick's completed total so the "already consumed" term
 	 * is order-independent: a genuinely-heavy tick throttles regardless of where in the tick the
 	 * aux decision falls. last_tick_total_ns is 0 before the first completed tick, so this is

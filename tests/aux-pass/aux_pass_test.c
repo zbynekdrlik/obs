@@ -6,8 +6,9 @@
  *
  *   - the pass runs once a graphics tick (its count against a tick callback's, +-1), inside the
  *     graphics context;
- *   - it runs after the program each tick: between two passes the main rendered callback (inside
- *     output_frames) ran exactly once;
+ *   - it runs after the program each tick: when the pass starts, the main rendered callback
+ *     (inside output_frames) has run once since this tick's tick callback (tick_sources, which
+ *     comes before output_frames);
  *   - a scene the pass draws renders its source each time, with no display drawing it;
  *   - an async input drawn by the pass through a filter (as ndi_filter draws its parent, with
  *     obs_source_skip_video_filter) shows the frame pushed to it: the pixel read back is lit. That
@@ -174,7 +175,7 @@ static volatile long no_context;
 static volatile long gate_errors;
 static volatile long cheap_skips;
 static volatile long gate_samples;
-static long last_main_rendered = -1;
+static volatile long main_rendered_at_tick = -1;
 static obs_source_t *scene_source;
 static obs_source_t *async_source;
 static obs_source_t *through_filter;
@@ -187,6 +188,7 @@ static void on_tick(void *param, float seconds)
 	(void)param;
 	(void)seconds;
 	os_atomic_inc_long(&ticks);
+	os_atomic_set_long(&main_rendered_at_tick, os_atomic_load_long(&main_rendered));
 }
 
 static void on_main_rendered(void *param)
@@ -212,10 +214,9 @@ static void on_aux_pass(void *param)
 {
 	(void)param;
 	os_atomic_inc_long(&passes);
-	const long rendered = os_atomic_load_long(&main_rendered);
-	if (last_main_rendered >= 0 && rendered != last_main_rendered + 1)
+	const long at_tick = os_atomic_load_long(&main_rendered_at_tick);
+	if (at_tick >= 0 && os_atomic_load_long(&main_rendered) != at_tick + 1)
 		os_atomic_inc_long(&out_of_order);
-	last_main_rendered = rendered;
 	if (!gs_get_context())
 		os_atomic_inc_long(&no_context);
 
@@ -414,7 +415,7 @@ int main(int argc, char **argv)
 	expect(p >= t - 1 && p <= t + 1, "the pass runs once a graphics tick (passes = ticks +-1)");
 	expect(os_atomic_load_long(&no_context) == 0, "the pass runs inside the graphics context");
 	expect(os_atomic_load_long(&out_of_order) == 0,
-	       "between two passes the program rendered exactly once (the pass follows it each tick)");
+	       "each tick the program renders after the tick callback and before the pass");
 	expect(renders >= p - 1 && renders <= p + 1, "the scene drawn by the pass renders its source each pass");
 	fprintf(stderr, "lit passes after the async frame: %ld\n", os_atomic_load_long(&lit_passes));
 	expect(os_atomic_load_long(&lit_passes) > 0,
