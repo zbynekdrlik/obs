@@ -3071,6 +3071,12 @@ bool obs_aux_sender_should_skip_excluding(uint32_t render_divisor, uint32_t fram
  * program plus the senders before this one. No previous-tick total: that holds the Multiview,
  * which comes after the pass and yields to it. Never-warmed / not-ticking -> never skip.
  */
+bool obs_aux_sender_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
+				uint32_t consecutive_skips)
+{
+	return obs_aux_sender_should_skip_excluding(render_divisor, frame_counter, ewma_ns, consecutive_skips, 0);
+}
+
 bool obs_aux_render_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
 				uint32_t consecutive_skips)
 {

@@ -4,16 +4,18 @@
  * followed the Multiview's rate. It now renders from libobs's aux pass
  * (obs_add_aux_render_callback). The test runs a 30 fps canvas with NO display and checks:
  *
- *   - the pass runs about once a tick (>= 24 of 30 a second), on the graphics thread, inside the
+ *   - the pass runs once a graphics tick (its count against a tick callback's, +-1), inside the
  *     graphics context;
- *   - it runs after the program each tick: a main rendered callback (inside output_frames) has
- *     always run once more than the pass when the pass starts;
+ *   - it runs after the program each tick: between two passes the main rendered callback (inside
+ *     output_frames) ran exactly once;
  *   - a scene the pass draws renders its source each time, with no display drawing it;
  *   - an async input drawn by the pass through a filter (as ndi_filter draws its parent, with
  *     obs_source_skip_video_filter) shows the frame pushed to it: the pixel read back is lit. That
  *     needs obs_source_prepare_async_video first, since no display draws the input;
- *   - the pass's gate: a cheap sender is not skipped, a sender costing a whole interval is, and the
- *     #293 cap renders it after OBS_DISPLAY_MAX_CONSECUTIVE_SKIPS skips;
+ *   - the pass's gate on the live tick: a sender costing a whole interval is always skipped, the
+ *     #293 cap always renders it after OBS_DISPLAY_MAX_CONSECUTIVE_SKIPS skips, and a 1 us sender
+ *     renders on most passes (a slow runner tick may skip it; the pure decision is replayed in
+ *     tests/vendored/tests/scene_ndi_output_pass_155.rs);
  *   - after obs_remove_aux_render_callback the pass never runs again.
  *
  *   aux-pass-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
@@ -103,18 +105,28 @@ static void through_render(void *data, gs_effect_t *effect)
 	obs_source_skip_video_filter(data);
 }
 
+static volatile long ticks;
 static volatile long main_rendered;
 static volatile long passes;
 static volatile long out_of_order;
 static volatile long no_context;
 static volatile long gate_errors;
+static volatile long cheap_skips;
+static volatile long gate_samples;
+static long last_main_rendered = -1;
 static obs_source_t *scene_source;
 static obs_source_t *async_source;
 static obs_source_t *through_filter;
 static gs_texrender_t *texrender;
 static gs_stagesurf_t *stage;
 static volatile long lit_passes;
-static bool gate_checked;
+
+static void on_tick(void *param, float seconds)
+{
+	(void)param;
+	(void)seconds;
+	os_atomic_inc_long(&ticks);
+}
 
 static void on_main_rendered(void *param)
 {
@@ -138,9 +150,11 @@ static void draw(obs_source_t *source)
 static void on_aux_pass(void *param)
 {
 	(void)param;
-	const long pass = os_atomic_inc_long(&passes);
-	if (os_atomic_load_long(&main_rendered) != pass)
+	os_atomic_inc_long(&passes);
+	const long rendered = os_atomic_load_long(&main_rendered);
+	if (last_main_rendered >= 0 && rendered != last_main_rendered + 1)
 		os_atomic_inc_long(&out_of_order);
+	last_main_rendered = rendered;
 	if (!gs_get_context())
 		os_atomic_inc_long(&no_context);
 
@@ -172,11 +186,11 @@ static void on_aux_pass(void *param)
 
 	/* The gate, from inside the pass (the tick has a start). A 1 us sender fits; a sender as
 	 * long as the interval does not, unless it already skipped 3 ticks in a row (#293). */
-	if (!gate_checked && pass > 5) {
-		gate_checked = true;
+	{
 		const uint64_t interval = obs_get_frame_interval_ns();
+		os_atomic_inc_long(&gate_samples);
 		if (obs_aux_render_should_skip(1, 1, 1000, 0))
-			os_atomic_inc_long(&gate_errors);
+			os_atomic_inc_long(&cheap_skips);
 		if (!obs_aux_render_should_skip(1, 1, interval, 0))
 			os_atomic_inc_long(&gate_errors);
 		if (obs_aux_render_should_skip(1, 1, interval, 3))
@@ -265,13 +279,11 @@ int main(int argc, char **argv)
 	obs_source_filter_add(async_source, through_filter);
 
 	obs_add_main_rendered_callback(on_main_rendered, NULL);
+	obs_add_tick_callback(on_tick, NULL);
 	os_sleep_ms(200);
-	/* The pass counts from its first tick; align the program count to it. */
-	obs_remove_main_rendered_callback(on_main_rendered, NULL);
-	os_atomic_set_long(&main_rendered, 0);
-	obs_add_main_rendered_callback(on_main_rendered, NULL);
-	obs_add_aux_render_callback(on_aux_pass, NULL);
 	const long renders_before = os_atomic_load_long(&source_renders);
+	const long ticks_before = os_atomic_load_long(&ticks);
+	obs_add_aux_render_callback(on_aux_pass, NULL);
 
 	/* One async frame, pushed while the pass runs. */
 	os_sleep_ms(300);
@@ -288,26 +300,32 @@ int main(int argc, char **argv)
 
 	os_sleep_ms(700);
 	obs_remove_aux_render_callback(on_aux_pass, NULL);
+	const long t = os_atomic_load_long(&ticks) - ticks_before;
 	const long p = os_atomic_load_long(&passes);
 	const long renders = os_atomic_load_long(&source_renders) - renders_before;
-	fprintf(stderr, "passes in 1 s: %ld, scene source renders: %ld, out of order: %ld\n", p, renders,
-		os_atomic_load_long(&out_of_order));
+	fprintf(stderr, "ticks: %ld, passes: %ld, scene source renders: %ld, out of order: %ld, cheap skips: %ld/%ld\n",
+		t, p, renders, os_atomic_load_long(&out_of_order), os_atomic_load_long(&cheap_skips),
+		os_atomic_load_long(&gate_samples));
 
-	expect(p >= 24 && p <= 32, "the pass runs about once a tick with no display (24..32 in 1 s at 30 fps)");
+	expect(p >= 20, "the pass runs with no display (>= 20 passes in about 1 s)");
+	expect(p >= t - 1 && p <= t + 1, "the pass runs once a graphics tick (passes = ticks +-1)");
 	expect(os_atomic_load_long(&no_context) == 0, "the pass runs inside the graphics context");
-	expect(os_atomic_load_long(&out_of_order) <= 1,
-	       "each tick the program renders before the pass (one boundary tick allowed)");
+	expect(os_atomic_load_long(&out_of_order) == 0,
+	       "between two passes the program rendered exactly once (the pass follows it each tick)");
 	expect(renders >= p - 1 && renders <= p + 1, "the scene drawn by the pass renders its source each pass");
 	fprintf(stderr, "lit passes after the async frame: %ld\n", os_atomic_load_long(&lit_passes));
 	expect(os_atomic_load_long(&lit_passes) > 0,
 	       "an async input drawn by the pass through its filter shows its pushed frame");
-	expect(gate_checked && os_atomic_load_long(&gate_errors) == 0,
-	       "the gate: a cheap sender renders, an interval-long one skips, the #293 cap renders it");
+	expect(os_atomic_load_long(&gate_errors) == 0,
+	       "the gate: an interval-long sender always skips, and the #293 cap always renders it");
+	expect(os_atomic_load_long(&cheap_skips) * 2 < os_atomic_load_long(&gate_samples),
+	       "the gate: a 1 us sender renders on most passes");
 
 	os_sleep_ms(300);
 	expect(os_atomic_load_long(&passes) == p, "after removal the pass never runs again");
 
 	obs_remove_main_rendered_callback(on_main_rendered, NULL);
+	obs_remove_tick_callback(on_tick, NULL);
 	obs_enter_graphics();
 	gs_texrender_destroy(texrender);
 	gs_stagesurface_destroy(stage);

@@ -9603,17 +9603,51 @@ void obs_source_process_filter_end(obs_source_t *filter, gs_effect_t *effect, ui
 	obs_source_process_filter_tech_end(filter, effect, width, height, "Draw");
 }
 
+static void render_filter_target(obs_source_t *parent, obs_source_t *target);
+
 void obs_source_skip_video_filter(obs_source_t *filter)
 {
-	obs_source_t *target, *parent;
-	bool custom_draw, async;
-	uint32_t parent_flags;
-
 	if (!obs_ptr_valid(filter, "obs_source_skip_video_filter"))
 		return;
 
-	target = obs_filter_get_target(filter);
-	parent = obs_filter_get_parent(filter);
+	render_filter_target(obs_filter_get_parent(filter), obs_filter_get_target(filter));
+}
+
+/* obs#155: see obs.h. */
+obs_source_t *obs_filter_get_target_ref(obs_source_t *parent, obs_source_t *filter)
+{
+	obs_source_t *target = NULL;
+
+	if (!obs_source_valid(parent, "obs_filter_get_target_ref"))
+		return NULL;
+	if (!obs_ptr_valid(filter, "obs_filter_get_target_ref"))
+		return NULL;
+
+	pthread_mutex_lock(&parent->filter_mutex);
+	if (da_find(parent->filters, &filter, 0) != DARRAY_INVALID)
+		target = obs_source_get_ref(filter->filter_target);
+	pthread_mutex_unlock(&parent->filter_mutex);
+	return target;
+}
+
+/* obs#155: see obs.h. */
+void obs_filter_render_target(obs_source_t *parent, obs_source_t *target)
+{
+	if (!obs_source_valid(parent, "obs_filter_render_target"))
+		return;
+	if (!obs_source_valid(target, "obs_filter_render_target"))
+		return;
+
+	render_filter_target(parent, target);
+}
+
+/* What a filter below which nothing else draws renders: its target, or the parent's own picture
+ * when the filter is the first one. */
+static void render_filter_target(obs_source_t *parent, obs_source_t *target)
+{
+	bool custom_draw, async;
+	uint32_t parent_flags;
+
 	parent_flags = parent->info.output_flags;
 	custom_draw = (parent_flags & OBS_SOURCE_CUSTOM_DRAW) != 0;
 	async = (parent_flags & OBS_SOURCE_ASYNC) != 0;

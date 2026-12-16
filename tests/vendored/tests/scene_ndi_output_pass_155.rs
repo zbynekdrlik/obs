@@ -292,8 +292,8 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
     // The pass holds its own references: it draws the scene outside the scene's filter chain.
     let pass = body(&filter, "void ndi_filter_aux_render(void *data)");
     for needle in [
-        "obs_source_get_ref(obs_filter_get_parent(f->obs_source))",
-        "obs_source_get_ref(obs_filter_get_target(f->obs_source))",
+        "obs_weak_source_get_source(f->weak_parent)",
+        "obs_filter_get_target_ref(parent, f->obs_source)",
         "ndi_filter_aux_render_held(f, target, parent);",
         "obs_source_release(target);",
         "obs_source_release(parent);",
@@ -313,17 +313,31 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
         "obs_source_prepare_async_video(parent);",
         // The empty frame of an invalid filter goes out once on the change, not every tick.
         "if (!f->sent_invalid) {",
+        // It draws from the held references, never the filter's raw parent/target fields.
+        "obs_filter_render_target(parent, target);",
     ] {
         assert!(
             aux.contains(needle),
             "obs#155: ndi_filter_aux_render_held lacks `{needle}`"
         );
     }
+    for raw in [
+        "obs_filter_get_parent(",
+        "obs_filter_get_target(",
+        "obs_source_skip_video_filter(",
+        "is_filter_valid(",
+    ] {
+        assert!(
+            !aux.contains(raw) && !pass.contains(raw),
+            "obs#155: the pass reads `{raw}`: another thread may free what it points to"
+        );
+    }
+    let begin = aux.find("f->ring->begin(f->video_output)").unwrap();
     let prepare = aux.find("obs_source_prepare_async_video(parent);").unwrap();
     let draw = aux.find("gs_texrender_begin(f->texrender").unwrap();
     assert!(
-        prepare < draw,
-        "obs#155: the async frame is prepared before the draw"
+        begin < prepare && prepare < draw,
+        "obs#155: the async frame is prepared on a tick that renders, before the draw"
     );
 
     let create = body(

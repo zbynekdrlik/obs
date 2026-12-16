@@ -6,7 +6,7 @@
 //!   `obs_drm_output_get_view` / `obs_drm_output_set_view`), implemented in a NEW Linux-only TU
 //!   `obs-drm-output-view.c` (the already-over-budget `obs-drm-output.c` only gains the call).
 //!   With `"view":"multiview"` the frame hook renders the frontend's registered Multiview INTO
-//!   the leased scanout buffer, budget-gated by the existing `obs_aux_sender_should_skip`
+//!   the leased scanout buffer, budget-gated by the existing `obs_aux_sender_should_skip_excluding`
 //!   (issue 879 over the 278/293/756/776 gate) so the Program always has priority.
 //! - frontend: a NEW Linux-only `components/DrmOutputView.cpp` owns ONE built-in `Multiview`
 //!   (never a custom scene), refreshed from `OBSProjector::UpdateMultiviewProjectors`, cleared

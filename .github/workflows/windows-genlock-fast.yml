@@ -8,6 +8,10 @@ name: Windows genlock FAST (libobs hot-swap + vendored C++ compile gate)
 # #136 change is libobs-INTERNAL (a static function + a branch — no obs_source_frame
 # layout change, no new public API). Manual dispatch; deploy off-air with a kept
 # fallback + the one-click desktop revert.
+# obs#155 adds public API (the aux pass, obs_aux_render_should_skip, obs_filter_*_target*,
+# obs_source_prepare_async_video) and keeps every older export (obs_aux_sender_should_skip
+# stays): a new obs.dll still loads an older distroav.dll, but a distroav.dll from obs#155 on
+# needs an obs.dll from obs#155 on.
 #
 # camera-box #101: this workflow now ALSO carries a PRE-MERGE compile gate for the
 # vendored DistroAV C++ (the `distroav-compile-check` job below). The per-PR ci.yml is

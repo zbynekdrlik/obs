@@ -1083,6 +1083,15 @@ EXPORT bool obs_aux_render_should_skip(uint32_t render_divisor, uint32_t frame_c
 				       uint32_t consecutive_skips);
 
 /*
+ * camera-box #879: the gate a deployed DistroAV built before obs#155 imports (a library from this
+ * tree must still load beside it). Nothing here calls it: it is
+ * obs_aux_sender_should_skip_excluding(..., 0). Deprecated; a sender in the aux pass uses
+ * obs_aux_render_should_skip().
+ */
+EXPORT bool obs_aux_sender_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
+				       uint32_t consecutive_skips);
+
+/*
  * obs#155: the aux senders' pass. Each callback runs once a graphics tick on the graphics thread,
  * in the graphics context, after the program (output_frames()) and before the displays
  * (render_displays()). A scene's NDI output renders and sends its scene there, so its rate no
@@ -1593,6 +1602,21 @@ EXPORT void obs_source_skip_video_filter(obs_source_t *filter);
  * in the same tick does nothing. Any other source type: nothing. Graphics thread only.
  */
 EXPORT void obs_source_prepare_async_video(obs_source_t *source);
+
+/*
+ * obs#155: for a pass that draws a filter's picture outside the parent's filter chain. Returns a
+ * new reference to what the filter draws over (the parent, or the filter below it), read under
+ * the parent's filter lock, or NULL when the filter is no longer on that parent. The caller holds
+ * a reference to parent and releases the returned one.
+ */
+EXPORT obs_source_t *obs_filter_get_target_ref(obs_source_t *parent, obs_source_t *filter);
+
+/*
+ * obs#155: render what obs_source_skip_video_filter() renders for a filter, from references the
+ * caller holds (parent, and target from obs_filter_get_target_ref), never from the filter's raw
+ * parent/target fields, which another thread may change. Graphics thread only.
+ */
+EXPORT void obs_filter_render_target(obs_source_t *parent, obs_source_t *target);
 
 /**
  * Adds an active child source.  Must be called by parent sources on child
