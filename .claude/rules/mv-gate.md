@@ -10,6 +10,11 @@ paths:
   - "vendor/obs-studio/frontend/components/multiview-split.h"
   - "vendor/obs-studio/frontend/components/DrmOutputView.cpp"
   - "tests/vendored/tests/mv_split_cells_126.rs"
+  - "vendor/obs-studio/libobs/obs-video.c"
+  - "vendor/obs-studio/libobs/obs.c"
+  - "vendor/distroav/src/ndi-filter.cpp"
+  - "tests/vendored/tests/scene_ndi_output_pass_155.rs"
+  - "tests/aux-pass/**"
 ---
 
 # The display gate (render_display, obs-display-budget.h)
@@ -26,7 +31,6 @@ paths:
   - the floor is checked before the cadence skip.
 - obs#155: a scene's NDI output (`ndi_filter`: Grading, interkom) no longer renders inside a display. It renders and sends from the aux pass (`obs_add_aux_render_callback`), which `obs_graphics_thread_loop` runs after `output_frames()` (and the DRM hand-off) and before `render_displays()`. So the order under load is program, then the senders, then the displays: the displays' gate reads `graphics_frame_start_ns`, so it counts the pass as time already spent. The pass's gate is `obs_aux_render_should_skip` -> the pure `obs_aux_pass_should_skip` (obs-display-budget.h): the tick's elapsed time only, 90 %, the sender's effective divisor, K=3. Never `last_tick_total` there: it holds the Multiview. Each sender keeps its scene showing (`obs_source_inc_showing` on `filter_add`), as a projector does.
 - obs#155 cost: every enabled video `ndi_filter` renders its scene every tick, whether or not a receiver is connected or a display shows the scene, and it comes before the Multiview in the budget. Disabling a sender stops its render, but its scene stays showing until the filter is removed (`filter_remove` gives the showing back). The DRM HDMI Multiview is the exception to the order: it renders in `obs_drm_output_on_frame()`, before the pass, so on a box with the HDMI Multiview active the senders' `elapsed` holds it and they yield to it. Its own gate reads `last_tick_total`, which now holds the senders, so it also yields more often than in issue 1346's measurement.
-- obs#155: the pass draws its scene outside the scene's filter chain, so it never reads the filter's raw parent/target: the parent comes from a weak reference taken in `filter_add`, the target from `obs_filter_get_target_ref` (under the parent's filter lock), and it draws with `obs_filter_render_target`, which marks the parent `rendering_filter` as `obs_source_render_filters` does (else a processing filter below the sender re-runs the whole chain from the top). The sender attaches to its scene (weak ref + showing) on `filter_add`, detaches on `filter_remove` and in destroy (idempotent). The fork's `obs_source_restore_filters` (undo/redo of a filter paste) now calls `filter_remove` for a filter it drops and `filter_add` for one it creates; never follow the parent from the filter's tick instead, since that reads the raw parent pointer. It calls `obs_source_prepare_async_video(parent)` on a tick that renders. An async input below the filter otherwise keeps a stale frame when no display draws it (`tests/aux-pass`, real libobs, checks it by pixel readback).
 - The DRM output's HDMI Multiview still uses `obs_aux_sender_should_skip_excluding` (EWMA, 90 %, K=3, `max(elapsed, last_tick_total - self)`). Moving it needs its own peak field and a check of issue 1346's 30 fps HDMI MV.
 - The floor beats the budget too: a forced render can run its tick late (a 35 ms spike on a 33 ms tick), and the tick after it is always MV-free. That is the owner trade-off (~15 fps). Below 30 fps the floor is canvas / 2, so 12.5 fps at 25 fps. Only the Multiview sets a render divisor (`OBSProjector.cpp`, `if (isMultiview)`), so only it takes the cadence/`multiview-audit` path.
 - Why the EWMA alone fails: on strih a 22 ms EWMA plus 7 ms pre_mv fit the 90 % budget, so the MV rendered every tick. Its 35 ms spikes then pushed the program late, and the JXS inputs logged dropped_due (obs#125).
