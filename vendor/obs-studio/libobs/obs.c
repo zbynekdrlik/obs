@@ -3066,18 +3066,19 @@ bool obs_aux_sender_should_skip_excluding(uint32_t render_divisor, uint32_t fram
 				       consecutive_skips);
 }
 
-/*
- * obs#155: see obs.h. The aux pass runs at a known place in the tick (after output_frames(),
- * before render_displays()), so the time spent is the elapsed time since the tick start: the
- * program plus the senders before this one. No previous-tick total: that holds the Multiview,
- * which comes after the pass and yields to it. Never-warmed / not-ticking -> never skip.
- */
+/* camera-box #879, deprecated (see obs.h): kept for an older DistroAV. */
 bool obs_aux_sender_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
 				uint32_t consecutive_skips)
 {
 	return obs_aux_sender_should_skip_excluding(render_divisor, frame_counter, ewma_ns, consecutive_skips, 0);
 }
 
+/*
+ * obs#155: see obs.h. The aux pass runs at a known place in the tick (after output_frames(),
+ * before render_displays()), so the time spent is the elapsed time since the tick start: the
+ * program plus the senders before this one. No previous-tick total: that holds the Multiview,
+ * which comes after the pass and yields to it. Never-warmed / not-ticking -> never skip.
+ */
 bool obs_aux_render_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
 				uint32_t consecutive_skips)
 {

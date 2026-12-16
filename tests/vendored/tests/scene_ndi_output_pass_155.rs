@@ -386,6 +386,14 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
         inc < lock,
         "obs#155: ndi_filter_attach must show the scene before it publishes the weak reference, outside parent_mutex"
     );
+    // An attach that lost to another one gives back the showing it took.
+    let lost = attach
+        .find("if (!attached)")
+        .expect("obs#155: ndi_filter_attach has no branch for a lost attach");
+    assert!(
+        attach[lost..].contains("obs_source_dec_showing(parent);"),
+        "obs#155: a lost attach must give back the showing it took"
+    );
     let detach = body(&filter, "static void ndi_filter_detach(ndi_filter_t *f)\n{");
     for needle in [
         "obs_source_dec_showing(parent);",
