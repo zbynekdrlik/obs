@@ -9638,7 +9638,12 @@ void obs_filter_render_target(obs_source_t *parent, obs_source_t *target)
 	if (!obs_source_valid(target, "obs_filter_render_target"))
 		return;
 
+	/* Below the parent's chain, as obs_source_render_filters() renders it: a filter that renders
+	 * its parent then draws the parent itself, not the whole chain again from the top. */
+	const bool was_rendering_filter = parent->rendering_filter;
+	parent->rendering_filter = true;
 	render_filter_target(parent, target);
+	parent->rendering_filter = was_rendering_filter;
 }
 
 /* What a filter below which nothing else draws renders: its target, or the parent's own picture

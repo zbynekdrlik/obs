@@ -52,14 +52,12 @@ typedef struct {
 
 	uint32_t known_width;
 	uint32_t known_height;
-	// obs#155: the scene this sender keeps showing (obs_source_inc_showing in ndi_filter_add).
-	obs_source_t *showing_parent;
-	// obs#155: the empty frame for an invalid (disabled / hidden) filter was sent; it is sent once
-	// on the change, not every tick.
+	// obs#155: the empty frame for an invalid (disabled / sizeless) filter was sent; it is sent
+	// once on the change, not every tick.
 	bool sent_invalid;
-	// obs#155: the pass's way to the scene, set in ndi_filter_add and dropped in
-	// ndi_filter_remove under parent_mutex. A weak reference: the pass never reads the
-	// filter's raw parent pointer, which the UI thread may free.
+	// obs#155: the scene this video sender is attached to (ndi_filter_attach): the pass's way to
+	// it, and the scene it keeps showing. Set and cleared under parent_mutex. A weak reference:
+	// the pass never reads the filter's raw parent pointer, which the UI thread may free.
 	pthread_mutex_t parent_mutex;
 	obs_weak_source_t *weak_parent;
 
@@ -199,24 +197,6 @@ void ndi_filter_getdefaults(obs_data_t *defaults)
 	obs_log(LOG_DEBUG, "-ndi_filter_getdefaults(...)");
 }
 
-bool is_filter_valid(ndi_filter_t *filter)
-{
-	obs_source_t *target = obs_filter_get_target(filter->obs_source);
-	obs_source_t *parent = obs_filter_get_parent(filter->obs_source);
-	if (!target || !parent) {
-		return false;
-	}
-
-	uint32_t width = obs_source_get_width(filter->obs_source);
-	uint32_t height = obs_source_get_height(filter->obs_source);
-
-	// Valid if parent width/height are nonzero, source is enabled, and parent is showing somewhere in OBS's windows
-	bool is_valid = (width != 0) && (height != 0) && obs_source_enabled(filter->obs_source) &&
-			obs_source_showing(parent);
-
-	return is_valid;
-}
-
 void ndi_filter_raw_video(void *data, video_data *frame)
 {
 	auto f = (ndi_filter_t *)data;
@@ -339,11 +319,11 @@ void ndi_filter_render_video(void *data, gs_effect_t *)
 // senders, then the displays: the displays' gate counts this time as spent.
 static void ndi_filter_aux_render_held(ndi_filter_t *f, obs_source_t *target, obs_source_t *parent)
 {
-	// obs#155: is_filter_valid() from the held references. The filter has no size of its own:
-	// it has its target's.
+	// obs#155: valid while enabled and sized, from the held references. The filter has no size
+	// of its own: it has its target's. The scene always shows while the sender is attached.
 	uint32_t width = obs_source_get_width(target);
 	uint32_t height = obs_source_get_height(target);
-	if (width == 0 || height == 0 || !obs_source_enabled(f->obs_source) || !obs_source_showing(parent)) {
+	if (width == 0 || height == 0 || !obs_source_enabled(f->obs_source)) {
 		// Send over an empty frame to indicate that the filter is invalid. obs#155: the pass
 		// runs every tick, so only on the change from valid.
 		if (!f->sent_invalid) {
@@ -683,6 +663,8 @@ void *ndi_filter_create_audioonly(obs_data_t *settings, obs_source_t *obs_source
 	return f;
 }
 
+static void ndi_filter_detach(ndi_filter_t *f);
+
 void ndi_filter_destroy(void *data)
 {
 	auto f = (ndi_filter_t *)data;
@@ -694,6 +676,10 @@ void ndi_filter_destroy(void *data)
 	// obs#155: no further pass may stage into the ring or render with the texrender. Removal
 	// takes the callbacks' lock, so a pass in flight ends first.
 	obs_remove_aux_render_callback(ndi_filter_aux_render, f);
+
+	// obs#155: ndi_filter_remove detached it; a filter obs_source_restore_filters dropped never
+	// got that call, so detach here (gives the scene's showing back if the scene still exists).
+	ndi_filter_detach(f);
 
 	// obs#122: stop the ring's worker (it copies into f->video_output) and free its
 	// stagesurfaces before the video_output closes.
@@ -711,8 +697,6 @@ void ndi_filter_destroy(void *data)
 	gs_texrender_destroy(f->texrender);
 	obs_leave_graphics();
 
-	// obs#155: ndi_filter_remove dropped the weak parent; release it if it never ran.
-	obs_weak_source_release(f->weak_parent);
 	pthread_mutex_destroy(&f->parent_mutex);
 
 	if (f->audio_conv_buffer) {
@@ -747,11 +731,64 @@ void ndi_filter_destroy_audioonly(void *data)
 	obs_log(LOG_DEBUG, "-ndi_filter_destroy_audioonly('%s'...)", name);
 }
 
+// obs#155: attach a video sender to its scene: the pass's weak reference, and the scene shown, as
+// a projector shows it, so its sources keep rendering for the output when no display draws it.
+// Once: a second attach does nothing. The audio-only filter has no texrender and never attaches.
+static void ndi_filter_attach(ndi_filter_t *f, obs_source_t *parent)
+{
+	if (!parent || !f->texrender)
+		return;
+
+	pthread_mutex_lock(&f->parent_mutex);
+	if (!f->weak_parent) {
+		obs_source_inc_showing(parent);
+		f->weak_parent = obs_source_get_weak_source(parent);
+	}
+	pthread_mutex_unlock(&f->parent_mutex);
+}
+
+// obs#155: undo ndi_filter_attach: drop the weak reference and give the showing back, if the scene
+// still exists. Once: a second detach does nothing.
+static void ndi_filter_detach(ndi_filter_t *f)
+{
+	if (!f->texrender)
+		return;
+
+	pthread_mutex_lock(&f->parent_mutex);
+	obs_weak_source_t *weak = f->weak_parent;
+	f->weak_parent = nullptr;
+	pthread_mutex_unlock(&f->parent_mutex);
+
+	if (!weak)
+		return;
+	obs_source_t *parent = obs_weak_source_get_source(weak);
+	if (parent) {
+		obs_source_dec_showing(parent);
+		obs_source_release(parent);
+	}
+	obs_weak_source_release(weak);
+}
+
 void ndi_filter_tick(void *data, float)
 {
 	auto f = (ndi_filter_t *)data;
 
 	obs_get_video_info(&f->ovi);
+
+	// obs#155: obs_source_restore_filters (undo/redo of a filter paste) sets or clears a filter's
+	// parent without filter_add / filter_remove. Follow the parent here so such a sender still
+	// sends, and one it dropped gives its scene's showing back. Only whether a parent is set is
+	// read here; the tick runs on the graphics thread, as the scene's own filter chain does.
+	if (!f->texrender)
+		return;
+	obs_source_t *parent = obs_filter_get_parent(f->obs_source);
+	pthread_mutex_lock(&f->parent_mutex);
+	const bool attached = f->weak_parent != nullptr;
+	pthread_mutex_unlock(&f->parent_mutex);
+	if (parent && !attached)
+		ndi_filter_attach(f, parent);
+	else if (!parent && attached)
+		ndi_filter_detach(f);
 }
 
 void ndi_filter_add(void *data, obs_source_t *parent)
@@ -760,18 +797,8 @@ void ndi_filter_add(void *data, obs_source_t *parent)
 	if (!f->ndi_sender)
 		ndi_sender_create(f, nullptr);
 
-	// obs#155: a video sender shows its scene, as a projector does, so the scene's sources keep
-	// rendering for the output when no display draws the scene. The audio-only filter has no
-	// texrender and shows nothing.
-	if (parent && f->texrender && !f->showing_parent) {
-		obs_source_inc_showing(parent);
-		f->showing_parent = parent;
-
-		pthread_mutex_lock(&f->parent_mutex);
-		obs_weak_source_release(f->weak_parent);
-		f->weak_parent = obs_source_get_weak_source(parent);
-		pthread_mutex_unlock(&f->parent_mutex);
-	}
+	// obs#155: show the scene and give the pass its way to it.
+	ndi_filter_attach(f, parent);
 }
 
 void ndi_filter_remove(void *data, obs_source_t * /* parent */)
@@ -782,15 +809,7 @@ void ndi_filter_remove(void *data, obs_source_t * /* parent */)
 
 	// obs#155: give back the showing ndi_filter_add took. obs_source_destroy removes its filters
 	// first, so the scene is still alive here.
-	if (f->showing_parent) {
-		pthread_mutex_lock(&f->parent_mutex);
-		obs_weak_source_release(f->weak_parent);
-		f->weak_parent = nullptr;
-		pthread_mutex_unlock(&f->parent_mutex);
-
-		obs_source_dec_showing(f->showing_parent);
-		f->showing_parent = nullptr;
-	}
+	ndi_filter_detach(f);
 
 	ndi_filter_disconnect_rename_handlers(f);
 	ndi_sender_destroy(f);

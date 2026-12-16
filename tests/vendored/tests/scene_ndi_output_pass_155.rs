@@ -360,14 +360,51 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
         "obs#155: unregister the pass before the ring it stages into is destroyed"
     );
 
+    // A video sender attaches to its scene (the pass's weak reference and the scene shown, as a
+    // projector shows it) on filter_add, and detaches on filter_remove and in destroy.
+    // obs_source_restore_filters sets or clears a parent with neither call: the tick follows it.
+    let attach = body(
+        &filter,
+        "static void ndi_filter_attach(ndi_filter_t *f, obs_source_t *parent)",
+    );
+    for needle in [
+        "obs_source_inc_showing(parent);",
+        "f->weak_parent = obs_source_get_weak_source(parent);",
+    ] {
+        assert!(
+            attach.contains(needle),
+            "obs#155: ndi_filter_attach lacks `{needle}`"
+        );
+    }
+    let detach = body(&filter, "static void ndi_filter_detach(ndi_filter_t *f)\n{");
+    for needle in [
+        "obs_source_dec_showing(parent);",
+        "obs_weak_source_release(weak);",
+    ] {
+        assert!(
+            detach.contains(needle),
+            "obs#155: ndi_filter_detach lacks `{needle}`"
+        );
+    }
     let add = body(&filter, "void ndi_filter_add(void *data, obs_source_t *");
     assert!(
-        add.contains("obs_source_inc_showing("),
-        "obs#155: a sender keeps its scene showing, as a projector does"
+        add.contains("ndi_filter_attach(f, parent);"),
+        "obs#155: a sender attaches to its scene on filter_add"
     );
     let remove = body(&filter, "void ndi_filter_remove(void *data, obs_source_t *");
     assert!(
-        remove.contains("obs_source_dec_showing("),
+        remove.contains("ndi_filter_detach(f);"),
         "obs#155: a removed sender gives its scene's showing back"
+    );
+    let tick = body(&filter, "void ndi_filter_tick(void *data, float)");
+    for needle in ["ndi_filter_attach(f, parent);", "ndi_filter_detach(f);"] {
+        assert!(
+            tick.contains(needle),
+            "obs#155: the tick follows a parent obs_source_restore_filters set or cleared (`{needle}`)"
+        );
+    }
+    assert!(
+        destroy.contains("ndi_filter_detach(f);"),
+        "obs#155: a sender dropped without filter_remove gives the showing back in destroy"
     );
 }
