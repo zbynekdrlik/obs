@@ -22,7 +22,9 @@
  *   - after obs_remove_aux_render_callback the pass never runs again;
  *   - obs_source_restore_filters (undo/redo of a filter paste) tells a filter it drops
  *     (filter_remove) and one it creates (filter_add), so a sender that shows its scene on add and
- *     stops on remove leaves the scene's showing balanced.
+ *     stops on remove leaves the scene's showing balanced. Inside either callback the filter's own
+ *     parent is the source, as on obs_source_filter_add / _remove (ndi_filter disconnects its
+ *     scene's rename handler through obs_filter_get_parent).
  *
  *   aux-pass-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
  *
@@ -143,16 +145,20 @@ static void lower_render(void *data, gs_effect_t *effect)
 static volatile long shows_added;
 static volatile long shows_removed;
 
+static volatile long parent_mismatches;
+
 static void showing_add(void *data, obs_source_t *parent)
 {
-	(void)data;
+	if (obs_filter_get_parent(data) != parent)
+		os_atomic_inc_long(&parent_mismatches);
 	os_atomic_inc_long(&shows_added);
 	obs_source_inc_showing(parent);
 }
 
 static void showing_remove(void *data, obs_source_t *parent)
 {
-	(void)data;
+	if (obs_filter_get_parent(data) != parent)
+		os_atomic_inc_long(&parent_mismatches);
 	os_atomic_inc_long(&shows_removed);
 	obs_source_dec_showing(parent);
 }
@@ -459,6 +465,10 @@ int main(int argc, char **argv)
 	obs_source_release(fa);
 	expect(os_atomic_load_long(&shows_added) == os_atomic_load_long(&shows_removed) && !obs_source_showing(s3),
 	       "after restore and removal the scene's showing is balanced");
+	fprintf(stderr, "filter_add/remove calls whose filter parent was not the source: %ld\n",
+		os_atomic_load_long(&parent_mismatches));
+	expect(os_atomic_load_long(&parent_mismatches) == 0,
+	       "in filter_add / filter_remove the filter's parent is the source, restore included");
 	obs_scene_release(scene3);
 
 	obs_remove_main_rendered_callback(on_main_rendered, NULL);
