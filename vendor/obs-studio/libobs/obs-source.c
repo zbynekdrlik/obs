@@ -11481,6 +11481,40 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	da_move(source->filters, new_filters);
 	pthread_mutex_unlock(&source->filter_mutex);
 
+	/* obs#155: tell a filter it is no longer on the source (filter_remove) or newly on it
+	 * (filter_add), as obs_source_filter_remove / obs_source_filter_add do. A filter kept by name
+	 * stays on the same source and is told nothing. A scene's NDI sender shows its scene on add
+	 * and stops on remove, so without this undo/redo of a filter paste left the showing off. */
+	pthread_mutex_lock(&source->filter_mutex);
+	DARRAY(obs_source_t *) added;
+	da_init(added);
+	for (size_t i = 0; i < source->filters.num; i++) {
+		obs_source_t *filter = source->filters.array[i];
+		if (da_find(cur_filters, &filter, 0) == DARRAY_INVALID)
+			da_push_back(added, &filter);
+	}
+	DARRAY(obs_source_t *) dropped;
+	da_init(dropped);
+	for (size_t i = 0; i < cur_filters.num; i++) {
+		obs_source_t *filter = cur_filters.array[i];
+		if (da_find(source->filters, &filter, 0) == DARRAY_INVALID)
+			da_push_back(dropped, &filter);
+	}
+	pthread_mutex_unlock(&source->filter_mutex);
+
+	for (size_t i = 0; i < dropped.num; i++) {
+		obs_source_t *filter = dropped.array[i];
+		if (filter->info.filter_remove)
+			filter->info.filter_remove(filter->context.data, source);
+	}
+	for (size_t i = 0; i < added.num; i++) {
+		obs_source_t *filter = added.array[i];
+		if (filter->info.filter_add)
+			filter->info.filter_add(filter->context.data, source);
+	}
+	da_free(dropped);
+	da_free(added);
+
 	/* release filters */
 	for (size_t i = 0; i < cur_filters.num; i++) {
 		obs_source_t *filter = cur_filters.array[i];

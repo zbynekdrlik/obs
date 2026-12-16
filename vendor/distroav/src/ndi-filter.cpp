@@ -677,8 +677,7 @@ void ndi_filter_destroy(void *data)
 	// takes the callbacks' lock, so a pass in flight ends first.
 	obs_remove_aux_render_callback(ndi_filter_aux_render, f);
 
-	// obs#155: ndi_filter_remove detached it; a filter obs_source_restore_filters dropped never
-	// got that call, so detach here (gives the scene's showing back if the scene still exists).
+	// obs#155: ndi_filter_remove normally detached it already; detach is idempotent.
 	ndi_filter_detach(f);
 
 	// obs#122: stop the ring's worker (it copies into f->video_output) and free its
@@ -774,21 +773,6 @@ void ndi_filter_tick(void *data, float)
 	auto f = (ndi_filter_t *)data;
 
 	obs_get_video_info(&f->ovi);
-
-	// obs#155: obs_source_restore_filters (undo/redo of a filter paste) sets or clears a filter's
-	// parent without filter_add / filter_remove. Follow the parent here so such a sender still
-	// sends, and one it dropped gives its scene's showing back. Only whether a parent is set is
-	// read here; the tick runs on the graphics thread, as the scene's own filter chain does.
-	if (!f->texrender)
-		return;
-	obs_source_t *parent = obs_filter_get_parent(f->obs_source);
-	pthread_mutex_lock(&f->parent_mutex);
-	const bool attached = f->weak_parent != nullptr;
-	pthread_mutex_unlock(&f->parent_mutex);
-	if (parent && !attached)
-		ndi_filter_attach(f, parent);
-	else if (!parent && attached)
-		ndi_filter_detach(f);
 }
 
 void ndi_filter_add(void *data, obs_source_t *parent)
@@ -807,8 +791,9 @@ void ndi_filter_remove(void *data, obs_source_t * /* parent */)
 	if (!f)
 		return;
 
-	// obs#155: give back the showing ndi_filter_add took. obs_source_destroy removes its filters
-	// first, so the scene is still alive here.
+	// obs#155: give back the showing ndi_filter_add took (also called by obs_source_restore_filters
+	// for a filter it drops). When the scene itself is being destroyed its weak reference no longer
+	// resolves and nothing is given back: removing the scene's items deactivates them already.
 	ndi_filter_detach(f);
 
 	ndi_filter_disconnect_rename_handlers(f);

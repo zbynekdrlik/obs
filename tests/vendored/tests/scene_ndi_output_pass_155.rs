@@ -396,11 +396,31 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
         remove.contains("ndi_filter_detach(f);"),
         "obs#155: a removed sender gives its scene's showing back"
     );
+    // The tick never follows the parent itself: that would read the filter's raw parent pointer,
+    // which the UI thread may free. obs_source_restore_filters calls filter_add / filter_remove.
     let tick = body(&filter, "void ndi_filter_tick(void *data, float)");
-    for needle in ["ndi_filter_attach(f, parent);", "ndi_filter_detach(f);"] {
+    for banned in [
+        "obs_filter_get_parent(",
+        "ndi_filter_attach(",
+        "ndi_filter_detach(",
+    ] {
         assert!(
-            tick.contains(needle),
-            "obs#155: the tick follows a parent obs_source_restore_filters set or cleared (`{needle}`)"
+            !tick.contains(banned),
+            "obs#155: ndi_filter_tick has `{banned}`: the raw parent may be freed under it"
+        );
+    }
+    let src = code(&read("vendor/obs-studio/libobs/obs-source.c"));
+    let restore = body(
+        &src,
+        "void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)",
+    );
+    for needle in [
+        "filter->info.filter_remove(filter->context.data, source);",
+        "filter->info.filter_add(filter->context.data, source);",
+    ] {
+        assert!(
+            restore.contains(needle),
+            "obs#155: obs_source_restore_filters lacks `{needle}`: undo/redo of a paste leaves a sender detached"
         );
     }
     assert!(
