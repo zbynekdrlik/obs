@@ -11477,19 +11477,12 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	if (prev)
 		prev->filter_target = source;
 
-	pthread_mutex_lock(&source->filter_mutex);
-	da_move(source->filters, new_filters);
-	pthread_mutex_unlock(&source->filter_mutex);
-
-	/* obs#155: tell a filter it is no longer on the source (filter_remove) or newly on it
-	 * (filter_add), as obs_source_filter_remove / obs_source_filter_add do. A filter kept by name
-	 * stays on the same source and is told nothing. A scene's NDI sender shows its scene on add
-	 * and stops on remove, so without this undo/redo of a filter paste left the showing off. */
-	pthread_mutex_lock(&source->filter_mutex);
+	/* obs#155: which filters this restore drops and which it creates, from the two lists, before
+	 * the new list goes live. A filter kept by name stays on the same source. */
 	DARRAY(obs_source_t *) added;
 	da_init(added);
-	for (size_t i = 0; i < source->filters.num; i++) {
-		obs_source_t *filter = source->filters.array[i];
+	for (size_t i = 0; i < new_filters.num; i++) {
+		obs_source_t *filter = new_filters.array[i];
 		if (da_find(cur_filters, &filter, 0) == DARRAY_INVALID)
 			da_push_back(added, &filter);
 	}
@@ -11497,15 +11490,28 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	da_init(dropped);
 	for (size_t i = 0; i < cur_filters.num; i++) {
 		obs_source_t *filter = cur_filters.array[i];
-		if (da_find(source->filters, &filter, 0) == DARRAY_INVALID)
+		if (da_find(new_filters, &filter, 0) == DARRAY_INVALID)
 			da_push_back(dropped, &filter);
 	}
+
+	pthread_mutex_lock(&source->filter_mutex);
+	da_move(source->filters, new_filters);
 	pthread_mutex_unlock(&source->filter_mutex);
 
+	/* obs#155: call the filter_remove / filter_add callbacks of the filters dropped / created, so
+	 * a scene's NDI sender stops / starts showing its scene on undo/redo of a filter paste. The
+	 * callbacks only: no filter_add / filter_remove signals (the frontend updates its list
+	 * itself). In each callback the filter's parent is the source, as on obs_source_filter_remove
+	 * (ndi_filter disconnects its scene's rename handler through it); a dropped filter's parent is
+	 * cleared again afterwards. The cur_filters refs keep the dropped ones alive until the release
+	 * below, and source->filters holds the created ones. */
 	for (size_t i = 0; i < dropped.num; i++) {
 		obs_source_t *filter = dropped.array[i];
-		if (filter->info.filter_remove)
+		if (filter->info.filter_remove) {
+			filter->filter_parent = source;
 			filter->info.filter_remove(filter->context.data, source);
+			filter->filter_parent = NULL;
+		}
 	}
 	for (size_t i = 0; i < added.num; i++) {
 		obs_source_t *filter = added.array[i];
