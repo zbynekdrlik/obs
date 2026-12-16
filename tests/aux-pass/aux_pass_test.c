@@ -16,6 +16,9 @@
  *     #293 cap always renders it after OBS_DISPLAY_MAX_CONSECUTIVE_SKIPS skips, and a 1 us sender
  *     renders on most passes (a slow runner tick may skip it; the pure decision is replayed in
  *     tests/vendored/tests/scene_ndi_output_pass_155.rs);
+ *   - a sender with a filter below it (a LUT under the NDI filter) draws through
+ *     obs_filter_get_target_ref + obs_filter_render_target: the filter below renders once a pass,
+ *     and the filter above the sender never renders (the chain is not re-entered from the top);
  *   - after obs_remove_aux_render_callback the pass never runs again.
  *
  *   aux-pass-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
@@ -74,6 +77,13 @@ static void counter_render(void *data, gs_effect_t *effect)
 	os_atomic_inc_long(&source_renders);
 }
 
+/* The same source, not counted: the chain scene's content. */
+static void plain_render(void *data, gs_effect_t *effect)
+{
+	(void)data;
+	(void)effect;
+}
+
 /* An async input: frames pushed with obs_source_output_video. */
 static const char *async_name(void *type_data)
 {
@@ -106,6 +116,30 @@ static void through_render(void *data, gs_effect_t *effect)
 }
 
 static volatile long ticks;
+/* A filter that counts its renders and passes the picture through, and one that processes it (as a
+ * LUT or color correction does: obs_source_process_filter_begin renders its target). */
+static volatile long above_renders;
+static volatile long lower_renders;
+
+static void above_render(void *data, gs_effect_t *effect)
+{
+	(void)effect;
+	os_atomic_inc_long(&above_renders);
+	obs_source_skip_video_filter(data);
+}
+
+static void lower_render(void *data, gs_effect_t *effect)
+{
+	(void)effect;
+	os_atomic_inc_long(&lower_renders);
+	if (obs_source_process_filter_begin(data, GS_RGBA, OBS_ALLOW_DIRECT_RENDERING))
+		obs_source_process_filter_end(data, obs_get_base_effect(OBS_EFFECT_DEFAULT), 0, 0);
+}
+
+static obs_source_t *chain_scene;
+static obs_source_t *chain_sender;
+static volatile long chain_passes;
+
 static volatile long main_rendered;
 static volatile long passes;
 static volatile long out_of_order;
@@ -161,6 +195,22 @@ static void on_aux_pass(void *param)
 	if (!texrender)
 		texrender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 	draw(scene_source);
+
+	/* The sender in the middle of a scene's filter chain, drawn as ndi_filter draws it. */
+	obs_source_t *target = obs_filter_get_target_ref(chain_scene, chain_sender);
+	if (target) {
+		gs_texrender_reset(texrender);
+		if (gs_texrender_begin(texrender, 64, 64)) {
+			struct vec4 clear;
+			vec4_zero(&clear);
+			gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+			gs_ortho(0.0f, 64.0f, 0.0f, 64.0f, -100.0f, 100.0f);
+			obs_filter_render_target(chain_scene, target);
+			gs_texrender_end(texrender);
+		}
+		obs_source_release(target);
+		os_atomic_inc_long(&chain_passes);
+	}
 
 	/* The async input below a filter, drawn as ndi_filter draws its parent. */
 	obs_source_prepare_async_video(async_source);
@@ -245,6 +295,10 @@ int main(int argc, char **argv)
 	counter.get_height = counter_size;
 	counter.video_render = counter_render;
 	obs_register_source(&counter);
+	struct obs_source_info plain = counter;
+	plain.id = "aux_pass_plain";
+	plain.video_render = plain_render;
+	obs_register_source(&plain);
 
 	struct obs_source_info async = {0};
 	async.id = "aux_pass_async";
@@ -271,6 +325,28 @@ int main(int argc, char **argv)
 	through.destroy = through_destroy;
 	through.video_render = through_render;
 	obs_register_source(&through);
+
+	struct obs_source_info above = through;
+	above.id = "aux_pass_above";
+	above.video_render = above_render;
+	obs_register_source(&above);
+	struct obs_source_info lower = through;
+	lower.id = "aux_pass_lower";
+	lower.video_render = lower_render;
+	obs_register_source(&lower);
+
+	/* A second scene: filters lower (bottom), sender (pass-through), above (top). Nothing but the
+	 * pass draws it. obs_source_filter_add puts each new filter on top. */
+	obs_scene_t *scene2 = obs_scene_create_private("aux pass chain scene");
+	chain_scene = obs_scene_get_source(scene2);
+	obs_source_t *src2 = obs_source_create_private("aux_pass_plain", "plain", NULL);
+	obs_scene_add(scene2, src2);
+	obs_source_t *lower_filter = obs_source_create_private("aux_pass_lower", "lower", NULL);
+	chain_sender = obs_source_create_private("aux_pass_through", "sender", NULL);
+	obs_source_t *above_filter = obs_source_create_private("aux_pass_above", "above", NULL);
+	obs_source_filter_add(chain_scene, lower_filter);
+	obs_source_filter_add(chain_scene, chain_sender);
+	obs_source_filter_add(chain_scene, above_filter);
 
 	async_source = obs_source_create_private("aux_pass_async", "async", NULL);
 	obs_source_set_async_unbuffered(async_source, true);
@@ -321,6 +397,14 @@ int main(int argc, char **argv)
 	expect(os_atomic_load_long(&cheap_skips) * 2 < os_atomic_load_long(&gate_samples),
 	       "the gate: a 1 us sender renders on most passes");
 
+	const long cp = os_atomic_load_long(&chain_passes);
+	fprintf(stderr, "chain passes: %ld, lower renders: %ld, above renders: %ld\n", cp,
+		os_atomic_load_long(&lower_renders), os_atomic_load_long(&above_renders));
+	expect(cp >= 20 && os_atomic_load_long(&lower_renders) == cp,
+	       "a sender with a filter below draws that filter once a pass");
+	expect(os_atomic_load_long(&above_renders) == 0,
+	       "a sender with a filter below never draws the filters above it");
+
 	os_sleep_ms(300);
 	expect(os_atomic_load_long(&passes) == p, "after removal the pass never runs again");
 
@@ -337,6 +421,14 @@ int main(int argc, char **argv)
 	obs_source_release(async_source);
 	obs_source_release(src);
 	obs_scene_release(scene);
+	obs_source_filter_remove(chain_scene, above_filter);
+	obs_source_filter_remove(chain_scene, chain_sender);
+	obs_source_filter_remove(chain_scene, lower_filter);
+	obs_source_release(above_filter);
+	obs_source_release(chain_sender);
+	obs_source_release(lower_filter);
+	obs_source_release(src2);
+	obs_scene_release(scene2);
 	obs_shutdown();
 
 	if (failures)
