@@ -4418,6 +4418,18 @@ static const char *get_type_format(enum obs_source_type type)
 }
 #endif
 
+void obs_source_prepare_async_video(obs_source_t *source)
+{
+	if (!obs_source_valid(source, "obs_source_prepare_async_video"))
+		return;
+
+	if (source->info.type == OBS_SOURCE_TYPE_INPUT && (source->info.output_flags & OBS_SOURCE_ASYNC) != 0) {
+		if (deinterlacing_enabled(source))
+			deinterlace_update_async_video(source);
+		obs_source_update_async_video(source);
+	}
+}
+
 static inline void render_video(obs_source_t *source)
 {
 	if (source->info.type != OBS_SOURCE_TYPE_FILTER && (source->info.output_flags & OBS_SOURCE_VIDEO) == 0) {
@@ -9591,17 +9603,56 @@ void obs_source_process_filter_end(obs_source_t *filter, gs_effect_t *effect, ui
 	obs_source_process_filter_tech_end(filter, effect, width, height, "Draw");
 }
 
+static void render_filter_target(obs_source_t *parent, obs_source_t *target);
+
 void obs_source_skip_video_filter(obs_source_t *filter)
 {
-	obs_source_t *target, *parent;
-	bool custom_draw, async;
-	uint32_t parent_flags;
-
 	if (!obs_ptr_valid(filter, "obs_source_skip_video_filter"))
 		return;
 
-	target = obs_filter_get_target(filter);
-	parent = obs_filter_get_parent(filter);
+	render_filter_target(obs_filter_get_parent(filter), obs_filter_get_target(filter));
+}
+
+/* obs#155: see obs.h. */
+obs_source_t *obs_filter_get_target_ref(obs_source_t *parent, obs_source_t *filter)
+{
+	obs_source_t *target = NULL;
+
+	if (!obs_source_valid(parent, "obs_filter_get_target_ref"))
+		return NULL;
+	if (!obs_ptr_valid(filter, "obs_filter_get_target_ref"))
+		return NULL;
+
+	pthread_mutex_lock(&parent->filter_mutex);
+	if (da_find(parent->filters, &filter, 0) != DARRAY_INVALID)
+		target = obs_source_get_ref(filter->filter_target);
+	pthread_mutex_unlock(&parent->filter_mutex);
+	return target;
+}
+
+/* obs#155: see obs.h. */
+void obs_filter_render_target(obs_source_t *parent, obs_source_t *target)
+{
+	if (!obs_source_valid(parent, "obs_filter_render_target"))
+		return;
+	if (!obs_source_valid(target, "obs_filter_render_target"))
+		return;
+
+	/* Below the parent's chain, as obs_source_render_filters() renders it: a filter that renders
+	 * its parent then draws the parent itself, not the whole chain again from the top. */
+	const bool was_rendering_filter = parent->rendering_filter;
+	parent->rendering_filter = true;
+	render_filter_target(parent, target);
+	parent->rendering_filter = was_rendering_filter;
+}
+
+/* What a filter below which nothing else draws renders: its target, or the parent's own picture
+ * when the filter is the first one. */
+static void render_filter_target(obs_source_t *parent, obs_source_t *target)
+{
+	bool custom_draw, async;
+	uint32_t parent_flags;
+
 	parent_flags = parent->info.output_flags;
 	custom_draw = (parent_flags & OBS_SOURCE_CUSTOM_DRAW) != 0;
 	async = (parent_flags & OBS_SOURCE_ASYNC) != 0;
@@ -11426,9 +11477,53 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 	if (prev)
 		prev->filter_target = source;
 
+	/* obs#155: which filters this restore drops and which it creates, from the two lists, before
+	 * the new list goes live. A filter kept by name stays on the same source. */
+	DARRAY(obs_source_t *) added;
+	da_init(added);
+	for (size_t i = 0; i < new_filters.num; i++) {
+		obs_source_t *filter = new_filters.array[i];
+		if (da_find(cur_filters, &filter, 0) == DARRAY_INVALID)
+			da_push_back(added, &filter);
+	}
+	DARRAY(obs_source_t *) dropped;
+	da_init(dropped);
+	for (size_t i = 0; i < cur_filters.num; i++) {
+		obs_source_t *filter = cur_filters.array[i];
+		if (da_find(new_filters, &filter, 0) == DARRAY_INVALID)
+			da_push_back(dropped, &filter);
+	}
+
 	pthread_mutex_lock(&source->filter_mutex);
 	da_move(source->filters, new_filters);
 	pthread_mutex_unlock(&source->filter_mutex);
+
+	/* obs#155: call the filter_remove / filter_add callbacks of the filters dropped / created, so
+	 * a scene's NDI sender stops / starts showing its scene on undo/redo of a filter paste. The
+	 * callbacks only: no filter_add / filter_remove signals (the frontend updates its list
+	 * itself). In each callback the filter's parent is the source, as on obs_source_filter_remove
+	 * (ndi_filter disconnects its scene's rename handler through it), and a dropped filter's
+	 * target is the one it had in the old list; both are cleared again afterwards. The cur_filters refs keep the dropped ones alive until the release
+	 * below, and source->filters holds the created ones. */
+	for (size_t i = 0; i < dropped.num; i++) {
+		obs_source_t *filter = dropped.array[i];
+		if (filter->info.filter_remove) {
+			/* Its old place: the filter below it in the old list, or the source. */
+			size_t at = da_find(cur_filters, &filter, 0);
+			filter->filter_parent = source;
+			filter->filter_target = (at + 1 < cur_filters.num) ? cur_filters.array[at + 1] : source;
+			filter->info.filter_remove(filter->context.data, source);
+			filter->filter_parent = NULL;
+			filter->filter_target = NULL;
+		}
+	}
+	for (size_t i = 0; i < added.num; i++) {
+		obs_source_t *filter = added.array[i];
+		if (filter->info.filter_add)
+			filter->info.filter_add(filter->context.data, source);
+	}
+	da_free(dropped);
+	da_free(added);
 
 	/* release filters */
 	for (size_t i = 0; i < cur_filters.num; i++) {

@@ -1012,6 +1012,21 @@ jobs:
           export LD_LIBRARY_PATH="$(dirname "$libobs")"
           xvfb-run -a build/tick-audit-test "$data/"
 
+      # obs#155: a scene's NDI output renders from libobs's aux pass, once a tick after the program,
+      # with no display. The pass, its order, its gate and an async input drawn through a filter.
+      - name: Test the libobs aux senders' pass (obs#155)
+        working-directory: tests/aux-pass
+        run: |
+          set -euo pipefail
+          libobs="$(find "$GITHUB_WORKSPACE/obs-sdk" -name 'libobs.so*' -type f -print -quit)"
+          if [ -z "$libobs" ]; then echo "ERROR: no libobs.so in obs-sdk"; exit 1; fi
+          data="$GITHUB_WORKSPACE/obs-sdk/share/obs/libobs"
+          if [ ! -f "$data/default.effect" ]; then echo "ERROR: no libobs effects in $data"; exit 1; fi
+          cmake -B build -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/obs-sdk" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build
+          export LD_LIBRARY_PATH="$(dirname "$libobs")"
+          xvfb-run -a build/aux-pass-test "$data/"
+
       # obs#57 (release gate) / obs#56 (dstack#303): OBS's audio thread feeds dante-input's TX through
       # the raw audio callback; a 10-25 ms stall there drops dlink's TX player out. With a directly
       # stamped source (smooth, pair-jittered, drifting) the tick gap stays under 30 ms.

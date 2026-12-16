@@ -1069,26 +1069,44 @@ EXPORT void obs_display_report_multiview_cells(obs_display_t *display, uint32_t 
 					       const char *top2_name);
 
 /*
- * camera-box #879: aux NDI sender budget gate. Returns true iff a throttleable aux
- * monitoring sender (an ndi_filter republish -- interkom / MULTIVIEW / Grading on strih,
- * render_divisor > 1) should SKIP its render + send this tick because its measured cost
- * (ewma_ns) would not fit the frame budget remaining after the program already rendered.
- * Reuses obs_display_should_skip() (obs-display-budget.h) with the LIVE graphics-tick
- * elapsed + frame interval and the canvas-rate effective divisor, so the program sender
- * (ndi_output, a separate path this never touches) always has absolute priority and an
- * over-budget aux sender still renders within K+1 ticks (#293, never freezes). Graphics
- * thread only. frame_counter is this sender's own per-instance tick counter (incremented
- * before the call); consecutive_skips is how many ticks in a row it has already skipped.
+ * camera-box #879, obs#155: the aux sender budget gate, for a sender in the aux pass
+ * (obs_add_aux_render_callback: an ndi_filter republish -- interkom / MULTIVIEW / Grading on
+ * strih). Returns true iff it should SKIP its render + send this tick: its cost (ewma_ns) does
+ * not fit 90 % of the interval after the time already spent in this tick (the program and the
+ * senders before it), or its canvas-rate effective divisor skips this tick. An over-budget
+ * sender still renders within K+1 ticks (#293, never freezes). Decided by the pure
+ * obs_aux_pass_should_skip() (obs-display-budget.h). Graphics thread only, inside the aux pass.
+ * frame_counter is this sender's own tick counter (incremented before the call);
+ * consecutive_skips is how many ticks in a row it has already skipped.
  */
-EXPORT bool obs_aux_sender_should_skip(uint32_t render_divisor, uint32_t frame_counter,
-				       uint64_t ewma_ns, uint32_t consecutive_skips);
+EXPORT bool obs_aux_render_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
+				       uint32_t consecutive_skips);
+
+/*
+ * camera-box #879: the gate a deployed DistroAV built before obs#155 imports (a library from this
+ * tree must still load beside it). Nothing here calls it: it is
+ * obs_aux_sender_should_skip_excluding(..., 0). Deprecated; a sender in the aux pass uses
+ * obs_aux_render_should_skip().
+ */
+EXPORT bool obs_aux_sender_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
+				       uint32_t consecutive_skips);
+
+/*
+ * obs#155: the aux senders' pass. Each callback runs once a graphics tick on the graphics thread,
+ * in the graphics context, after the program (output_frames()) and before the displays
+ * (render_displays()). A scene's NDI output renders and sends its scene there, so its rate no
+ * longer follows a display that draws the scene. The order under load: program, aux senders,
+ * displays (the displays' gate counts the pass as time already spent).
+ */
+EXPORT void obs_add_aux_render_callback(void (*render)(void *param), void *param);
+EXPORT void obs_remove_aux_render_callback(void (*render)(void *param), void *param);
 
 /*
  * camera-box issue 1346: the same gate for a surface that renders INSIDE the graphics tick whose
  * total the gate reads back (the DRM-output HDMI Multiview view). self_last_ns is the caller's own
  * render cost in the previous tick (0 when it did not render); it is subtracted, saturating, from
  * the previous tick's total so that cost is not counted twice (it is already ewma_ns).
- * obs_aux_sender_should_skip() is exactly the self_last_ns = 0 case. Graphics thread only.
+ * Graphics thread only.
  */
 EXPORT bool obs_aux_sender_should_skip_excluding(uint32_t render_divisor, uint32_t frame_counter,
 						 uint64_t ewma_ns, uint32_t consecutive_skips,
@@ -1576,6 +1594,29 @@ EXPORT void obs_source_process_filter_tech_end(obs_source_t *filter, gs_effect_t
 
 /** Skips the filter if the filter is invalid and cannot be rendered */
 EXPORT void obs_source_skip_video_filter(obs_source_t *filter);
+
+/*
+ * obs#155: bring an async input's textures up to this tick's frame, as render_video() does before
+ * it draws the source. A pass that draws the source outside a display (the aux pass) calls it
+ * first, or it draws a stale frame when no display draws the source. Once per tick: a second call
+ * in the same tick does nothing. Any other source type: nothing. Graphics thread only.
+ */
+EXPORT void obs_source_prepare_async_video(obs_source_t *source);
+
+/*
+ * obs#155: for a pass that draws a filter's picture outside the parent's filter chain. Returns a
+ * new reference to what the filter draws over (the parent, or the filter below it), read under
+ * the parent's filter lock, or NULL when the filter is no longer on that parent. The caller holds
+ * a reference to parent and releases the returned one.
+ */
+EXPORT obs_source_t *obs_filter_get_target_ref(obs_source_t *parent, obs_source_t *filter);
+
+/*
+ * obs#155: render what obs_source_skip_video_filter() renders for a filter, from references the
+ * caller holds (parent, and target from obs_filter_get_target_ref), never from the filter's raw
+ * parent/target fields, which another thread may change. Graphics thread only.
+ */
+EXPORT void obs_filter_render_target(obs_source_t *parent, obs_source_t *target);
 
 /**
  * Adds an active child source.  Must be called by parent sources on child

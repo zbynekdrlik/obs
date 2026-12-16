@@ -1093,6 +1093,7 @@ static void obs_free_data(void)
 	pthread_mutex_destroy(&data->canvases_mutex);
 	da_free(data->draw_callbacks);
 	da_free(data->rendered_callbacks);
+	da_free(data->aux_render_callbacks);
 	da_free(data->tick_callbacks);
 	obs_data_release(data->private_data);
 
@@ -3036,8 +3037,7 @@ uint64_t obs_get_frame_interval_ns(void)
  * last_tick_total_ns before the max(). The previous tick's total includes that render, and the same
  * cost is already the caller's ewma_ns, so without this a surface that fits the budget was counted
  * twice after every render and skipped every other tick (the DRM-output HDMI Multiview at 15 fps
- * instead of 30). obs_aux_sender_should_skip() below is its self_last_ns = 0 case: the #879 aux
- * ndi_filter senders get the byte-identical result.
+ * instead of 30).
  */
 bool obs_aux_sender_should_skip_excluding(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
 					  uint32_t consecutive_skips, uint64_t self_last_ns)
@@ -3050,8 +3050,9 @@ bool obs_aux_sender_should_skip_excluding(uint32_t render_divisor, uint32_t fram
 	const uint32_t effective_divisor = obs_effective_render_divisor(render_divisor, interval);
 	const uint64_t now = os_gettime_ns();
 	const uint64_t elapsed = (now > tick_start) ? (now - tick_start) : 0;
-	/* camera-box #1063: an aux ndi_filter can decide EARLY in the tick (before output_frames()
-	 * has accrued into `elapsed`), reading false budget headroom and under-throttling. Take the
+	/* camera-box #1063: a surface that decides EARLY in the tick (the DRM HDMI Multiview, before
+	 * output_frames() has accrued into `elapsed`; the ndi_filter senders use the obs#155 aux pass
+	 * instead) reads false budget headroom and under-throttles. Take the
 	 * larger of `elapsed` and the PREVIOUS tick's completed total so the "already consumed" term
 	 * is order-independent: a genuinely-heavy tick throttles regardless of where in the tick the
 	 * aux decision falls. last_tick_total_ns is 0 before the first completed tick, so this is
@@ -3065,10 +3066,31 @@ bool obs_aux_sender_should_skip_excluding(uint32_t render_divisor, uint32_t fram
 				       consecutive_skips);
 }
 
+/* camera-box #879, deprecated (see obs.h): kept for an older DistroAV. */
 bool obs_aux_sender_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
-			       uint32_t consecutive_skips)
+				uint32_t consecutive_skips)
 {
 	return obs_aux_sender_should_skip_excluding(render_divisor, frame_counter, ewma_ns, consecutive_skips, 0);
+}
+
+/*
+ * obs#155: see obs.h. The aux pass runs at a known place in the tick (after output_frames(),
+ * before render_displays()), so the time spent is the elapsed time since the tick start: the
+ * program plus the senders before this one. No previous-tick total: that holds the Multiview,
+ * which comes after the pass and yields to it. Never-warmed / not-ticking -> never skip.
+ */
+bool obs_aux_render_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
+				uint32_t consecutive_skips)
+{
+	const uint64_t interval = obs->video.video_frame_interval_ns;
+	const uint64_t tick_start = obs->video.graphics_frame_start_ns;
+	if (ewma_ns == 0 || interval == 0 || tick_start == 0)
+		return false;
+
+	const uint64_t now = os_gettime_ns();
+	const uint64_t elapsed = (now > tick_start) ? (now - tick_start) : 0;
+	return obs_aux_pass_should_skip(render_divisor, frame_counter, ewma_ns, elapsed, interval,
+					consecutive_skips);
 }
 
 enum obs_obj_type obs_obj_get_type(void *obj)
@@ -3241,6 +3263,24 @@ void obs_remove_main_rendered_callback(void (*rendered)(void *param), void *para
 
 	pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
 	da_erase_item(obs->data.rendered_callbacks, &data);
+	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
+}
+
+void obs_add_aux_render_callback(void (*render)(void *param), void *param)
+{
+	struct rendered_callback data = {render, param};
+
+	pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
+	da_push_back(obs->data.aux_render_callbacks, &data);
+	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
+}
+
+void obs_remove_aux_render_callback(void (*render)(void *param), void *param)
+{
+	struct rendered_callback data = {render, param};
+
+	pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
+	da_erase_item(obs->data.aux_render_callbacks, &data);
 	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
 }
 

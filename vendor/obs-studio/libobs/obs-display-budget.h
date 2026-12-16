@@ -140,7 +140,8 @@ static inline bool obs_display_should_skip(uint32_t render_divisor, uint32_t fra
  *     trade-off (owner rule: ~15 fps is fine): a forced render still costs what it costs, and a
  *     35 ms spike on a 33 ms tick runs that one tick late. The tick after it is always MV-free.
  * On strih the MV then renders on every other tick: each MV-free tick absorbs a spike's overrun.
- * The aux senders (obs_aux_sender_should_skip, obs.c) keep obs_display_should_skip() unchanged.
+ * The aux senders (obs_aux_render_should_skip / obs_aux_sender_should_skip_excluding, obs.c) keep
+ * obs_display_should_skip() unchanged.
  */
 #define OBS_DISPLAY_MV_BUDGET_PCT 70u
 #define OBS_DISPLAY_MV_FLOOR_PERIOD_NS 66666667ULL /* 15 fps */
@@ -290,6 +291,21 @@ static inline uint32_t obs_effective_render_divisor(uint32_t configured_divisor,
 	if (derived < 1)
 		derived = 1;
 	return derived < configured_divisor ? derived : configured_divisor;
+}
+
+/*
+ * obs#155: the aux pass's decision (obs_aux_render_should_skip in obs.c). The pass runs after the
+ * program and before the displays, so elapsed_ns (the time since the tick start) is everything
+ * spent before this sender: the program and the senders before it. Budget 90 % of the interval,
+ * the sender's canvas-rate effective divisor, and the #293 cap of
+ * OBS_DISPLAY_MAX_CONSECUTIVE_SKIPS skips in a row.
+ */
+static inline bool obs_aux_pass_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
+					    uint64_t elapsed_ns, uint64_t interval_ns, uint32_t consecutive_skips)
+{
+	const uint32_t divisor = obs_effective_render_divisor(render_divisor, interval_ns);
+	return obs_display_should_skip(divisor, frame_counter, ewma_ns, elapsed_ns, interval_ns - interval_ns / 10,
+				       consecutive_skips);
 }
 
 /*

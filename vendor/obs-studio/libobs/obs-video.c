@@ -340,6 +340,31 @@ static uint64_t tick_sources(uint64_t cur_time, uint64_t last_time)
 /* in obs-display.c */
 extern void render_display(struct obs_display *display);
 
+/* obs#155: the aux senders' pass (obs_add_aux_render_callback), after the program and before the
+ * displays: a scene's NDI output renders its scene here, so its rate no longer follows a display
+ * that draws the scene, and the displays' gate counts this time as already spent. */
+static inline void render_aux_senders(void)
+{
+	if (!obs->data.valid)
+		return;
+
+	/* No sender: no context switch. Read without the lock as a hint only; the lock is taken after
+	 * the context, in the same order as render_main_texture (graphics, then the callbacks). */
+	if (!obs->data.aux_render_callbacks.num)
+		return;
+
+	gs_enter_context(obs->video.graphics);
+	pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
+
+	for (size_t i = 0; i < obs->data.aux_render_callbacks.num; ++i) {
+		struct rendered_callback *const callback = &obs->data.aux_render_callbacks.array[i];
+		callback->rendered(callback->param);
+	}
+
+	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
+	gs_leave_context();
+}
+
 static inline void render_displays(void)
 {
 	struct obs_display *display;
@@ -1494,6 +1519,7 @@ static void uninit_winrt_state(struct winrt_state *winrt)
 
 static const char *tick_sources_name = "tick_sources";
 static const char *render_displays_name = "render_displays";
+static const char *render_aux_senders_name = "render_aux_senders";
 static const char *output_frame_name = "output_frame";
 static inline void update_active_state(struct obs_core_video_mix *video)
 {
@@ -1601,6 +1627,10 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 #endif
 	SP_MARK(3);
 
+	profile_start(render_aux_senders_name);
+	render_aux_senders();
+	profile_end(render_aux_senders_name);
+
 	profile_start(render_displays_name);
 	render_displays();
 	profile_end(render_displays_name);
@@ -1612,9 +1642,9 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	frame_time_ns = os_gettime_ns() - frame_start;
 
 	/* camera-box #1063: publish this tick's COMPLETED total so the next tick's aux budget gate
-	 * (obs_aux_sender_should_skip) has an order-independent cost term. An aux ndi_filter that
-	 * decides early in the tick reads a small `elapsed`; max(elapsed, last_tick_total_ns) still
-	 * throttles a genuinely-heavy tick regardless of where in the tick the aux decision falls. */
+	 * (obs_aux_sender_should_skip_excluding: the DRM HDMI Multiview) has an order-independent cost
+	 * term. The obs#155 aux pass does not read it: it holds the Multiview, which yields to the
+	 * pass. */
 	obs->video.last_tick_total_ns = frame_time_ns;
 
 	source_profiler_frame_collect();

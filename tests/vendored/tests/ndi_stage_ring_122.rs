@@ -403,7 +403,7 @@ fn the_preview_output_and_the_ndi_filter_use_the_ring() {
             "destroy the ring",
         ),
         (
-            "void ndi_filter_render_video(void *data",
+            "static void ndi_filter_aux_render_held(",
             "f->ring->resize(",
             "resize (drain) the ring",
         ),
