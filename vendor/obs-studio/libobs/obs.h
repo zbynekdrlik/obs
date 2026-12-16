@@ -1586,6 +1586,14 @@ EXPORT void obs_source_process_filter_tech_end(obs_source_t *filter, gs_effect_t
 /** Skips the filter if the filter is invalid and cannot be rendered */
 EXPORT void obs_source_skip_video_filter(obs_source_t *filter);
 
+/*
+ * obs#155: bring an async input's textures up to this tick's frame, as render_video() does before
+ * it draws the source. A pass that draws the source outside a display (the aux pass) calls it
+ * first, or it draws a stale frame when no display draws the source. Once per tick: a second call
+ * in the same tick does nothing. Any other source type: nothing. Graphics thread only.
+ */
+EXPORT void obs_source_prepare_async_video(obs_source_t *source);
+
 /**
  * Adds an active child source.  Must be called by parent sources on child
  * sources when the child is added and active.  This ensures that the source is

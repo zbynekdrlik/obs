@@ -106,7 +106,7 @@ void obs_drm_output_on_frame(void);
  * the connector mode size (the same encode a projector window gets), then blits that raw into
  * the leased scanout buffer exactly like the Program. The Multiview render runs ONLY while the view
  * is MULTIVIEW, and it is throttled by the monitoring-surface budget gate
- * (obs_aux_sender_should_skip), so the Program always has priority.
+ * (obs_aux_sender_should_skip_excluding), so the Program always has priority.
  *
  * The view is read from ~/.camera-box/drm-output.json ("view":"program"|"multiview") at
  * autostart; obs_drm_output_set_view() switches it live AND persists it into that file (every

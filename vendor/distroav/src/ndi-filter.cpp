@@ -54,6 +54,9 @@ typedef struct {
 	uint32_t known_height;
 	// obs#155: the scene this sender keeps showing (obs_source_inc_showing in ndi_filter_add).
 	obs_source_t *showing_parent;
+	// obs#155: the empty frame for an invalid (disabled / hidden) filter was sent; it is sent once
+	// on the change, not every tick.
+	bool sent_invalid;
 
 	gs_texrender_t *texrender;
 	// obs#122 (camera-box#1569): the GPU -> CPU readback ring + copy worker, so the
@@ -99,7 +102,7 @@ typedef struct {
 	// render (which runs first, in output_frames()) always has ABSOLUTE priority; the audio
 	// path (ndi_filter_asyncaudio, interkom talkback) is never throttled. Counters mirror
 	// obs-display.c's per-display fields exactly; the decision is the pure
-	// obs_aux_sender_should_skip() (obs.c -> obs_display_should_skip, #278/#293/#756/#776).
+	// obs_aux_render_should_skip() (obs.c -> obs_aux_pass_should_skip, #278/#293/#756/#776, obs#155).
 	uint32_t render_divisor;           // throttleable marker + cadence upper bound (default 2)
 	uint32_t render_frame_counter;     // per-instance tick counter (#756 cadence-floor input)
 	uint64_t render_ewma_ns;           // EWMA (alpha=1/4) of this filter's graphics-thread render cost
@@ -329,22 +332,22 @@ void ndi_filter_render_video(void *data, gs_effect_t *)
 // before the displays (obs_add_aux_render_callback). It renders the scene below this filter into
 // its texrender and stages it through the obs#122 ring. The order under load is program, these
 // senders, then the displays: the displays' gate counts this time as spent.
-void ndi_filter_aux_render(void *data)
+static void ndi_filter_aux_render_held(ndi_filter_t *f, obs_source_t *target, obs_source_t *parent)
 {
-	auto f = (ndi_filter_t *)data;
-
-	obs_source_t *target = obs_filter_get_target(f->obs_source);
-	obs_source_t *parent = obs_filter_get_parent(f->obs_source);
-
-	if (!target || !parent) {
-		return;
-	}
-
 	if (!is_filter_valid(f)) {
-		// Send over an empty frame to indicate that the filter is invalid
-		ndi_filter_raw_video(data, nullptr);
+		// Send over an empty frame to indicate that the filter is invalid. obs#155: the pass
+		// runs every tick, so only on the change from valid.
+		if (!f->sent_invalid) {
+			ndi_filter_raw_video(f, nullptr);
+			f->sent_invalid = true;
+		}
 		return;
 	}
+	f->sent_invalid = false;
+
+	// obs#155: an async input (a media or capture source) gets this tick's frame first, as
+	// render_video() does. Below a display it is already done; with no display it is not.
+	obs_source_prepare_async_video(parent);
 
 	// camera-box #879, obs#155: the budget gate. Count this tick, then ask whether this sender
 	// must yield this tick: its cost against the time spent so far in the tick (the program and
@@ -429,6 +432,23 @@ void ndi_filter_aux_render(void *data)
 		f->render_ewma_ns = f->render_ewma_ns ? (f->render_ewma_ns * 3 + render_dur_879) / 4 : render_dur_879;
 		f->render_consecutive_skips = 0;
 	}
+}
+
+void ndi_filter_aux_render(void *data)
+{
+	auto f = (ndi_filter_t *)data;
+
+	// obs#155: the pass draws the scene outside its filter chain, so it holds its own references:
+	// a scene destroyed on another thread is not freed under the render. A NULL ref means the
+	// source is already going away.
+	obs_source_t *parent = obs_source_get_ref(obs_filter_get_parent(f->obs_source));
+	if (!parent)
+		return;
+	obs_source_t *target = obs_source_get_ref(obs_filter_get_target(f->obs_source));
+	if (target)
+		ndi_filter_aux_render_held(f, target, parent);
+	obs_source_release(target);
+	obs_source_release(parent);
 }
 
 

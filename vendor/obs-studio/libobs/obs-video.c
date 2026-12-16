@@ -348,6 +348,11 @@ static inline void render_aux_senders(void)
 	if (!obs->data.valid)
 		return;
 
+	/* No sender: no context switch. Read without the lock as a hint only; the lock is taken after
+	 * the context, in the same order as render_main_texture (graphics, then the callbacks). */
+	if (!obs->data.aux_render_callbacks.num)
+		return;
+
 	gs_enter_context(obs->video.graphics);
 	pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
 
@@ -1637,9 +1642,9 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	frame_time_ns = os_gettime_ns() - frame_start;
 
 	/* camera-box #1063: publish this tick's COMPLETED total so the next tick's aux budget gate
-	 * (obs_aux_sender_should_skip) has an order-independent cost term. An aux ndi_filter that
-	 * decides early in the tick reads a small `elapsed`; max(elapsed, last_tick_total_ns) still
-	 * throttles a genuinely-heavy tick regardless of where in the tick the aux decision falls. */
+	 * (obs_aux_sender_should_skip_excluding: the DRM HDMI Multiview) has an order-independent cost
+	 * term. The obs#155 aux pass does not read it: it holds the Multiview, which yields to the
+	 * pass. */
 	obs->video.last_tick_total_ns = frame_time_ns;
 
 	source_profiler_frame_collect();

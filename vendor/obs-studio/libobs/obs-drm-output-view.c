@@ -14,7 +14,7 @@
  *
  * Never degrade the Program (standing rule): the Multiview renders ONLY while the view is
  * MULTIVIEW, and every tick first asks the monitoring-surface budget gate the aux NDI senders use
- * (obs_aux_sender_should_skip -> obs_display_should_skip + the canvas-rate effective divisor): a
+ * (obs_aux_sender_should_skip_excluding -> obs_display_should_skip + the canvas-rate effective divisor): a
  * tick whose remaining budget cannot fit the measured Multiview cost keeps the last frame on
  * scanout, and the anti-starvation floor still renders at least every K+1 ticks. The view calls
  * the self-excluding form with its own previous render, which the previous tick's total already
@@ -100,7 +100,7 @@ _Static_assert(DRM_OUTPUT_TICK_NOTHING == 0 && DRM_OUTPUT_TICK_PROGRAM == 1 && D
 	       "drm_output_view_tick_action returns the DRM_OUTPUT_TICK_* values as literals");
 
 /* The throttle MARKER + upper bound the built-in Multiview projector uses (OBSProjector.cpp sets
- * render divisor 2); obs_aux_sender_should_skip derives the effective cadence from the canvas rate
+ * render divisor 2); obs_aux_sender_should_skip_excluding derives the effective cadence from the canvas rate
  * (30 fps canvas -> every tick, budget-gated only; 60 fps canvas -> every other tick). */
 #define DRM_OUTPUT_MV_RENDER_DIVISOR 2u
 

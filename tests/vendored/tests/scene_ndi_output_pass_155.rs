@@ -289,18 +289,42 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
         "obs#155: ndi_filter_render_video must still pass the picture through"
     );
 
-    let aux = body(&filter, "void ndi_filter_aux_render(void *data)");
+    // The pass holds its own references: it draws the scene outside the scene's filter chain.
+    let pass = body(&filter, "void ndi_filter_aux_render(void *data)");
+    for needle in [
+        "obs_source_get_ref(obs_filter_get_parent(f->obs_source))",
+        "obs_source_get_ref(obs_filter_get_target(f->obs_source))",
+        "ndi_filter_aux_render_held(f, target, parent);",
+        "obs_source_release(target);",
+        "obs_source_release(parent);",
+    ] {
+        assert!(
+            pass.contains(needle),
+            "obs#155: ndi_filter_aux_render lacks `{needle}`"
+        );
+    }
+    let aux = body(&filter, "static void ndi_filter_aux_render_held(");
     for needle in [
         "obs_aux_render_should_skip(f->render_divisor, f->render_frame_counter, f->render_ewma_ns,",
         "f->ring->begin(f->video_output)",
         "f->ring->stage(",
         "gs_texrender_begin(f->texrender",
+        // An async input below the filter gets this tick's frame with no display drawing it.
+        "obs_source_prepare_async_video(parent);",
+        // The empty frame of an invalid filter goes out once on the change, not every tick.
+        "if (!f->sent_invalid) {",
     ] {
         assert!(
             aux.contains(needle),
-            "obs#155: ndi_filter_aux_render lacks `{needle}`"
+            "obs#155: ndi_filter_aux_render_held lacks `{needle}`"
         );
     }
+    let prepare = aux.find("obs_source_prepare_async_video(parent);").unwrap();
+    let draw = aux.find("gs_texrender_begin(f->texrender").unwrap();
+    assert!(
+        prepare < draw,
+        "obs#155: the async frame is prepared before the draw"
+    );
 
     let create = body(
         &filter,

@@ -4418,6 +4418,18 @@ static const char *get_type_format(enum obs_source_type type)
 }
 #endif
 
+void obs_source_prepare_async_video(obs_source_t *source)
+{
+	if (!obs_source_valid(source, "obs_source_prepare_async_video"))
+		return;
+
+	if (source->info.type == OBS_SOURCE_TYPE_INPUT && (source->info.output_flags & OBS_SOURCE_ASYNC) != 0) {
+		if (deinterlacing_enabled(source))
+			deinterlace_update_async_video(source);
+		obs_source_update_async_video(source);
+	}
+}
+
 static inline void render_video(obs_source_t *source)
 {
 	if (source->info.type != OBS_SOURCE_TYPE_FILTER && (source->info.output_flags & OBS_SOURCE_VIDEO) == 0) {

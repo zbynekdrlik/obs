@@ -554,10 +554,9 @@ struct obs_core_video {
 	 * thread only. */
 	struct obs_display_probe display_probe;
 	/* camera-box #1063: the PREVIOUS graphics tick's completed total frame_time_ns, published
-	 * at the END of obs_graphics_thread_loop(). obs_aux_sender_should_skip() gates on
-	 * max(elapsed, last_tick_total_ns) so an aux ndi_filter that decides EARLY in the tick
-	 * (before output_frames() has accrued into `elapsed`) still throttles on a genuinely-heavy
-	 * tick regardless of render order. 0 before the first completed tick (fail-open). Written +
+	 * at the END of obs_graphics_thread_loop(). obs_aux_sender_should_skip_excluding() (the DRM
+	 * HDMI Multiview) gates on max(elapsed, last_tick_total_ns - self). The obs#155 aux pass
+	 * (ndi_filter) does not read it. 0 before the first completed tick (fail-open). Written +
 	 * read only on the graphics thread. */
 	uint64_t last_tick_total_ns;
 	uint64_t video_half_frame_interval_ns;

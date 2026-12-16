@@ -1,0 +1,329 @@
+/* obs#155: the aux senders' pass, on real libobs and libobs-opengl.
+ *
+ * A scene's NDI output (ndi_filter) made its frame only when a display drew the scene, so it
+ * followed the Multiview's rate. It now renders from libobs's aux pass
+ * (obs_add_aux_render_callback). The test runs a 30 fps canvas with NO display and checks:
+ *
+ *   - the pass runs about once a tick (>= 24 of 30 a second), on the graphics thread, inside the
+ *     graphics context;
+ *   - it runs after the program each tick: a main rendered callback (inside output_frames) has
+ *     always run once more than the pass when the pass starts;
+ *   - a scene the pass draws renders its source each time, with no display drawing it;
+ *   - an async input drawn by the pass through a filter (as ndi_filter draws its parent, with
+ *     obs_source_skip_video_filter) shows the frame pushed to it: the pixel read back is lit. That
+ *     needs obs_source_prepare_async_video first, since no display draws the input;
+ *   - the pass's gate: a cheap sender is not skipped, a sender costing a whole interval is, and the
+ *     #293 cap renders it after OBS_DISPLAY_MAX_CONSECUTIVE_SKIPS skips;
+ *   - after obs_remove_aux_render_callback the pass never runs again.
+ *
+ *   aux-pass-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
+ *
+ * Exit 0 = every check held. */
+
+#include <obs.h>
+#include <graphics/graphics.h>
+#include <util/platform.h>
+#include <util/threading.h>
+
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+static int failures;
+
+static void expect(bool ok, const char *what)
+{
+	fprintf(stderr, "%s: %s\n", ok ? "OK" : "FAIL", what);
+	if (!ok)
+		failures++;
+}
+
+/* A video source that counts its renders. */
+static volatile long source_renders;
+
+static const char *counter_name(void *type_data)
+{
+	(void)type_data;
+	return "aux pass counter";
+}
+
+static void *counter_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	(void)source;
+	return bzalloc(1);
+}
+
+static void counter_destroy(void *data)
+{
+	bfree(data);
+}
+
+static uint32_t counter_size(void *data)
+{
+	(void)data;
+	return 16;
+}
+
+static void counter_render(void *data, gs_effect_t *effect)
+{
+	(void)data;
+	(void)effect;
+	os_atomic_inc_long(&source_renders);
+}
+
+/* An async input: frames pushed with obs_source_output_video. */
+static const char *async_name(void *type_data)
+{
+	(void)type_data;
+	return "aux pass async";
+}
+
+/* A pass-through filter: what ndi_filter's video_render does since obs#155. */
+static const char *through_name(void *type_data)
+{
+	(void)type_data;
+	return "aux pass through";
+}
+
+static void *through_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	return source;
+}
+
+static void through_destroy(void *data)
+{
+	(void)data;
+}
+
+static void through_render(void *data, gs_effect_t *effect)
+{
+	(void)effect;
+	obs_source_skip_video_filter(data);
+}
+
+static volatile long main_rendered;
+static volatile long passes;
+static volatile long out_of_order;
+static volatile long no_context;
+static volatile long gate_errors;
+static obs_source_t *scene_source;
+static obs_source_t *async_source;
+static obs_source_t *through_filter;
+static gs_texrender_t *texrender;
+static gs_stagesurf_t *stage;
+static volatile long lit_passes;
+static bool gate_checked;
+
+static void on_main_rendered(void *param)
+{
+	(void)param;
+	os_atomic_inc_long(&main_rendered);
+}
+
+static void draw(obs_source_t *source)
+{
+	gs_texrender_reset(texrender);
+	if (gs_texrender_begin(texrender, 64, 64)) {
+		struct vec4 clear;
+		vec4_zero(&clear);
+		gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+		gs_ortho(0.0f, 64.0f, 0.0f, 64.0f, -100.0f, 100.0f);
+		obs_source_video_render(source);
+		gs_texrender_end(texrender);
+	}
+}
+
+static void on_aux_pass(void *param)
+{
+	(void)param;
+	const long pass = os_atomic_inc_long(&passes);
+	if (os_atomic_load_long(&main_rendered) != pass)
+		os_atomic_inc_long(&out_of_order);
+	if (!gs_get_context())
+		os_atomic_inc_long(&no_context);
+
+	if (!texrender)
+		texrender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	draw(scene_source);
+
+	/* The async input below a filter, drawn as ndi_filter draws its parent. */
+	obs_source_prepare_async_video(async_source);
+	gs_texrender_reset(texrender);
+	if (gs_texrender_begin(texrender, 16, 16)) {
+		struct vec4 clear;
+		vec4_zero(&clear);
+		gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+		gs_ortho(0.0f, 16.0f, 0.0f, 16.0f, -100.0f, 100.0f);
+		obs_source_skip_video_filter(through_filter);
+		gs_texrender_end(texrender);
+		if (!stage)
+			stage = gs_stagesurface_create(16, 16, GS_RGBA);
+		gs_stage_texture(stage, gs_texrender_get_texture(texrender));
+		uint8_t *px;
+		uint32_t linesize;
+		if (gs_stagesurface_map(stage, &px, &linesize)) {
+			if (px[8 * linesize + 8 * 4] || px[8 * linesize + 8 * 4 + 1] || px[8 * linesize + 8 * 4 + 2])
+				os_atomic_inc_long(&lit_passes);
+			gs_stagesurface_unmap(stage);
+		}
+	}
+
+	/* The gate, from inside the pass (the tick has a start). A 1 us sender fits; a sender as
+	 * long as the interval does not, unless it already skipped 3 ticks in a row (#293). */
+	if (!gate_checked && pass > 5) {
+		gate_checked = true;
+		const uint64_t interval = obs_get_frame_interval_ns();
+		if (obs_aux_render_should_skip(1, 1, 1000, 0))
+			os_atomic_inc_long(&gate_errors);
+		if (!obs_aux_render_should_skip(1, 1, interval, 0))
+			os_atomic_inc_long(&gate_errors);
+		if (obs_aux_render_should_skip(1, 1, interval, 3))
+			os_atomic_inc_long(&gate_errors);
+	}
+}
+
+int main(int argc, char **argv)
+{
+	if (argc != 2) {
+		fprintf(stderr, "usage: %s <libobs data dir>\n", argv[0]);
+		return 2;
+	}
+	if (!obs_startup("en-US", NULL, NULL)) {
+		fprintf(stderr, "FAIL: obs_startup\n");
+		return 1;
+	}
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+	obs_add_data_path(argv[1]);
+#pragma GCC diagnostic pop
+
+	struct obs_video_info ovi = {0};
+	ovi.graphics_module = "libobs-opengl";
+	ovi.fps_num = 30;
+	ovi.fps_den = 1;
+	ovi.base_width = 64;
+	ovi.base_height = 64;
+	ovi.output_width = 64;
+	ovi.output_height = 64;
+	ovi.output_format = VIDEO_FORMAT_NV12;
+	ovi.adapter = 0;
+	ovi.gpu_conversion = true;
+	ovi.colorspace = VIDEO_CS_709;
+	ovi.range = VIDEO_RANGE_PARTIAL;
+	ovi.scale_type = OBS_SCALE_BICUBIC;
+	int reset = obs_reset_video(&ovi);
+	expect(reset == OBS_VIDEO_SUCCESS, "obs_reset_video 64x64 NV12 on libobs-opengl");
+	if (reset != OBS_VIDEO_SUCCESS) {
+		obs_shutdown();
+		return 1;
+	}
+
+	struct obs_source_info counter = {0};
+	counter.id = "aux_pass_counter";
+	counter.type = OBS_SOURCE_TYPE_INPUT;
+	counter.output_flags = OBS_SOURCE_VIDEO;
+	counter.get_name = counter_name;
+	counter.create = counter_create;
+	counter.destroy = counter_destroy;
+	counter.get_width = counter_size;
+	counter.get_height = counter_size;
+	counter.video_render = counter_render;
+	obs_register_source(&counter);
+
+	struct obs_source_info async = {0};
+	async.id = "aux_pass_async";
+	async.type = OBS_SOURCE_TYPE_INPUT;
+	async.output_flags = OBS_SOURCE_ASYNC_VIDEO;
+	async.get_name = async_name;
+	async.create = counter_create;
+	async.destroy = counter_destroy;
+	obs_register_source(&async);
+
+	/* A scene no display draws, holding the counter; shown as a sender shows it. */
+	obs_scene_t *scene = obs_scene_create_private("aux pass scene");
+	scene_source = obs_scene_get_source(scene);
+	obs_source_t *src = obs_source_create_private("aux_pass_counter", "counter", NULL);
+	obs_scene_add(scene, src);
+	obs_source_inc_showing(scene_source);
+
+	struct obs_source_info through = {0};
+	through.id = "aux_pass_through";
+	through.type = OBS_SOURCE_TYPE_FILTER;
+	through.output_flags = OBS_SOURCE_VIDEO;
+	through.get_name = through_name;
+	through.create = through_create;
+	through.destroy = through_destroy;
+	through.video_render = through_render;
+	obs_register_source(&through);
+
+	async_source = obs_source_create_private("aux_pass_async", "async", NULL);
+	obs_source_set_async_unbuffered(async_source, true);
+	obs_source_inc_showing(async_source);
+	through_filter = obs_source_create_private("aux_pass_through", "through", NULL);
+	obs_source_filter_add(async_source, through_filter);
+
+	obs_add_main_rendered_callback(on_main_rendered, NULL);
+	os_sleep_ms(200);
+	/* The pass counts from its first tick; align the program count to it. */
+	obs_remove_main_rendered_callback(on_main_rendered, NULL);
+	os_atomic_set_long(&main_rendered, 0);
+	obs_add_main_rendered_callback(on_main_rendered, NULL);
+	obs_add_aux_render_callback(on_aux_pass, NULL);
+	const long renders_before = os_atomic_load_long(&source_renders);
+
+	/* One async frame, pushed while the pass runs. */
+	os_sleep_ms(300);
+	uint8_t pixels[16 * 16 * 4];
+	memset(pixels, 0x80, sizeof(pixels));
+	struct obs_source_frame frame = {0};
+	frame.data[0] = pixels;
+	frame.linesize[0] = 16 * 4;
+	frame.width = 16;
+	frame.height = 16;
+	frame.format = VIDEO_FORMAT_BGRA;
+	frame.timestamp = os_gettime_ns();
+	obs_source_output_video(async_source, &frame);
+
+	os_sleep_ms(700);
+	obs_remove_aux_render_callback(on_aux_pass, NULL);
+	const long p = os_atomic_load_long(&passes);
+	const long renders = os_atomic_load_long(&source_renders) - renders_before;
+	fprintf(stderr, "passes in 1 s: %ld, scene source renders: %ld, out of order: %ld\n", p, renders,
+		os_atomic_load_long(&out_of_order));
+
+	expect(p >= 24 && p <= 32, "the pass runs about once a tick with no display (24..32 in 1 s at 30 fps)");
+	expect(os_atomic_load_long(&no_context) == 0, "the pass runs inside the graphics context");
+	expect(os_atomic_load_long(&out_of_order) <= 1,
+	       "each tick the program renders before the pass (one boundary tick allowed)");
+	expect(renders >= p - 1 && renders <= p + 1, "the scene drawn by the pass renders its source each pass");
+	fprintf(stderr, "lit passes after the async frame: %ld\n", os_atomic_load_long(&lit_passes));
+	expect(os_atomic_load_long(&lit_passes) > 0,
+	       "an async input drawn by the pass through its filter shows its pushed frame");
+	expect(gate_checked && os_atomic_load_long(&gate_errors) == 0,
+	       "the gate: a cheap sender renders, an interval-long one skips, the #293 cap renders it");
+
+	os_sleep_ms(300);
+	expect(os_atomic_load_long(&passes) == p, "after removal the pass never runs again");
+
+	obs_remove_main_rendered_callback(on_main_rendered, NULL);
+	obs_enter_graphics();
+	gs_texrender_destroy(texrender);
+	gs_stagesurface_destroy(stage);
+	obs_leave_graphics();
+	obs_source_dec_showing(async_source);
+	obs_source_dec_showing(scene_source);
+	obs_source_filter_remove(async_source, through_filter);
+	obs_source_release(through_filter);
+	obs_source_release(async_source);
+	obs_source_release(src);
+	obs_scene_release(scene);
+	obs_shutdown();
+
+	if (failures)
+		fprintf(stderr, "%d check(s) failed\n", failures);
+	else
+		fprintf(stderr, "PASS: 0 check(s) failed\n");
+	return failures ? 1 : 0;
+}

@@ -140,7 +140,8 @@ static inline bool obs_display_should_skip(uint32_t render_divisor, uint32_t fra
  *     trade-off (owner rule: ~15 fps is fine): a forced render still costs what it costs, and a
  *     35 ms spike on a 33 ms tick runs that one tick late. The tick after it is always MV-free.
  * On strih the MV then renders on every other tick: each MV-free tick absorbs a spike's overrun.
- * The aux senders (obs_aux_sender_should_skip, obs.c) keep obs_display_should_skip() unchanged.
+ * The aux senders (obs_aux_render_should_skip / obs_aux_sender_should_skip_excluding, obs.c) keep
+ * obs_display_should_skip() unchanged.
  */
 #define OBS_DISPLAY_MV_BUDGET_PCT 70u
 #define OBS_DISPLAY_MV_FLOOR_PERIOD_NS 66666667ULL /* 15 fps */
