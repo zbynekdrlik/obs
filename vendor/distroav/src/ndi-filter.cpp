@@ -52,7 +52,8 @@ typedef struct {
 
 	uint32_t known_width;
 	uint32_t known_height;
-	bool rendered;
+	// obs#155: the scene this sender keeps showing (obs_source_inc_showing in ndi_filter_add).
+	obs_source_t *showing_parent;
 
 	gs_texrender_t *texrender;
 	// obs#122 (camera-box#1569): the GPU -> CPU readback ring + copy worker, so the
@@ -315,13 +316,22 @@ void ndi_filter_raw_video(void *data, video_data *frame)
 	pthread_mutex_unlock(&f->ndi_sender_video_mutex);
 }
 
+// obs#155: a display that draws the scene (the Multiview cell) only gets the picture passed
+// through. The sender renders and sends from its own pass (ndi_filter_aux_render), so its rate no
+// longer follows that display.
 void ndi_filter_render_video(void *data, gs_effect_t *)
 {
 	auto f = (ndi_filter_t *)data;
 	obs_source_skip_video_filter(f->obs_source);
+}
 
-	if (f->rendered)
-		return;
+// obs#155 (camera-box#1616): the sender's own pass, once a graphics tick, after the program and
+// before the displays (obs_add_aux_render_callback). It renders the scene below this filter into
+// its texrender and stages it through the obs#122 ring. The order under load is program, these
+// senders, then the displays: the displays' gate counts this time as spent.
+void ndi_filter_aux_render(void *data)
+{
+	auto f = (ndi_filter_t *)data;
 
 	obs_source_t *target = obs_filter_get_target(f->obs_source);
 	obs_source_t *parent = obs_filter_get_parent(f->obs_source);
@@ -336,18 +346,15 @@ void ndi_filter_render_video(void *data, gs_effect_t *)
 		return;
 	}
 
-	// camera-box #879: adaptive render-budget gate. Count this candidate tick, then ask the
-	// pure libobs decision whether this THROTTLEABLE aux sender must yield to the program
-	// this tick. Skipping produces no new staged frame -> ndi_filter_raw_video sends nothing
-	// this tick (a genuine cadence reduction), so the program (ndi_output, rendered first in
-	// output_frames()) keeps its full budget. #293 caps consecutive skips so it never freezes;
-	// render_ewma_ns == 0 (not yet warmed) always renders once to measure. Program priority is
-	// STRUCTURAL: the program is a different source type never routed through this gate.
+	// camera-box #879, obs#155: the budget gate. Count this tick, then ask whether this sender
+	// must yield this tick: its cost against the time spent so far in the tick (the program and
+	// the senders before it). Skipping produces no staged frame, so ndi_filter_raw_video sends
+	// nothing this tick. #293 caps the skips in a row, so it renders at least every K+1 ticks;
+	// render_ewma_ns == 0 (not yet warmed) always renders once to measure.
 	f->render_frame_counter++;
-	if (obs_aux_sender_should_skip(f->render_divisor, f->render_frame_counter, f->render_ewma_ns,
+	if (obs_aux_render_should_skip(f->render_divisor, f->render_frame_counter, f->render_ewma_ns,
 				       f->render_consecutive_skips)) {
 		f->render_consecutive_skips++;
-		f->rendered = true; // do not retry this tick; ndi_filter_tick resets it next tick
 		return;
 	}
 
@@ -388,7 +395,6 @@ void ndi_filter_render_video(void *data, gs_effect_t *)
 	// obs#122: hand an older staged frame to the copy worker; no free slot = the worker is
 	// still copying, so this tick's frame is skipped (render included), never waited for.
 	if (!f->ring->begin(f->video_output)) {
-		f->rendered = true;
 		return;
 	}
 
@@ -423,9 +429,8 @@ void ndi_filter_render_video(void *data, gs_effect_t *)
 		f->render_ewma_ns = f->render_ewma_ns ? (f->render_ewma_ns * 3 + render_dur_879) / 4 : render_dur_879;
 		f->render_consecutive_skips = 0;
 	}
-
-	f->rendered = true;
 }
+
 
 void ndi_sender_destroy(ndi_filter_t *filter)
 {
@@ -621,6 +626,9 @@ void *ndi_filter_create(obs_data_t *settings, obs_source_t *obs_source)
 
 	ndi_filter_update(f, settings);
 
+	// obs#155: render and send from the aux pass, not from a display that draws the scene.
+	obs_add_aux_render_callback(ndi_filter_aux_render, f);
+
 	obs_log(LOG_INFO, "NDI Filter Created: '%s'", name);
 	obs_log(LOG_DEBUG, "-ndi_filter_create(...)");
 
@@ -654,6 +662,10 @@ void ndi_filter_destroy(void *data)
 	obs_log(LOG_DEBUG, "+ndi_filter_destroy('%s'...)", name);
 
 	ndi_filter_disconnect_rename_handlers(f);
+
+	// obs#155: no further pass may stage into the ring or render with the texrender. Removal
+	// takes the callbacks' lock, so a pass in flight ends first.
+	obs_remove_aux_render_callback(ndi_filter_aux_render, f);
 
 	// obs#122: stop the ring's worker (it copies into f->video_output) and free its
 	// stagesurfaces before the video_output closes.
@@ -708,15 +720,21 @@ void ndi_filter_tick(void *data, float)
 	auto f = (ndi_filter_t *)data;
 
 	obs_get_video_info(&f->ovi);
-
-	f->rendered = false;
 }
 
-void ndi_filter_add(void *data, obs_source_t * /* parent */)
+void ndi_filter_add(void *data, obs_source_t *parent)
 {
 	auto f = (ndi_filter_t *)data;
 	if (!f->ndi_sender)
 		ndi_sender_create(f, nullptr);
+
+	// obs#155: a video sender shows its scene, as a projector does, so the scene's sources keep
+	// rendering for the output when no display draws the scene. The audio-only filter has no
+	// texrender and shows nothing.
+	if (parent && f->texrender && !f->showing_parent) {
+		obs_source_inc_showing(parent);
+		f->showing_parent = parent;
+	}
 }
 
 void ndi_filter_remove(void *data, obs_source_t * /* parent */)
@@ -724,6 +742,13 @@ void ndi_filter_remove(void *data, obs_source_t * /* parent */)
 	auto f = (ndi_filter_t *)data;
 	if (!f)
 		return;
+
+	// obs#155: give back the showing ndi_filter_add took. obs_source_destroy removes its filters
+	// first, so the scene is still alive here.
+	if (f->showing_parent) {
+		obs_source_dec_showing(f->showing_parent);
+		f->showing_parent = nullptr;
+	}
 
 	ndi_filter_disconnect_rename_handlers(f);
 	ndi_sender_destroy(f);

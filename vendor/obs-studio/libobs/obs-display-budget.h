@@ -293,6 +293,21 @@ static inline uint32_t obs_effective_render_divisor(uint32_t configured_divisor,
 }
 
 /*
+ * obs#155: the aux pass's decision (obs_aux_render_should_skip in obs.c). The pass runs after the
+ * program and before the displays, so elapsed_ns (the time since the tick start) is everything
+ * spent before this sender: the program and the senders before it. Budget 90 % of the interval,
+ * the sender's canvas-rate effective divisor, and the #293 cap of
+ * OBS_DISPLAY_MAX_CONSECUTIVE_SKIPS skips in a row.
+ */
+static inline bool obs_aux_pass_should_skip(uint32_t render_divisor, uint32_t frame_counter, uint64_t ewma_ns,
+					    uint64_t elapsed_ns, uint64_t interval_ns, uint32_t consecutive_skips)
+{
+	const uint32_t divisor = obs_effective_render_divisor(render_divisor, interval_ns);
+	return obs_display_should_skip(divisor, frame_counter, ewma_ns, elapsed_ns, interval_ns - interval_ns / 10,
+				       consecutive_skips);
+}
+
+/*
  * camera-box #771 — MV fps observability: audit-window period + alarm floor.
  *
  * render_display() (obs-display.c) emits a `multiview-audit:` line every

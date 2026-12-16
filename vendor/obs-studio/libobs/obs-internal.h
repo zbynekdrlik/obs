@@ -660,6 +660,8 @@ struct obs_core_data {
 	pthread_mutex_t canvases_mutex;
 	DARRAY(struct draw_callback) draw_callbacks;
 	DARRAY(struct rendered_callback) rendered_callbacks;
+	/* obs#155: the aux senders' pass, after the program and before the displays. */
+	DARRAY(struct rendered_callback) aux_render_callbacks;
 	DARRAY(struct tick_callback) tick_callbacks;
 
 	/* Main canvas, guaranteed to exist for the lifetime of the program */
