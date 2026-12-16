@@ -738,16 +738,21 @@ static void ndi_filter_attach(ndi_filter_t *f, obs_source_t *parent)
 	if (!parent || !f->texrender)
 		return;
 
+	// Show first, then publish: a detach on another thread only ever finds a weak reference whose
+	// showing was already taken, so it can always give it back. The showing calls stay outside
+	// parent_mutex: they walk the scene's tree, and the pass takes parent_mutex under the
+	// callbacks lock (as ndi_filter_detach does with dec_showing).
+	obs_source_inc_showing(parent);
+
 	pthread_mutex_lock(&f->parent_mutex);
-	const bool attach = !f->weak_parent;
-	if (attach)
+	const bool attached = !f->weak_parent;
+	if (attached)
 		f->weak_parent = obs_source_get_weak_source(parent);
 	pthread_mutex_unlock(&f->parent_mutex);
 
-	// Outside parent_mutex: showing walks the scene's tree, and the pass takes parent_mutex under
-	// the callbacks lock (as ndi_filter_detach does with dec_showing).
-	if (attach)
-		obs_source_inc_showing(parent);
+	// Already attached: give back the showing just taken.
+	if (!attached)
+		obs_source_dec_showing(parent);
 }
 
 // obs#155: undo ndi_filter_attach: drop the weak reference and give the showing back, if the scene

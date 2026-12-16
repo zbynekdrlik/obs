@@ -158,7 +158,8 @@ static void showing_add(void *data, obs_source_t *parent)
 
 static void showing_remove(void *data, obs_source_t *parent)
 {
-	if (obs_filter_get_parent(data) != parent)
+	/* As on obs_source_filter_remove: the parent is the source and the target is still set. */
+	if (obs_filter_get_parent(data) != parent || !obs_filter_get_target(data))
 		os_atomic_inc_long(&parent_mismatches);
 	os_atomic_inc_long(&shows_removed);
 	obs_source_dec_showing(parent);
@@ -466,7 +467,7 @@ int main(int argc, char **argv)
 	obs_source_release(fa);
 	expect(os_atomic_load_long(&shows_added) == os_atomic_load_long(&shows_removed) && !obs_source_showing(s3),
 	       "after restore and removal the scene's showing is balanced");
-	fprintf(stderr, "filter_add/remove calls whose filter parent was not the source: %ld\n",
+	fprintf(stderr, "filter_add/remove calls whose filter parent was not the source (or target unset): %ld\n",
 		os_atomic_load_long(&parent_mismatches));
 	expect(os_atomic_load_long(&parent_mismatches) == 0,
 	       "in filter_add / filter_remove the filter's parent is the source, restore included");

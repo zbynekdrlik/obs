@@ -376,6 +376,16 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
             "obs#155: ndi_filter_attach lacks `{needle}`"
         );
     }
+    // The showing is taken before the weak reference is published, outside parent_mutex: a
+    // detach on another thread then only finds a reference whose showing exists.
+    let inc = attach.find("obs_source_inc_showing(parent);").unwrap();
+    let lock = attach
+        .find("pthread_mutex_lock(&f->parent_mutex);")
+        .expect("obs#155: ndi_filter_attach takes parent_mutex");
+    assert!(
+        inc < lock,
+        "obs#155: ndi_filter_attach must show the scene before it publishes the weak reference, outside parent_mutex"
+    );
     let detach = body(&filter, "static void ndi_filter_detach(ndi_filter_t *f)\n{");
     for needle in [
         "obs_source_dec_showing(parent);",
