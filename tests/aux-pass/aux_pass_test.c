@@ -19,7 +19,10 @@
  *   - a sender with a filter below it (a LUT under the NDI filter) draws through
  *     obs_filter_get_target_ref + obs_filter_render_target: the filter below renders once a pass,
  *     and the filter above the sender never renders (the chain is not re-entered from the top);
- *   - after obs_remove_aux_render_callback the pass never runs again.
+ *   - after obs_remove_aux_render_callback the pass never runs again;
+ *   - obs_source_restore_filters (undo/redo of a filter paste) tells a filter it drops
+ *     (filter_remove) and one it creates (filter_add), so a sender that shows its scene on add and
+ *     stops on remove leaves the scene's showing balanced.
  *
  *   aux-pass-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
  *
@@ -134,6 +137,24 @@ static void lower_render(void *data, gs_effect_t *effect)
 	os_atomic_inc_long(&lower_renders);
 	if (obs_source_process_filter_begin(data, GS_RGBA, OBS_ALLOW_DIRECT_RENDERING))
 		obs_source_process_filter_end(data, obs_get_base_effect(OBS_EFFECT_DEFAULT), 0, 0);
+}
+
+/* A filter that shows its scene on filter_add and stops on filter_remove, as ndi_filter does. */
+static volatile long shows_added;
+static volatile long shows_removed;
+
+static void showing_add(void *data, obs_source_t *parent)
+{
+	(void)data;
+	os_atomic_inc_long(&shows_added);
+	obs_source_inc_showing(parent);
+}
+
+static void showing_remove(void *data, obs_source_t *parent)
+{
+	(void)data;
+	os_atomic_inc_long(&shows_removed);
+	obs_source_dec_showing(parent);
 }
 
 static obs_source_t *chain_scene;
@@ -407,6 +428,38 @@ int main(int argc, char **argv)
 
 	os_sleep_ms(300);
 	expect(os_atomic_load_long(&passes) == p, "after removal the pass never runs again");
+
+	/* Undo/redo of a filter paste: restore drops B, then brings it back as a new instance. */
+	struct obs_source_info shower = through;
+	shower.id = "aux_pass_shower";
+	shower.filter_add = showing_add;
+	shower.filter_remove = showing_remove;
+	obs_register_source(&shower);
+	obs_scene_t *scene3 = obs_scene_create_private("aux pass restore scene");
+	obs_source_t *s3 = obs_scene_get_source(scene3);
+	obs_source_t *fa = obs_source_create("aux_pass_shower", "restore A", NULL, NULL);
+	obs_source_filter_add(s3, fa);
+	obs_data_array_t *only_a = obs_source_backup_filters(s3);
+	obs_source_t *fb = obs_source_create("aux_pass_shower", "restore B", NULL, NULL);
+	obs_source_filter_add(s3, fb);
+	obs_data_array_t *a_and_b = obs_source_backup_filters(s3);
+	obs_source_release(fb);
+	obs_source_restore_filters(s3, only_a);
+	fprintf(stderr, "restore: added %ld, removed %ld (after dropping B)\n", os_atomic_load_long(&shows_added),
+		os_atomic_load_long(&shows_removed));
+	expect(os_atomic_load_long(&shows_removed) == 1, "restore tells the filter it drops (filter_remove)");
+	obs_source_restore_filters(s3, a_and_b);
+	expect(os_atomic_load_long(&shows_added) == 3, "restore tells the filter it creates (filter_add)");
+	obs_data_array_release(only_a);
+	obs_data_array_release(a_and_b);
+	obs_source_t *fb2 = obs_source_get_filter_by_name(s3, "restore B");
+	obs_source_filter_remove(s3, fb2);
+	obs_source_release(fb2);
+	obs_source_filter_remove(s3, fa);
+	obs_source_release(fa);
+	expect(os_atomic_load_long(&shows_added) == os_atomic_load_long(&shows_removed) && !obs_source_showing(s3),
+	       "after restore and removal the scene's showing is balanced");
+	obs_scene_release(scene3);
 
 	obs_remove_main_rendered_callback(on_main_rendered, NULL);
 	obs_remove_tick_callback(on_tick, NULL);
