@@ -235,8 +235,9 @@ fn the_receiver_takes_native_uyva_and_outputs_i42a() {
         );
     }
 
-    // Every accepted frame re-arms the once-per-format drop log: the reset sits after the format
-    // log block (which runs only on a change) and before the frame goes to OBS.
+    // Every accepted frame re-arms the once-per-format drop log: the reset sits after every drop
+    // path and before the format log block (which runs only on a change), so no `return;` lies
+    // between it and the frame going to OBS.
     let log = src
         .find("obs#159: which format")
         .expect("obs#159: the format log");
