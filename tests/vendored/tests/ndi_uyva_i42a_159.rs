@@ -234,4 +234,26 @@ fn the_receiver_takes_native_uyva_and_outputs_i42a() {
             "obs#159: the plane setup lacks `{needle}`:\n{planes}"
         );
     }
+
+    // Every accepted frame re-arms the once-per-format drop log: the reset sits after the format
+    // log block (which runs only on a change) and before the frame goes to OBS.
+    let log = src
+        .find("obs#159: which format")
+        .expect("obs#159: the format log");
+    let rearm = src
+        .find("source->logged_drop_fourcc = 0;")
+        .expect("obs#159: an accepted frame must clear logged_drop_fourcc");
+    let output = src[log..]
+        .find("obs_source_output_video(obs_source, obs_video_frame);")
+        .map(|i| log + i)
+        .expect("obs#159: the output call after the format log");
+    assert!(
+        rearm < log,
+        "obs#159: the drop-log re-arm must run for every accepted frame, not only inside the \
+         format-change log block"
+    );
+    assert!(
+        src[rearm..output].matches("return;").count() == 0,
+        "obs#159: nothing between the re-arm and obs_source_output_video may drop the frame"
+    );
 }
