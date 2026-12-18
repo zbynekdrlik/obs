@@ -1466,6 +1466,7 @@ void *ndi_source_thread(void *data)
 			pthread_mutex_lock(&s->config_mutex);
 
 			s->config.reset_ndi_receiver = false;
+			s->logged_fourcc = 0; /* obs#159: a new receiver logs its format again */
 
 			// If config.ndi_receiver_name changed, then so did obs_source_name
 			obs_source_name = obs_source_get_name(s->obs_source);
@@ -2368,7 +2369,10 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 		const size_t need = cb_ndi_uyva_scratch_size(w, h);
 		if (source->uyva_scratch_size < need) {
 			bfree(source->uyva_scratch);
+			source->uyva_scratch_size = 0;
 			source->uyva_scratch = (uint8_t *)bmalloc(need);
+			if (!source->uyva_scratch)
+				return;
 			source->uyva_scratch_size = need;
 		}
 		struct cb_ndi_i42a_planes planes;
@@ -2399,7 +2403,9 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 			ndi_video_frame->FourCC);
 		obs_log(LOG_DEBUG, "ndi_source_thread_process_video2: warning: unsupported video pixel format: %d",
 			ndi_video_frame->FourCC);
-		break;
+		/* obs#159: drop it -- the reused frame struct still holds the previous frame's format
+		 * and planes (a UYVA frame's alpha points into an NDI buffer already freed) */
+		return;
 	}
 
 	auto config = &source->config;
@@ -2421,13 +2427,26 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 	obs_video_frame->width = ndi_video_frame->xres;
 	obs_video_frame->height = ndi_video_frame->yres;
 	if (obs_video_frame->format != VIDEO_FORMAT_I42A) {
-		/* a packed format: one plane, the SDK's own buffer (clear the I42A planes of a
-		 * previous UYVA frame, the struct is reused) */
-		obs_video_frame->linesize[0] = ndi_video_frame->line_stride_in_bytes;
-		obs_video_frame->data[0] = ndi_video_frame->p_data;
-		for (int i = 1; i < 4; i++) {
+		/* obs#159: the SDK's own buffer. The struct is reused, so every plane is set: a packed
+		 * format has one; I420 / NV12 (an HX sender the SDK decodes, now reachable with
+		 * `fastest`) carry their chroma right after the luma, as the NDI header lays them out. */
+		const uint32_t stride = (uint32_t)ndi_video_frame->line_stride_in_bytes;
+		const uint32_t h = (uint32_t)ndi_video_frame->yres;
+		uint8_t *p = ndi_video_frame->p_data;
+		for (int i = 0; i < 4; i++) {
 			obs_video_frame->data[i] = nullptr;
 			obs_video_frame->linesize[i] = 0;
+		}
+		obs_video_frame->data[0] = p;
+		obs_video_frame->linesize[0] = stride;
+		if (obs_video_frame->format == VIDEO_FORMAT_I420) {
+			obs_video_frame->data[1] = p + (size_t)stride * h;
+			obs_video_frame->linesize[1] = stride / 2;
+			obs_video_frame->data[2] = obs_video_frame->data[1] + (size_t)(stride / 2) * ((h + 1) / 2);
+			obs_video_frame->linesize[2] = stride / 2;
+		} else if (obs_video_frame->format == VIDEO_FORMAT_NV12) {
+			obs_video_frame->data[1] = p + (size_t)stride * h;
+			obs_video_frame->linesize[1] = stride;
 		}
 	}
 

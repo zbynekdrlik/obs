@@ -3,7 +3,8 @@
  *
  * The receiver asks the NDI SDK for NDIlib_recv_color_format_fastest, so a sender with alpha
  * arrives in its native UYVA: a packed UYVY plane (line_stride_in_bytes per row), followed right
- * after it by an alpha plane of xres bytes per row. OBS has no packed 4:2:2 + alpha format, but it
+ * after it by an alpha plane of line_stride_in_bytes / 2 bytes per row. OBS has no packed 4:2:2 +
+ * alpha format, but it
  * uploads and converts VIDEO_FORMAT_I42A (Y, U, V full height, U and V half width, then A). This
  * splits the UYVY plane into Y, U and V in one pass; the alpha plane is passed through by pointer.
  *
@@ -40,7 +41,8 @@ struct cb_ndi_i42a_planes {
  * Split one UYVA frame into I42A.
  * - src: the frame's p_data. The UYVY plane has `stride` bytes per row (>= 4 * chroma width, 4 bytes
  *   per U Y V Y pair);
- *   the alpha plane starts at src + stride * height with `width` bytes per row.
+ *   the alpha plane starts at src + stride * height with stride / 2 bytes per row (the NDI SDK
+ *   documentation: "the alpha channel stride is stride/2"; = xres when the rows are unpadded).
  * - scratch: cb_ndi_uyva_scratch_size(width, height) bytes; it receives Y, then U, then V.
  * Fills `out` (Y/U/V point into scratch, A into src). Returns 0 on success, -1 on a bad argument
  * (nothing written then).
@@ -82,6 +84,6 @@ static inline int cb_ndi_uyva_to_i42a(const uint8_t *src, uint32_t stride, uint3
 	out->linesize[0] = width;
 	out->linesize[1] = cw;
 	out->linesize[2] = cw;
-	out->linesize[3] = width;
+	out->linesize[3] = stride / 2;
 	return 0;
 }

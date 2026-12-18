@@ -39,7 +39,8 @@ static void run(uint32_t w, uint32_t h, uint32_t pad)
 {
 	const uint32_t cw = cb_ndi_uyva_chroma_width(w);
 	const uint32_t stride = 4 * cw + pad;
-	const size_t total = (size_t)stride * h + (size_t)w * h;
+	const uint32_t astride = stride / 2; /* the NDI SDK: the alpha stride is stride / 2 */
+	const size_t total = (size_t)stride * h + (size_t)astride * h;
 	uint8_t *src = malloc(total);
 	memset(src, 0xEE, total); /* the stride padding must never be read into a plane */
 	for (uint32_t r = 0; r < h; r++) {
@@ -51,7 +52,7 @@ static void run(uint32_t w, uint32_t h, uint32_t pad)
 			s[4 * c + 3] = (2 * c + 1 < w) ? Y_(r, 2 * c + 1) : 0xEE;
 		}
 		for (uint32_t x = 0; x < w; x++)
-			src[(size_t)stride * h + (size_t)r * w + x] = A_(r, x);
+			src[(size_t)stride * h + (size_t)r * astride + x] = A_(r, x);
 	}
 
 	const size_t need = cb_ndi_uyva_scratch_size(w, h);
@@ -62,14 +63,14 @@ static void run(uint32_t w, uint32_t h, uint32_t pad)
 	memset(&p, 0, sizeof p);
 	CHECK(cb_ndi_uyva_to_i42a(src, stride, w, h, scratch, &p) == 0, "%ux%u pad %u: refused", w, h, pad);
 
-	CHECK(p.linesize[0] == w && p.linesize[1] == cw && p.linesize[2] == cw && p.linesize[3] == w,
+	CHECK(p.linesize[0] == w && p.linesize[1] == cw && p.linesize[2] == cw && p.linesize[3] == astride,
 	      "%ux%u: linesizes %u %u %u %u", w, h, p.linesize[0], p.linesize[1], p.linesize[2], p.linesize[3]);
 	CHECK(p.data[0] == scratch, "%ux%u: Y not at the scratch start", w, h);
 	CHECK(p.data[3] == src + (size_t)stride * h, "%ux%u: A is not the frame's own alpha plane", w, h);
 	for (uint32_t r = 0; r < h; r++) {
 		for (uint32_t x = 0; x < w; x++) {
 			CHECK(p.data[0][(size_t)r * w + x] == Y_(r, x), "%ux%u: Y[%u][%u]", w, h, r, x);
-			CHECK(p.data[3][(size_t)r * w + x] == A_(r, x), "%ux%u: A[%u][%u]", w, h, r, x);
+			CHECK(p.data[3][(size_t)r * astride + x] == A_(r, x), "%ux%u: A[%u][%u]", w, h, r, x);
 		}
 		for (uint32_t c = 0; c < cw; c++) {
 			CHECK(p.data[1][(size_t)r * cw + c] == U_(r, c), "%ux%u: U[%u][%u]", w, h, r, c);
@@ -86,7 +87,8 @@ int main(void)
 {
 	run(8, 4, 0);
 	run(1920, 3, 0);
-	run(7, 5, 12); /* odd width + a padded stride */
+	run(7, 5, 12); /* odd width + a padded stride (the alpha rows padded by half of it) */
+	run(16, 3, 64);
 	run(1, 2, 0);
 
 	uint8_t buf[64] = {0}, scratch[64];
@@ -169,4 +171,35 @@ fn the_receiver_takes_native_uyva_and_outputs_i42a() {
         case.contains("VIDEO_FORMAT_I42A") && case.contains("cb_ndi_uyva_to_i42a("),
         "obs#159: a UYVA frame must go to OBS as I42A via cb_ndi_uyva_to_i42a:\n{case}"
     );
+    assert!(
+        case.contains("for (int i = 0; i < 4; i++)"),
+        "obs#159: all four I42A planes (alpha included) must reach the OBS frame:\n{case}"
+    );
+
+    // The reused frame struct: an unsupported FourCC is dropped (never sent with the previous
+    // frame's format and planes), and every other format sets all four planes, with I420 / NV12
+    // chroma after the luma (an HX sender decoded by the SDK, reachable with `fastest`).
+    let def = &src[src
+        .find("ERR-430 - NDI Source uses an unsupported video pixel format")
+        .expect("obs#159: the unsupported-format case is missing")..];
+    let def = &def[..def.find('}').expect("obs#159: the switch end")];
+    assert!(
+        def.contains("return;"),
+        "obs#159: an unsupported FourCC must drop the frame:\n{def}"
+    );
+    let planes = &src[src
+        .find("if (obs_video_frame->format != VIDEO_FORMAT_I42A) {")
+        .expect("obs#159: the non-I42A plane setup is missing")..];
+    let planes = &planes[..planes.find("obs#159: which format").expect("obs#159: the log follows")];
+    for needle in [
+        "obs_video_frame->data[i] = nullptr;",
+        "obs_video_frame->format == VIDEO_FORMAT_I420",
+        "obs_video_frame->format == VIDEO_FORMAT_NV12",
+        "obs_video_frame->data[1] = p + (size_t)stride * h;",
+    ] {
+        assert!(
+            planes.contains(needle),
+            "obs#159: the plane setup lacks `{needle}`:\n{planes}"
+        );
+    }
 }
