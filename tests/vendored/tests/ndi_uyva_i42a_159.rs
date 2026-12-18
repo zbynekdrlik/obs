@@ -240,8 +240,9 @@ fn the_receiver_takes_native_uyva_and_outputs_i42a() {
     let log = src
         .find("obs#159: which format")
         .expect("obs#159: the format log");
+    // one tab: the function's top level, never inside a condition (an I42A frame must re-arm too)
     let rearm = src
-        .find("source->logged_drop_fourcc = 0;")
+        .find("\n\tsource->logged_drop_fourcc = 0;")
         .expect("obs#159: an accepted frame must clear logged_drop_fourcc");
     let output = src[log..]
         .find("obs_source_output_video(obs_source, obs_video_frame);")
