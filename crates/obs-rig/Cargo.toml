@@ -1,6 +1,6 @@
 [package]
 name = "obs-rig"
-version = "0.4.87"
+version = "0.4.88"
 edition = "2021"
 authors = ["zbynekdrlik"]
 description = "The rig service of the forked OBS: its machine, its on/off and its health (rig-service contract v2, obs#151)"

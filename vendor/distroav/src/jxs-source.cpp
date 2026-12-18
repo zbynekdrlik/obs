@@ -17,7 +17,9 @@
 	Threads: the receiver thread owns the receiver (open / next frame / stats / close). update()
 	only stores the settings and bumps a generation counter (it runs on the graphics thread for
 	an async video source: never block there, the issue 1320 lesson); destroy() stops and joins
-	the thread, which waits at most one 100 ms poll plus one decode.
+	the thread, which waits at most one 100 ms poll plus one decode, plus the cbjxs_close join of
+	vstack's own `jxs-recv` thread (since vstack v1.9.6: one eventfd wake and at most one
+	receiver step).
 ******************************************************************************/
 
 #include <obs-module.h>
