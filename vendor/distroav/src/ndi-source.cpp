@@ -18,6 +18,7 @@
 #include "plugin-main.h"
 #include <chrono>
 #include "ndi-finder.h"
+#include "ndi-uyva.h" /* obs#159: a UYVA frame handed to OBS as I42A */
 
 #include <util/platform.h>
 #include <util/threading.h>
@@ -799,6 +800,14 @@ typedef struct ndi_source_t {
 	 * first time the receiver thread actually skips the hidden-source pause because genlock
 	 * keep-alive is active — never spammed every ~5ms loop tick. */
 	bool logged_genlock_keepalive;
+
+	/* obs#159: the Y/U/V planes of a UYVA frame split into I42A (receive thread only; freed in
+	 * destroy after the thread is joined), and the last video format logged for this source. */
+	uint8_t *uyva_scratch;
+	size_t uyva_scratch_size;
+	uint32_t logged_fourcc;
+	uint32_t logged_xres;
+	uint32_t logged_yres;
 } ndi_source_t;
 
 static obs_source_t *find_filter_by_id(obs_source_t *context, const char *id)
@@ -1512,10 +1521,11 @@ void *ndi_source_thread(void *data)
 			//
 			// Update recv_desc.latency
 			//
-			if (s->config.latency == PROP_LATENCY_NORMAL)
-				recv_desc.color_format = NDIlib_recv_color_format_UYVY_BGRA;
-			else
-				recv_desc.color_format = NDIlib_recv_color_format_fastest;
+			/* obs#159: always the sender's native format (UYVY, or UYVA with alpha). UYVY_BGRA
+			 * made the SDK convert every frame of an alpha sender to BGRA on this thread (8.3 MB
+			 * at 1080p, copied twice more by OBS); a UYVA frame now goes to OBS as I42A
+			 * (ndi-uyva.h), so the alpha stays and the conversion runs on the GPU. */
+			recv_desc.color_format = NDIlib_recv_color_format_fastest;
 			obs_log(LOG_DEBUG,
 				"'%s' ndi_source_thread: reset_ndi_receiver; Setting recv_desc.color_format=%d",
 				obs_source_name, //
@@ -2348,9 +2358,33 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 		break;
 
 	case NDIlib_FourCC_type_UYVY:
-	case NDIlib_FourCC_type_UYVA:
 		obs_video_frame->format = VIDEO_FORMAT_UYVY;
 		break;
+
+	case NDIlib_FourCC_type_UYVA: {
+		/* obs#159: packed UYVY + an alpha plane -> OBS's planar I42A (upstream mapped it to
+		 * UYVY and dropped the alpha). */
+		const uint32_t w = (uint32_t)ndi_video_frame->xres, h = (uint32_t)ndi_video_frame->yres;
+		const size_t need = cb_ndi_uyva_scratch_size(w, h);
+		if (source->uyva_scratch_size < need) {
+			bfree(source->uyva_scratch);
+			source->uyva_scratch = (uint8_t *)bmalloc(need);
+			source->uyva_scratch_size = need;
+		}
+		struct cb_ndi_i42a_planes planes;
+		if (cb_ndi_uyva_to_i42a(ndi_video_frame->p_data, (uint32_t)ndi_video_frame->line_stride_in_bytes, w,
+					h, source->uyva_scratch, &planes) != 0) {
+			obs_log(LOG_WARNING, "ndi-source '%s': UYVA frame %ux%u stride %d refused -- frame dropped (obs#159)",
+				obs_source_get_name(obs_source), w, h, ndi_video_frame->line_stride_in_bytes);
+			return;
+		}
+		obs_video_frame->format = VIDEO_FORMAT_I42A;
+		for (int i = 0; i < 4; i++) {
+			obs_video_frame->data[i] = planes.data[i];
+			obs_video_frame->linesize[i] = planes.linesize[i];
+		}
+		break;
+	}
 
 	case NDIlib_FourCC_type_I420:
 		obs_video_frame->format = VIDEO_FORMAT_I420;
@@ -2386,8 +2420,30 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 
 	obs_video_frame->width = ndi_video_frame->xres;
 	obs_video_frame->height = ndi_video_frame->yres;
-	obs_video_frame->linesize[0] = ndi_video_frame->line_stride_in_bytes;
-	obs_video_frame->data[0] = ndi_video_frame->p_data;
+	if (obs_video_frame->format != VIDEO_FORMAT_I42A) {
+		/* a packed format: one plane, the SDK's own buffer (clear the I42A planes of a
+		 * previous UYVA frame, the struct is reused) */
+		obs_video_frame->linesize[0] = ndi_video_frame->line_stride_in_bytes;
+		obs_video_frame->data[0] = ndi_video_frame->p_data;
+		for (int i = 1; i < 4; i++) {
+			obs_video_frame->data[i] = nullptr;
+			obs_video_frame->linesize[i] = 0;
+		}
+	}
+
+	/* obs#159: which format the sender arrives in (the first frame and every change) */
+	if (source->logged_fourcc != (uint32_t)ndi_video_frame->FourCC ||
+	    source->logged_xres != (uint32_t)ndi_video_frame->xres ||
+	    source->logged_yres != (uint32_t)ndi_video_frame->yres) {
+		source->logged_fourcc = (uint32_t)ndi_video_frame->FourCC;
+		source->logged_xres = (uint32_t)ndi_video_frame->xres;
+		source->logged_yres = (uint32_t)ndi_video_frame->yres;
+		const uint32_t f = source->logged_fourcc;
+		obs_log(LOG_INFO, "ndi-source '%s': video format %c%c%c%c %dx%d -> OBS %s (obs#159)",
+			obs_source_get_name(obs_source), (char)(f & 0xff), (char)((f >> 8) & 0xff),
+			(char)((f >> 16) & 0xff), (char)((f >> 24) & 0xff), ndi_video_frame->xres, ndi_video_frame->yres,
+			get_video_format_name(obs_video_frame->format));
+	}
 
 	obs_source_output_video(obs_source, obs_video_frame);
 }
@@ -2865,6 +2921,7 @@ void ndi_source_destroy(void *data)
 	// one can be holding config_mutex now — safe to destroy it.
 	pthread_mutex_destroy(&s->config_mutex);
 
+	bfree(s->uyva_scratch); /* obs#159: the receive thread is joined */
 	bfree(s);
 
 	obs_log(LOG_DEBUG, "'%s' -ndi_source_destroy(…)", obs_source_name);
