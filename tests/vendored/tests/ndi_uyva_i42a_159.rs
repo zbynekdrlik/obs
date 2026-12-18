@@ -91,6 +91,24 @@ int main(void)
 	run(16, 3, 64);
 	run(1, 2, 0);
 
+	/* I420 / NV12 in one NDI buffer: chroma right after the luma, every plane set */
+	{
+		uint8_t frame[4096];
+		struct cb_ndi_i42a_planes q;
+		memset(&q, 0xAB, sizeof q);
+		cb_ndi_yuv420_planes(frame, 40, 5, 0, &q); /* I420, odd height, padded stride */
+		CHECK(q.data[0] == frame && q.linesize[0] == 40, "I420 Y");
+		CHECK(q.data[1] == frame + 40 * 5 && q.linesize[1] == 20, "I420 U");
+		CHECK(q.data[2] == frame + 40 * 5 + 20 * 3 && q.linesize[2] == 20, "I420 V after U's (h+1)/2 rows");
+		CHECK(q.data[3] == NULL && q.linesize[3] == 0, "I420 plane 3 not cleared");
+		memset(&q, 0xAB, sizeof q);
+		cb_ndi_yuv420_planes(frame, 40, 5, 1, &q); /* NV12 */
+		CHECK(q.data[0] == frame && q.linesize[0] == 40, "NV12 Y");
+		CHECK(q.data[1] == frame + 40 * 5 && q.linesize[1] == 40, "NV12 UV");
+		CHECK(q.data[2] == NULL && q.linesize[2] == 0 && q.data[3] == NULL && q.linesize[3] == 0,
+		      "NV12 planes 2/3 not cleared");
+	}
+
 	uint8_t buf[64] = {0}, scratch[64];
 	struct cb_ndi_i42a_planes p;
 	CHECK(cb_ndi_uyva_to_i42a(NULL, 16, 4, 2, scratch, &p) == -1, "a NULL frame was accepted");
@@ -118,7 +136,14 @@ fn a_uyva_frame_splits_into_i42a_byte_for_byte() {
     fs::write(&harness, HARNESS).expect("write the harness");
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
     let out = std::process::Command::new(&cc)
-        .args(["-std=gnu11", "-Wall", "-Wextra", "-Wformat=2", "-Werror", "-O1"])
+        .args([
+            "-std=gnu11",
+            "-Wall",
+            "-Wextra",
+            "-Wformat=2",
+            "-Werror",
+            "-O1",
+        ])
         .arg("-I")
         .arg(root().join("vendor/distroav/src"))
         .arg(&harness)
@@ -165,7 +190,9 @@ fn the_receiver_takes_native_uyva_and_outputs_i42a() {
         .find("case NDIlib_FourCC_type_UYVA:")
         .expect("obs#159: the UYVA case is missing");
     let tail = &src[uyva..];
-    let end = tail.find("break;").expect("obs#159: the UYVA case has no break");
+    let end = tail
+        .find("break;")
+        .expect("obs#159: the UYVA case has no break");
     let case = &tail[..end];
     assert!(
         case.contains("VIDEO_FORMAT_I42A") && case.contains("cb_ndi_uyva_to_i42a("),
@@ -182,7 +209,9 @@ fn the_receiver_takes_native_uyva_and_outputs_i42a() {
     let def = &src[src
         .find("ERR-430 - NDI Source uses an unsupported video pixel format")
         .expect("obs#159: the unsupported-format case is missing")..];
-    let def = &def[..def.find('}').expect("obs#159: the switch end")];
+    let def = &def[..def
+        .find("auto config = &source->config;")
+        .expect("obs#159: the code after the format switch")];
     assert!(
         def.contains("return;"),
         "obs#159: an unsupported FourCC must drop the frame:\n{def}"
@@ -190,12 +219,15 @@ fn the_receiver_takes_native_uyva_and_outputs_i42a() {
     let planes = &src[src
         .find("if (obs_video_frame->format != VIDEO_FORMAT_I42A) {")
         .expect("obs#159: the non-I42A plane setup is missing")..];
-    let planes = &planes[..planes.find("obs#159: which format").expect("obs#159: the log follows")];
+    let planes = &planes[..planes
+        .find("obs#159: which format")
+        .expect("obs#159: the log follows")];
     for needle in [
-        "obs_video_frame->data[i] = nullptr;",
-        "obs_video_frame->format == VIDEO_FORMAT_I420",
-        "obs_video_frame->format == VIDEO_FORMAT_NV12",
-        "obs_video_frame->data[1] = p + (size_t)stride * h;",
+        "cb_ndi_yuv420_planes(",
+        "obs_video_frame->format == VIDEO_FORMAT_NV12, &planes);",
+        "obs_video_frame->format == VIDEO_FORMAT_I420 ||",
+        "for (int i = 0; i < 4; i++) {",
+        ": nullptr;",
     ] {
         assert!(
             planes.contains(needle),

@@ -87,3 +87,30 @@ static inline int cb_ndi_uyva_to_i42a(const uint8_t *src, uint32_t stride, uint3
 	out->linesize[3] = stride / 2;
 	return 0;
 }
+
+/*
+ * The planes of a planar 4:2:0 frame the NDI SDK hands over in one buffer (an HX sender it decoded,
+ * reachable with NDIlib_recv_color_format_fastest), laid out as the NDI header describes: the luma
+ * rows (`stride` bytes each), then right after them
+ * - I420 (nv12 = 0): U, then V, (height + 1) / 2 rows of stride / 2 bytes each;
+ * - NV12 (nv12 = 1): interleaved UV, (height + 1) / 2 rows of `stride` bytes.
+ * Every one of the four planes is set (unused ones NULL / 0): the caller's frame struct is reused.
+ */
+static inline void cb_ndi_yuv420_planes(uint8_t *p, uint32_t stride, uint32_t height, int nv12,
+					struct cb_ndi_i42a_planes *out)
+{
+	for (int i = 0; i < 4; i++) {
+		out->data[i] = NULL;
+		out->linesize[i] = 0;
+	}
+	out->data[0] = p;
+	out->linesize[0] = stride;
+	out->data[1] = p + (size_t)stride * height;
+	if (nv12) {
+		out->linesize[1] = stride;
+	} else {
+		out->linesize[1] = stride / 2;
+		out->data[2] = out->data[1] + (size_t)(stride / 2) * ((height + 1) / 2);
+		out->linesize[2] = stride / 2;
+	}
+}

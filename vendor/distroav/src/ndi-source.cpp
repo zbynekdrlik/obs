@@ -806,6 +806,7 @@ typedef struct ndi_source_t {
 	uint8_t *uyva_scratch;
 	size_t uyva_scratch_size;
 	uint32_t logged_fourcc;
+	uint32_t logged_drop_fourcc; /* the last FourCC whose frames were dropped and logged */
 	uint32_t logged_xres;
 	uint32_t logged_yres;
 } ndi_source_t;
@@ -1467,6 +1468,7 @@ void *ndi_source_thread(void *data)
 
 			s->config.reset_ndi_receiver = false;
 			s->logged_fourcc = 0; /* obs#159: a new receiver logs its format again */
+			s->logged_drop_fourcc = 0;
 
 			// If config.ndi_receiver_name changed, then so did obs_source_name
 			obs_source_name = obs_source_get_name(s->obs_source);
@@ -2378,8 +2380,12 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 		struct cb_ndi_i42a_planes planes;
 		if (cb_ndi_uyva_to_i42a(ndi_video_frame->p_data, (uint32_t)ndi_video_frame->line_stride_in_bytes, w,
 					h, source->uyva_scratch, &planes) != 0) {
-			obs_log(LOG_WARNING, "ndi-source '%s': UYVA frame %ux%u stride %d refused -- frame dropped (obs#159)",
-				obs_source_get_name(obs_source), w, h, ndi_video_frame->line_stride_in_bytes);
+			if (source->logged_drop_fourcc != (uint32_t)ndi_video_frame->FourCC) {
+				source->logged_drop_fourcc = (uint32_t)ndi_video_frame->FourCC;
+				obs_log(LOG_WARNING,
+					"ndi-source '%s': UYVA frame %ux%u stride %d refused -- frames dropped (obs#159)",
+					obs_source_get_name(obs_source), w, h, ndi_video_frame->line_stride_in_bytes);
+			}
 			return;
 		}
 		obs_video_frame->format = VIDEO_FORMAT_I42A;
@@ -2399,10 +2405,12 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 		break;
 
 	default:
-		obs_log(LOG_ERROR, "ERR-430 - NDI Source uses an unsupported video pixel format: %d.",
-			ndi_video_frame->FourCC);
-		obs_log(LOG_DEBUG, "ndi_source_thread_process_video2: warning: unsupported video pixel format: %d",
-			ndi_video_frame->FourCC);
+		/* obs#159: once per format, not once per frame */
+		if (source->logged_drop_fourcc != (uint32_t)ndi_video_frame->FourCC) {
+			source->logged_drop_fourcc = (uint32_t)ndi_video_frame->FourCC;
+			obs_log(LOG_ERROR, "ERR-430 - NDI Source uses an unsupported video pixel format: %d.",
+				ndi_video_frame->FourCC);
+		}
 		/* obs#159: drop it -- the reused frame struct still holds the previous frame's format
 		 * and planes (a UYVA frame's alpha points into an NDI buffer already freed) */
 		return;
@@ -2431,22 +2439,14 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 		 * format has one; I420 / NV12 (an HX sender the SDK decodes, now reachable with
 		 * `fastest`) carry their chroma right after the luma, as the NDI header lays them out. */
 		const uint32_t stride = (uint32_t)ndi_video_frame->line_stride_in_bytes;
-		const uint32_t h = (uint32_t)ndi_video_frame->yres;
-		uint8_t *p = ndi_video_frame->p_data;
+		struct cb_ndi_i42a_planes planes;
+		cb_ndi_yuv420_planes(ndi_video_frame->p_data, stride, (uint32_t)ndi_video_frame->yres,
+				     obs_video_frame->format == VIDEO_FORMAT_NV12, &planes);
+		const bool planar = obs_video_frame->format == VIDEO_FORMAT_I420 ||
+				    obs_video_frame->format == VIDEO_FORMAT_NV12;
 		for (int i = 0; i < 4; i++) {
-			obs_video_frame->data[i] = nullptr;
-			obs_video_frame->linesize[i] = 0;
-		}
-		obs_video_frame->data[0] = p;
-		obs_video_frame->linesize[0] = stride;
-		if (obs_video_frame->format == VIDEO_FORMAT_I420) {
-			obs_video_frame->data[1] = p + (size_t)stride * h;
-			obs_video_frame->linesize[1] = stride / 2;
-			obs_video_frame->data[2] = obs_video_frame->data[1] + (size_t)(stride / 2) * ((h + 1) / 2);
-			obs_video_frame->linesize[2] = stride / 2;
-		} else if (obs_video_frame->format == VIDEO_FORMAT_NV12) {
-			obs_video_frame->data[1] = p + (size_t)stride * h;
-			obs_video_frame->linesize[1] = stride;
+			obs_video_frame->data[i] = (i == 0 || planar) ? planes.data[i] : nullptr;
+			obs_video_frame->linesize[i] = (i == 0 || planar) ? planes.linesize[i] : 0;
 		}
 	}
 
@@ -2455,6 +2455,7 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 	    source->logged_xres != (uint32_t)ndi_video_frame->xres ||
 	    source->logged_yres != (uint32_t)ndi_video_frame->yres) {
 		source->logged_fourcc = (uint32_t)ndi_video_frame->FourCC;
+		source->logged_drop_fourcc = 0;
 		source->logged_xres = (uint32_t)ndi_video_frame->xres;
 		source->logged_yres = (uint32_t)ndi_video_frame->yres;
 		const uint32_t f = source->logged_fourcc;
