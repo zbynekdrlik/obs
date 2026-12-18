@@ -226,8 +226,8 @@ fn the_receiver_takes_native_uyva_and_outputs_i42a() {
         "cb_ndi_yuv420_planes(",
         "obs_video_frame->format == VIDEO_FORMAT_NV12, &planes);",
         "obs_video_frame->format == VIDEO_FORMAT_I420 ||",
-        "for (int i = 0; i < 4; i++) {",
-        ": nullptr;",
+        "obs_video_frame->data[i] = (i == 0 || planar) ? planes.data[i] : nullptr;",
+        "obs_video_frame->linesize[i] = (i == 0 || planar) ? planes.linesize[i] : 0;",
     ] {
         assert!(
             planes.contains(needle),

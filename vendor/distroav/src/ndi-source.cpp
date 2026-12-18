@@ -2450,12 +2450,13 @@ void ndi_source_thread_process_video2(ndi_source_t *source, NDIlib_video_frame_v
 		}
 	}
 
+	source->logged_drop_fourcc = 0; /* obs#159: an accepted frame re-arms the drop log */
+
 	/* obs#159: which format the sender arrives in (the first frame and every change) */
 	if (source->logged_fourcc != (uint32_t)ndi_video_frame->FourCC ||
 	    source->logged_xres != (uint32_t)ndi_video_frame->xres ||
 	    source->logged_yres != (uint32_t)ndi_video_frame->yres) {
 		source->logged_fourcc = (uint32_t)ndi_video_frame->FourCC;
-		source->logged_drop_fourcc = 0;
 		source->logged_xres = (uint32_t)ndi_video_frame->xres;
 		source->logged_yres = (uint32_t)ndi_video_frame->yres;
 		const uint32_t f = source->logged_fourcc;
