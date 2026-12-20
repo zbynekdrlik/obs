@@ -1155,8 +1155,9 @@ static uint64_t genlock_wall_ns(void)
 #endif
 }
 
-/* Map the next absolute wall-clock frame boundary onto the monotonic
- * timebase os_sleepto_ns() uses, slew-clamped against the stock deadline.
+/* Map the wall-clock frame boundary nearest the due tick (the next one after now while a wall-step
+ * re-grid is pending) onto the monotonic timebase os_sleepto_ns() uses, slew-clamped against the
+ * stock deadline.
  * camera-box #1355: the boundary is the ONE per-second grid the senders stamp on
  * (obs-genlock-grid.h, the same helper the ts-align deadline floors with), not the grid
  * counted from 1970 that lost 10 ns per second against the stamps. */

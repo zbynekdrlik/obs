@@ -169,6 +169,15 @@ int main(void)
 		if (off_grid() > 100 || slot() != s0 + sizeof late / sizeof late[0])
 			FAIL(50, "step %lld ms, then late: a slot was crossed", (long long)steps[i]);
 	}
+	/* 6. a step during a tick whose work runs past the nearest new grid point: the pending re-grid takes
+	 * the next point after now, so it is still one tick */
+	start(0);
+	for (int k = 0; k < 5; k++)
+		loop(10 * MS);
+	wall_off += 13 * (int64_t)MS;
+	loop(32 * MS);
+	if (!slept || off_grid() > 100)
+		FAIL(60, "step in a long tick: %.2f ms off after one tick", (double)off_grid() / 1e6);
 	return 0;
 }
 "#;
