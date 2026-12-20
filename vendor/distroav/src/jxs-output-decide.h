@@ -113,8 +113,9 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
 
 /* The resend and pace counters are not in cbjxs_send_stats (v0.1.25): only the sender's own status
  * line carries them, `... resend_requests=N resent=N resend_missed=N resend_capped=N resend_fails=N
- * pace_credit_sends=N pace_restarts=N pace_late_us_max=N pace_train_bytes_max=N (issue 1387)`
- * (`-` each while off). The output drops that line (cb_jxs_out_forward_line) and logs its own, so the
+ * pace_credit_sends=N pace_restarts=N pace_late_us_max=N pace_train_bytes_max=N datagram=N jumbo=on
+ * jumbo_ups=N jumbo_downs=N jumbo_down=- probes=N/N rx_slices_lost=N rx_bpp_cap=N rx_late=N
+ * encode_load=N (issue 1387)` (the resend and pace words read `-` while off). The output drops that line (cb_jxs_out_forward_line) and logs its own, so the
  * forwarder keeps the sender's words for it: from `resend_requests=` up to the ` (issue` tail (or the
  * line's end), so a sender-only word vstack adds after resend_fails rides along too (obs#140: the
  * pace words, vstack#37). False (out untouched) for a line without a whole resend_* run up to a
