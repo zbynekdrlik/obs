@@ -386,18 +386,26 @@ fn the_device_threads_run_at_its_thread_nice() {
     let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut())
         .expect("the device starts");
     running(&d);
+    // `dstack-rx` starts on dlink's device thread and the feeder sets its own nice after `start`
+    // returns, so `running` does not wait for them: wait for each, at most 10 s.
+    let until = Instant::now() + Duration::from_secs(10);
     for name in [
         "dlink-kept",
         "dstack-engine",
         "dstack-rx",
         "dante-input-obs",
     ] {
-        let nices = nice_of(name, &old);
-        assert!(!nices.is_empty(), "no thread named {name}");
-        assert!(
-            nices.iter().all(|&n| n == 3),
-            "{name}: nice {nices:?}, not 3"
-        );
+        loop {
+            let nices = nice_of(name, &old);
+            if !nices.is_empty() && nices.iter().all(|&n| n == 3) {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "{name}: nice {nices:?} after 10 s, not 3"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     let status = nice_of("dante-input-sta", &old);
     assert!(
