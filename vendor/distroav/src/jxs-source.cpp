@@ -27,6 +27,7 @@
 #include <util/threading.h>
 
 #include <atomic>
+#include <cerrno>
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
@@ -36,6 +37,7 @@
 #include <vector>
 
 #include <dlfcn.h>
+#include <sys/resource.h>
 
 #include "plugin-support.h"
 #include "camera_box_jxs.h"
@@ -51,6 +53,7 @@
 #define PROP_JXS_DECODER_CORES "jxs_decoder_cores"
 /* obs#120 (vstack#38, ABI 7): the hold for the sender's resends, ms (0 = off) */
 #define PROP_JXS_HOLD_MS "jxs_hold_ms"
+#define PROP_JXS_NICE "jxs_nice" /* obs#164: the source thread's nice; 0 = unchanged */
 #define PROP_JXS_SENDER "jxs_sender" /* obs#134: the one IPv4 sender taken; "" = anyone */
 /* issue 1387 (owner 1.11.2026): the "Kamera" list, which camera this input shows (a view of the
  * jxs_port + jxs_camera pair, which is all the receiver reads) */
@@ -116,6 +119,7 @@ struct jxs_source {
 	std::atomic<uint64_t> config_gen{0};
 	/* obs#134 (vstack#47): the jxs_sender setting, under config_mutex; "" = anyone */
 	char sender[CB_JXS_SENDER_MAX] = "";
+	std::atomic<int> nice{CB_JXS_NICE_DEFAULT}; /* obs#164: the jxs_nice setting */
 };
 
 
@@ -174,6 +178,20 @@ static void jxs_output_frame(jxs_source *s, const cbjxs_frame &f)
 	video_format_get_parameters_for_format(VIDEO_CS_709, VIDEO_RANGE_PARTIAL, format,
 					       frame.color_matrix, frame.color_range_min, frame.color_range_max);
 	obs_source_output_video(s->source, &frame);
+}
+
+/* obs#164 (vstack#97): the calling thread's nice (on Linux it is per thread). Set before cbjxs_open:
+ * the library's jxs-recv and decoder (jxd-*) threads start from this thread and inherit it. A
+ * refusal (no RLIMIT_NICE) is named and the source runs on with the nice it has. */
+static void jxs_apply_nice(jxs_source *s, int nice)
+{
+	if (setpriority(PRIO_PROCESS, 0, nice) == 0) {
+		obs_log(LOG_INFO, "jxs-source '%s': receive and decoder threads at nice %d (obs#164)",
+			obs_source_get_name(s->source), nice);
+		return;
+	}
+	obs_log(LOG_WARNING, "jxs-source '%s': nice %d refused: %s -- the threads keep their nice (obs#164)",
+		obs_source_get_name(s->source), nice, strerror(errno));
 }
 
 /* obs#100 (vstack#30, ABI 6): right after cbjxs_open, put this source's decoder threads (jxd-*) on its
@@ -344,6 +362,7 @@ static void jxs_thread(jxs_source *s)
 	cb_jxs_config open_cfg = {};
 	char open_sender[CB_JXS_SENDER_MAX] = "";    /* obs#134: the setting last handed to the receiver */
 	char applied_sender[CB_JXS_SENDER_MAX] = ""; /* obs#134: the last sender the library accepted */
+	int applied_nice = 0; /* obs#164: the jxs_nice last set; 0 = unchanged, no call */
 	cbjxs_stats prev = {};
 	cbjxs_hold_stats hold_prev = {};
 	uint64_t last_status_ns = 0;
@@ -372,6 +391,16 @@ static void jxs_thread(jxs_source *s)
 		uint64_t gen = 0;
 		char sender[CB_JXS_SENDER_MAX];
 		const cb_jxs_config cfg = jxs_read_config(s, &gen, sender);
+		const int nice = s->nice.load();
+		if (nice != applied_nice) {
+			/* obs#164: the library's running threads keep their nice, so a change reopens */
+			if (rx) {
+				cbjxs_close(rx);
+				rx = nullptr;
+			}
+			jxs_apply_nice(s, nice);
+			applied_nice = nice;
+		}
 		if (rx && gen != open_gen && cb_jxs_reopen_needed(open_cfg, cfg)) {
 			obs_log(LOG_INFO, "jxs-source '%s': settings changed -- reopening the receiver (issue 1387)",
 				obs_source_get_name(s->source));
@@ -608,6 +637,7 @@ static void jxs_source_getdefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, PROP_JXS_MAX_BPP, 0);
 	obs_data_set_default_string(settings, PROP_JXS_DECODER_CORES, "");
 	obs_data_set_default_int(settings, PROP_JXS_HOLD_MS, 0);
+	obs_data_set_default_int(settings, PROP_JXS_NICE, CB_JXS_NICE_DEFAULT);
 	obs_data_set_default_string(settings, PROP_JXS_SENDER, "");
 	obs_data_set_default_bool(settings, PROP_GENLOCK_FIFO, true);
 	obs_data_set_default_int(settings, PROP_GENLOCK_LATENCY_MS_SRC, CB_JXS_LATENCY_MS_MIN);
@@ -633,6 +663,8 @@ static obs_properties_t *jxs_source_getproperties(void *data)
 				OBS_TEXT_DEFAULT);
 	obs_properties_add_int(props, PROP_JXS_HOLD_MS, "Resend hold, ms (the sender's resend_hold_ms; 0 = off)", 0,
 			       CB_JXS_HOLD_MS_MAX, 1);
+	obs_properties_add_int(props, PROP_JXS_NICE, "Receive and decoder threads' nice (0 = unchanged)", CB_JXS_NICE_MIN,
+			       CB_JXS_NICE_MAX, 1);
 	obs_properties_add_text(props, PROP_JXS_SENDER, "Sender (IPv4, e.g. 10.77.9.21; empty = any)",
 				OBS_TEXT_DEFAULT);
 	obs_properties_add_bool(props, PROP_BURN, "Measurement burn (test only)");
@@ -663,6 +695,7 @@ static void jxs_source_update(void *data, obs_data_t *settings)
 			"jxs-source '%s': sender \"%s\" is longer than %zu characters -- refused, the previous sender stays (obs#134)",
 			obs_source_get_name(s->source), obs_data_get_string(settings, PROP_JXS_SENDER),
 			sizeof sender - 1);
+	s->nice = cb_jxs_nice(obs_data_get_int(settings, PROP_JXS_NICE));
 	{
 		std::lock_guard<std::mutex> lock(s->config_mutex);
 		s->config = cfg;
