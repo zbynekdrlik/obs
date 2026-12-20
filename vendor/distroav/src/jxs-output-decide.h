@@ -113,17 +113,21 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
 
 /* The resend and pace counters are not in cbjxs_send_stats (v0.1.25): only the sender's own status
  * line carries them, `... resend_requests=N resent=N resend_missed=N resend_capped=N resend_fails=N
- * pace_credit_sends=N pace_restarts=N pace_late_us_max=N pace_train_bytes_max=N (issue 1387)`
- * (`-` each while off). The output drops that line (cb_jxs_out_forward_line) and logs its own, so the
+ * pace_credit_sends=N pace_restarts=N pace_late_us_max=N pace_train_bytes_max=N datagram=N jumbo=on
+ * jumbo_ups=N jumbo_downs=N jumbo_down=- probes=N/N rx_slices_lost=N rx_bpp_cap=N rx_late=N
+ * encode_load=N (issue 1387)` (the resend and pace words read `-` while off). The output drops that line (cb_jxs_out_forward_line) and logs its own, so the
  * forwarder keeps the sender's words for it: from `resend_requests=` up to the ` (issue` tail (or the
  * line's end), so a sender-only word vstack adds after resend_fails rides along too (obs#140: the
  * pace words, vstack#37). False (out untouched) for a line without a whole resend_* run up to a
  * non-empty resend_fails value, a ` (issue` inside that run, or an out too small to hold the words
- * whole (the nine words at their largest values take ~300 bytes of the 512). */
+ * whole (v1.9.19's 19 words, up to encode_load, take 431 bytes of the 512 with every counter at the
+ * u32 maximum). */
 #define CB_JXS_OUT_RESEND_WORDS_LEN 512
 #define CB_JXS_OUT_RESEND_WORDS_NONE                                              \
 	"resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-" \
-	" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-"
+	" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-" \
+	" datagram=- jumbo=- jumbo_ups=- jumbo_downs=- jumbo_down=- probes=-"           \
+	" rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=-"
 
 static inline bool cb_jxs_out_resend_words(const char *line, char *out, size_t len)
 {

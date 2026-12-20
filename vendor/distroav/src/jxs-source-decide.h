@@ -86,6 +86,18 @@ static inline uint32_t cb_jxs_hold_ms(long long v)
 	return v > CB_JXS_HOLD_MS_MAX ? CB_JXS_HOLD_MS_MAX : (uint32_t)v;
 }
 
+/* obs#164: the jxs_nice setting, the nice of a source's receive and decoder threads, clamped to the
+ * kernel's range; 0 = unchanged. -5 is jxs-send's, and the lowest a box's RLIMIT_NICE (25) allows. */
+#define CB_JXS_NICE_DEFAULT (-5)
+#define CB_JXS_NICE_MIN (-20)
+#define CB_JXS_NICE_MAX 19
+static inline int cb_jxs_nice(long long v)
+{
+	if (v < CB_JXS_NICE_MIN)
+		return CB_JXS_NICE_MIN;
+	return v > CB_JXS_NICE_MAX ? CB_JXS_NICE_MAX : (int)v;
+}
+
 /* obs#134 (vstack#47, ABI 8): the jxs_sender setting, the one IPv4 address a source takes datagrams
  * from; "" = anyone. Blanks around it are trimmed; the library judges the address itself
  * (cbjxs_set_sender). A value longer than the field holds is refused, never cut: the field is left
