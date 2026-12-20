@@ -128,6 +128,39 @@ impl MixProbe {
 
 static LOG: OnceLock<LogCb> = OnceLock::new();
 
+/// obs#163: sets the calling thread's nice to `nice` (Linux: nice is per thread, and every thread
+/// it starts afterwards inherits it) and logs the outcome for `whose` threads. 0 leaves the thread
+/// as it is. A refusal (RLIMIT_NICE) is a warning: the threads run on at the nice they have.
+fn take_nice(nice: i32, whose: &str) {
+    if nice == 0 {
+        log(
+            LOG_INFO,
+            &format!(
+                "dante-input threads: {whose} keep the nice they start with (thread_nice = 0, obs#163)"
+            ),
+        );
+        return;
+    }
+    // SAFETY: plain syscalls on the calling thread (who 0), no pointers.
+    let set = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) };
+    if set == 0 {
+        log(
+            LOG_INFO,
+            &format!("dante-input threads: {whose} at nice {nice} (thread_nice, obs#163)"),
+        );
+    } else {
+        let err = std::io::Error::last_os_error();
+        // SAFETY: as above.
+        let now = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        log(
+            LOG_WARNING,
+            &format!(
+                "dante-input threads: nice {nice} refused for {whose}: {err} -- they run at nice {now} (obs#163)"
+            ),
+        );
+    }
+}
+
 /// Logs `msg` through the C callback (stderr before one is set).
 pub fn log(level: c_int, msg: &str) {
     let line = CString::new(msg.replace('\0', " ")).unwrap_or_default();
@@ -823,7 +856,8 @@ impl Feeder {
 
 /// The feeder thread: drains each time the pump wakes it after a block (obs#96), and at least every
 /// [`FEED_EVERY`], until stopped or the gate closes.
-fn feed_loop(mut feeder: Feeder, stop: &AtomicBool) {
+fn feed_loop(mut feeder: Feeder, stop: &AtomicBool, nice: i32) {
+    take_nice(nice, "the feeder dante-input-obs");
     let _ = feeder.feed.feeder_thread.set(std::thread::current());
     while !stop.load(Ordering::Acquire) {
         if feeder.drain().is_none() {
@@ -983,7 +1017,18 @@ impl DanteInput {
         let tray_feed = Arc::clone(&feed);
         let tray = Arc::new(Mutex::new(tray::Tray::new(rate, Instant::now())));
         let mut started = 0u64;
+        // obs#163: the keeper calls `start` on its own thread, dlink-kept; the device's threads
+        // (the pump, RX, TX, PTP) start on it and inherit its nice. Once, before the first start.
+        let thread_nice = cfg.thread_nice();
+        let mut niced = false;
         let start = move |place: &Place| -> Result<Link, HostError> {
+            if !niced {
+                niced = true;
+                take_nice(
+                    thread_nice,
+                    "dlink-kept and the device threads dlink starts on it (pump, RX, TX, PTP)",
+                );
+            }
             let map = Map {
                 rx: (0..n).collect(),
                 tx: (0..n_tx).collect(),
@@ -1057,7 +1102,7 @@ impl DanteInput {
         }
         let fed = std::thread::Builder::new()
             .name("dante-input-obs".into())
-            .spawn(move || feed_loop(feeder, &feed_stop));
+            .spawn(move || feed_loop(feeder, &feed_stop, thread_nice));
         match fed {
             Ok(t) => d.feeder = Some(t),
             Err(e) => {
