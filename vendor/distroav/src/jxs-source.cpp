@@ -402,8 +402,10 @@ static void jxs_thread(jxs_source *s)
 			nice = start_nice;
 		if (nice != asked_nice) {
 			asked_nice = nice;
-			/* obs#164: the library's running threads keep their nice, so a taken change reopens */
-			if (jxs_apply_nice(s, nice) && rx) {
+			/* obs#164: the library's running threads keep their nice, so a real change reopens (not a
+			 * refused one, nor one back to the nice this thread still has) */
+			const int had_nice = getpriority(PRIO_PROCESS, 0);
+			if (jxs_apply_nice(s, nice) && rx && nice != had_nice) {
 				cbjxs_close(rx);
 				rx = nullptr;
 			}

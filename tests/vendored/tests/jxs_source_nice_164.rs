@@ -52,7 +52,7 @@ fn the_nice_is_set_before_the_open_and_a_change_reopens() {
     assert!(
         branch.contains("asked_nice = nice;")
             && branch
-                .contains("if (jxs_apply_nice(s, nice) && rx) { cbjxs_close(rx); rx = nullptr; }"),
+                .contains("const int had_nice = getpriority(PRIO_PROCESS, 0); if (jxs_apply_nice(s, nice) && rx && nice != had_nice) { cbjxs_close(rx); rx = nullptr; }"),
         "obs#164: a change is asked for once, and only a taken one closes the receiver: {branch}"
     );
     assert!(
