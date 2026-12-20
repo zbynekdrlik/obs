@@ -94,7 +94,8 @@ int main()
 	jxs_output_forward_log(CBJXS_SEND_LOG_INFO,
 		"jxs send: fps=30.0 bpp=6 auto=on frames=150 slot_fills=0 probe_us_avg/max=4.0/5.0"
 		" resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4"
-		" pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850 pace_train_bytes_max=65536 (issue 1387)");
+		" pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850 pace_train_bytes_max=65536"
+		" datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 (issue 1387)");
 	jxs_output_log_status(&o, st);
 	/* a line without the words (an older sender) keeps the last ones */
 	jxs_output_forward_log(CBJXS_SEND_LOG_INFO, "jxs send: fps=30.0 bpp=6 (issue 1387)");
@@ -171,10 +172,12 @@ fn the_window_line_ends_with_the_sender_s_resend_words() {
         lines[1],
         "jxs-output: jxs send: link ON to 10.77.9.204:7100"
     );
-    // obs#140: the pace words ride along (vstack#37 reads pace_credit_sends on strih)
+    // obs#140: the pace words ride along (vstack#37 reads pace_credit_sends on strih); obs#164: so
+    // does everything after them, up to vstack v1.9.19's encode_load
     let words = " resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4 \
                  pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850 pace_train_bytes_max=65536 \
-                 (issue 1387)";
+                 datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 \
+                 rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 (issue 1387)";
     assert!(
         lines[2].ends_with(words)
             && lines[2].starts_with("jxs-output 'camera-box JPEG XS program': fps=30.00 "),
