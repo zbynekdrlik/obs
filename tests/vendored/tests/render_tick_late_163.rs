@@ -221,7 +221,7 @@ const NICE_HARNESS: &str = r#"
 #define LOG_WARNING 200
 #define LOG_INFO 300
 static int warnings, infos;
-#define blog(level, ...) ((level) == LOG_WARNING ? warnings++ : infos++, printf(__VA_ARGS__), printf("\n"))
+#define blog(level, ...) ((void)((level) == LOG_WARNING ? warnings++ : infos++), printf(__VA_ARGS__), printf("\n"))
 
 /* the test may not go below nice 0: record the call, and the policy the thread had at it */
 static int asked = 100, policy_at_call, refuse_nice, refuse_policy, calls;
