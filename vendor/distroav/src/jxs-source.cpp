@@ -119,17 +119,20 @@ struct jxs_source {
 	std::atomic<uint64_t> config_gen{0};
 	/* obs#134 (vstack#47): the jxs_sender setting, under config_mutex; "" = anyone */
 	char sender[CB_JXS_SENDER_MAX] = "";
-	std::atomic<int> nice{CB_JXS_NICE_DEFAULT}; /* obs#164: the jxs_nice setting */
+	int nice = CB_JXS_NICE_DEFAULT; /* obs#164: the jxs_nice setting, under config_mutex */
 };
 
 
-/* sender (CB_JXS_SENDER_MAX bytes, may be NULL): the jxs_sender setting, read under the same lock */
-static cb_jxs_config jxs_read_config(jxs_source *s, uint64_t *gen, char *sender = nullptr)
+/* sender (CB_JXS_SENDER_MAX bytes) and nice, both may be NULL: the jxs_sender and jxs_nice settings,
+ * read under the same lock */
+static cb_jxs_config jxs_read_config(jxs_source *s, uint64_t *gen, char *sender = nullptr, int *nice = nullptr)
 {
 	std::lock_guard<std::mutex> lock(s->config_mutex);
 	*gen = s->config_gen.load();
 	if (sender)
 		memcpy(sender, s->sender, CB_JXS_SENDER_MAX);
+	if (nice)
+		*nice = s->nice;
 	return s->config;
 }
 
@@ -182,16 +185,17 @@ static void jxs_output_frame(jxs_source *s, const cbjxs_frame &f)
 
 /* obs#164 (vstack#97): the calling thread's nice (on Linux it is per thread). Set before cbjxs_open:
  * the library's jxs-recv and decoder (jxd-*) threads start from this thread and inherit it. A
- * refusal (no RLIMIT_NICE) is named and the source runs on with the nice it has. */
-static void jxs_apply_nice(jxs_source *s, int nice)
+ * refusal (no RLIMIT_NICE) is named, returns false, and the source runs on with the nice it has. */
+static bool jxs_apply_nice(jxs_source *s, int nice)
 {
 	if (setpriority(PRIO_PROCESS, 0, nice) == 0) {
 		obs_log(LOG_INFO, "jxs-source '%s': receive and decoder threads at nice %d (obs#164)",
 			obs_source_get_name(s->source), nice);
-		return;
+		return true;
 	}
 	obs_log(LOG_WARNING, "jxs-source '%s': nice %d refused: %s -- the threads keep their nice (obs#164)",
 		obs_source_get_name(s->source), nice, strerror(errno));
+	return false;
 }
 
 /* obs#100 (vstack#30, ABI 6): right after cbjxs_open, put this source's decoder threads (jxd-*) on its
@@ -362,7 +366,9 @@ static void jxs_thread(jxs_source *s)
 	cb_jxs_config open_cfg = {};
 	char open_sender[CB_JXS_SENDER_MAX] = "";    /* obs#134: the setting last handed to the receiver */
 	char applied_sender[CB_JXS_SENDER_MAX] = ""; /* obs#134: the last sender the library accepted */
-	int applied_nice = 0; /* obs#164: the jxs_nice last set; 0 = unchanged, no call */
+	/* obs#164: jxs_nice 0 = the nice this thread started with; asked_nice = the last one asked for */
+	const int start_nice = getpriority(PRIO_PROCESS, 0);
+	int asked_nice = start_nice;
 	cbjxs_stats prev = {};
 	cbjxs_hold_stats hold_prev = {};
 	uint64_t last_status_ns = 0;
@@ -390,16 +396,17 @@ static void jxs_thread(jxs_source *s)
 	while (s->running.load()) {
 		uint64_t gen = 0;
 		char sender[CB_JXS_SENDER_MAX];
-		const cb_jxs_config cfg = jxs_read_config(s, &gen, sender);
-		const int nice = s->nice.load();
-		if (nice != applied_nice) {
-			/* obs#164: the library's running threads keep their nice, so a change reopens */
-			if (rx) {
+		int nice = 0;
+		const cb_jxs_config cfg = jxs_read_config(s, &gen, sender, &nice);
+		if (nice == 0)
+			nice = start_nice;
+		if (nice != asked_nice) {
+			asked_nice = nice;
+			/* obs#164: the library's running threads keep their nice, so a taken change reopens */
+			if (jxs_apply_nice(s, nice) && rx) {
 				cbjxs_close(rx);
 				rx = nullptr;
 			}
-			jxs_apply_nice(s, nice);
-			applied_nice = nice;
 		}
 		if (rx && gen != open_gen && cb_jxs_reopen_needed(open_cfg, cfg)) {
 			obs_log(LOG_INFO, "jxs-source '%s': settings changed -- reopening the receiver (issue 1387)",
@@ -695,10 +702,10 @@ static void jxs_source_update(void *data, obs_data_t *settings)
 			"jxs-source '%s': sender \"%s\" is longer than %zu characters -- refused, the previous sender stays (obs#134)",
 			obs_source_get_name(s->source), obs_data_get_string(settings, PROP_JXS_SENDER),
 			sizeof sender - 1);
-	s->nice = cb_jxs_nice(obs_data_get_int(settings, PROP_JXS_NICE));
 	{
 		std::lock_guard<std::mutex> lock(s->config_mutex);
 		s->config = cfg;
+		s->nice = cb_jxs_nice(obs_data_get_int(settings, PROP_JXS_NICE));
 		if (sender_ok)
 			memcpy(s->sender, sender, sizeof sender);
 		s->config_gen++;

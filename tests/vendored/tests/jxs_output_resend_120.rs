@@ -94,7 +94,7 @@ int main()
 	jxs_output_forward_log(CBJXS_SEND_LOG_INFO,
 		"jxs send: fps=30.0 bpp=6 auto=on frames=150 slot_fills=0 probe_us_avg/max=4.0/5.0"
 		" resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4"
-		" pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850 pace_train_bytes_max=65536"
+		" pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850.0 pace_train_bytes_max=65536"
 		" datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 (issue 1387)");
 	jxs_output_log_status(&o, st);
 	/* a line without the words (an older sender) keeps the last ones */
@@ -103,6 +103,16 @@ int main()
 	return 0;
 }
 "#;
+
+/// obs#164: the pinned sender still ends its line with the encoder's load, after the resend words.
+#[test]
+fn the_pinned_sender_line_ends_with_encode_load() {
+    let link = vstack::read("jxs/link/src/jxs_link.rs");
+    assert!(
+        link.contains("rx_late={} encode_load={:.2} (issue 1387)\""),
+        "obs#164: the pinned vstack's status line no longer ends with encode_load="
+    );
+}
 
 #[test]
 fn the_window_line_ends_with_the_sender_s_resend_words() {
@@ -163,7 +173,9 @@ fn the_window_line_ends_with_the_sender_s_resend_words() {
     assert!(
         lines[0].ends_with(
             " fec_repaired=0 resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=- \
-             pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=- (issue 1387)"
+             pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=- \
+             datagram=- jumbo=- jumbo_ups=- jumbo_downs=- jumbo_down=- probes=- \
+             rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=- (issue 1387)"
         ),
         "obs#120: before the sender's first line the words read `-`: {}",
         lines[0]
@@ -175,7 +187,7 @@ fn the_window_line_ends_with_the_sender_s_resend_words() {
     // obs#140: the pace words ride along (vstack#37 reads pace_credit_sends on strih); obs#164: so
     // does everything after them, up to vstack v1.9.19's encode_load
     let words = " resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4 \
-                 pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850 pace_train_bytes_max=65536 \
+                 pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850.0 pace_train_bytes_max=65536 \
                  datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 \
                  rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 (issue 1387)";
     assert!(

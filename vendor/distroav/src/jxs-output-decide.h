@@ -119,11 +119,14 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
  * line's end), so a sender-only word vstack adds after resend_fails rides along too (obs#140: the
  * pace words, vstack#37). False (out untouched) for a line without a whole resend_* run up to a
  * non-empty resend_fails value, a ` (issue` inside that run, or an out too small to hold the words
- * whole (the nine words at their largest values take ~300 bytes of the 512). */
+ * whole (v1.9.19's 19 words, up to encode_load, take 431 bytes of the 512 with every counter at the
+ * u32 maximum). */
 #define CB_JXS_OUT_RESEND_WORDS_LEN 512
 #define CB_JXS_OUT_RESEND_WORDS_NONE                                              \
 	"resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-" \
-	" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-"
+	" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-" \
+	" datagram=- jumbo=- jumbo_ups=- jumbo_downs=- jumbo_down=- probes=-"           \
+	" rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=-"
 
 static inline bool cb_jxs_out_resend_words(const char *line, char *out, size_t len)
 {

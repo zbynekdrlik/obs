@@ -36,10 +36,10 @@ fn the_nice_is_set_before_the_open_and_a_change_reopens() {
     let src = source();
     let body = squash(function(&src, "static void jxs_thread("));
     let change = body
-        .find("if (nice != applied_nice) {")
+        .find("if (nice == 0) nice = start_nice; if (nice != asked_nice) {")
         .expect("obs#164: jxs_thread does not follow jxs_nice");
     let apply = body
-        .find("jxs_apply_nice(s, nice);")
+        .find("jxs_apply_nice(s, nice)")
         .expect("obs#164: jxs_thread never sets its nice");
     let open = body
         .find("rx = cbjxs_open(")
@@ -50,21 +50,26 @@ fn the_nice_is_set_before_the_open_and_a_change_reopens() {
     );
     let branch = &body[change..open];
     assert!(
-        branch.contains(
-            "cbjxs_close(rx); rx = nullptr; } jxs_apply_nice(s, nice); applied_nice = nice; }"
-        ),
-        "obs#164: a changed nice must close the open receiver, then be set once: {branch}"
+        branch.contains("asked_nice = nice;")
+            && branch
+                .contains("if (jxs_apply_nice(s, nice) && rx) { cbjxs_close(rx); rx = nullptr; }"),
+        "obs#164: a change is asked for once, and only a taken one closes the receiver: {branch}"
     );
     assert!(
-        body.contains("int applied_nice = 0;"),
-        "obs#164: 0 = unchanged, no call at the start"
+        body.contains(
+            "const int start_nice = getpriority(PRIO_PROCESS, 0); int asked_nice = start_nice;"
+        ) && body.contains(
+            "int nice = 0; const cb_jxs_config cfg = jxs_read_config(s, &gen, sender, &nice);"
+        ),
+        "obs#164: the setting is read every loop, and 0 = the nice the thread started with"
     );
     let flat = squash(&src);
     for needle in [
         "#define PROP_JXS_NICE \"jxs_nice\"",
         "obs_data_set_default_int(settings, PROP_JXS_NICE, CB_JXS_NICE_DEFAULT);",
         "obs_properties_add_int(props, PROP_JXS_NICE,",
-        "s->nice = cb_jxs_nice(obs_data_get_int(settings, PROP_JXS_NICE));",
+        "if (nice) *nice = s->nice;",
+        "s->config = cfg; s->nice = cb_jxs_nice(obs_data_get_int(settings, PROP_JXS_NICE));",
     ] {
         assert!(flat.contains(needle), "{SOURCE}: obs#164 lost `{needle}`");
     }
@@ -112,18 +117,19 @@ int main()
 	const int want = before + 5; /* raising the nice needs no right */
 	jxs_source s = {nullptr};
 	int own = -100, child = -100;
+	bool taken = false;
 	std::thread([&] {
-		jxs_apply_nice(&s, want);
+		taken = jxs_apply_nice(&s, want);
 		own = getpriority(PRIO_PROCESS, 0);
 		std::thread([&] { child = getpriority(PRIO_PROCESS, 0); }).join();
 	}).join();
-	if (own != want) return 20;
+	if (!taken || own != want) return 20;
 	if (child != want) return 21; /* the library's threads inherit it */
 	if (getpriority(PRIO_PROCESS, 0) != before) return 22; /* only that thread */
 	if (infos != 1 || warnings != 0) return 23;
 
 	refuse = true;
-	jxs_apply_nice(&s, -5);
+	if (jxs_apply_nice(&s, -5)) return 31;
 	if (infos != 1 || warnings != 1) return 30;
 	return 0;
 }
@@ -132,7 +138,7 @@ int main()
 #[test]
 fn the_thread_and_its_children_take_the_nice_and_a_refusal_is_a_warning() {
     let src = source();
-    let apply = function(&src, "static void jxs_apply_nice(");
+    let apply = function(&src, "static bool jxs_apply_nice(");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("jxs_source_nice_164_{}", std::process::id()));
     fs::create_dir_all(&dir).expect("create the scratch dir");
