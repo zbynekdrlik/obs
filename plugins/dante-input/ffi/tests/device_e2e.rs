@@ -322,10 +322,23 @@ fn on_a_free_clock_the_tx_pull_stays_idle() {
     d.stop();
 }
 
-/// The nice of each of this process's threads named `name` (`/proc/self/task/*/stat`, field 19).
-fn nice_of(name: &str) -> Vec<i64> {
+/// This process's thread ids (`/proc/self/task`).
+fn tids() -> std::collections::HashSet<std::ffi::OsString> {
+    std::fs::read_dir("/proc/self/task")
+        .unwrap()
+        .flatten()
+        .map(|t| t.file_name())
+        .collect()
+}
+
+/// The nice of each of this process's threads named `name` (`/proc/self/task/*/stat`, field 19)
+/// that is not in `old`: a device another test left running keeps its own threads.
+fn nice_of(name: &str, old: &std::collections::HashSet<std::ffi::OsString>) -> Vec<i64> {
     let mut nices = Vec::new();
     for task in std::fs::read_dir("/proc/self/task").unwrap().flatten() {
+        if old.contains(&task.file_name()) {
+            continue;
+        }
         let Ok(comm) = std::fs::read_to_string(task.path().join("comm")) else {
             continue;
         };
@@ -369,6 +382,7 @@ fn the_device_threads_run_at_its_thread_nice() {
     )
     .unwrap();
     let before = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    let old = tids();
     let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut())
         .expect("the device starts");
     running(&d);
@@ -378,14 +392,14 @@ fn the_device_threads_run_at_its_thread_nice() {
         "dstack-rx",
         "dante-input-obs",
     ] {
-        let nices = nice_of(name);
+        let nices = nice_of(name, &old);
         assert!(!nices.is_empty(), "no thread named {name}");
         assert!(
             nices.iter().all(|&n| n == 3),
             "{name}: nice {nices:?}, not 3"
         );
     }
-    let status = nice_of("dante-input-sta");
+    let status = nice_of("dante-input-sta", &old);
     assert!(
         !status.is_empty() && status.iter().all(|&n| n == i64::from(before)),
         "the status thread keeps the starter's nice {before}: {status:?}"
