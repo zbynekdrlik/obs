@@ -159,8 +159,10 @@ int main(void)
 		      "resends off reads five dashes, and the pace word after them");
 		CHECK(strcmp(CB_JXS_OUT_RESEND_WORDS_NONE,
 			     "resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"
-			     " pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-") == 0,
-		      "before the sender's first line all nine words read - (obs#140)");
+			     " pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-"
+			     " datagram=- jumbo=- jumbo_ups=- jumbo_downs=- jumbo_down=- probes=-"
+			     " rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=-") == 0,
+		      "before the sender's first line all 19 words read - (obs#140, obs#164)");
 		const char *end = "jxs send: fps=1 resend_requests=9 resent=8 resend_missed=7 resend_capped=6 resend_fails=5";
 		CHECK(cb_jxs_out_resend_words(end, w, sizeof w) && strstr(w, "resend_fails=5") && w[strlen(w) - 1] == '5',
 		      "the words at the line's very end are taken");
