@@ -55,6 +55,7 @@
 #include <sched.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h> /* obs#163: setpriority */
 #endif
 
 /* obs#30: every strih OBS start lost 2-3 JPEG XS and 6-7 program frames to one 70-117 ms
@@ -1154,8 +1155,9 @@ static uint64_t genlock_wall_ns(void)
 #endif
 }
 
-/* Map the next absolute wall-clock frame boundary onto the monotonic
- * timebase os_sleepto_ns() uses, slew-clamped against the stock deadline.
+/* Map the wall-clock frame boundary nearest the due tick (the next one after now while a wall-step
+ * re-grid is pending) onto the monotonic timebase os_sleepto_ns() uses, slew-clamped against the
+ * stock deadline.
  * camera-box #1355: the boundary is the ONE per-second grid the senders stamp on
  * (obs-genlock-grid.h, the same helper the ts-align deadline floors with), not the grid
  * counted from 1970 that lost 10 ns per second against the stamps. */
@@ -1168,15 +1170,26 @@ static uint64_t genlock_next_deadline(uint64_t cur_time, uint64_t interval_ns)
 	const uint64_t wall = genlock_wall_ns();
 	const uint64_t mono = os_gettime_ns();
 	const uint64_t next_wall = genlock_grid_next_boundary_ns(wall, interval_ns);
-	const uint64_t target = mono + (next_wall - wall);
 	const uint64_t stock = cur_time + interval_ns;
+	/* obs#163: aim at the grid point NEAREST the tick that is due (stock), not at the next one after
+	 * now: after a late tick that is one slot further, and the clamp then walked the tick on by 2 ms
+	 * a time until it had crossed a whole slot (a skipped frame on every genlocked input). A target
+	 * already past just starts the next tick at once, so a late tick catches up on the grid. */
+	const uint64_t stock_wall = wall + (stock - mono);
+	const uint64_t slot_before = genlock_grid_floor_ns(stock_wall, interval_ns);
+	const uint64_t slot_after = genlock_grid_next_boundary_ns(stock_wall, interval_ns);
+	const uint64_t slot_wall = stock_wall - slot_before <= slot_after - stock_wall ? slot_before : slot_after;
+	uint64_t target = stock + (slot_wall - stock_wall);
 	/* camera-box issue 1372: a wall STEP against the media clock re-grids the tick in ONE tick (the
 	 * clamp would slew it back 2 ms per tick, and the sender stamps off phase meanwhile). The re-grid
 	 * stays pending until a tick sits on the new grid: a target already past when video_sleep samples
-	 * the clock falls back to the old grid, and the next tick re-grids again. The deadline is decided
-	 * before the log line. */
+	 * the clock falls back to the old grid, and the next tick re-grids again. While it is
+	 * pending the target is the next point after NOW (next_wall), not a point that may be past. The
+	 * deadline is decided before the log line. */
 	const int64_t wall_step_ns = genlock_wall_step_observe(&wall_step, mono_before, wall, mono);
 	const int regrid = genlock_wall_step_regrid_due(&wall_step, wall_step_ns, target, stock);
+	if (wall_step.regrid_pending)
+		target = mono + (next_wall - wall);
 	const uint64_t deadline = genlock_wall_step_deadline_ns(target, stock, regrid);
 	if (wall_step_ns != 0)
 		blog(LOG_INFO,
@@ -1739,6 +1752,30 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	return !stop_requested();
 }
 
+#if defined(__linux__)
+/* obs#163: the program's render tick waited for a core behind the decoder and sender threads (strih-snv:
+ * more than half of the late ticks had over 5 ms off-CPU). nice -5 is jxs-send's and the jxs inputs'
+ * (obs#164), the lowest the boxes' RLIMIT_NICE allows. The graphics thread creates threads while it
+ * works (NDI receivers, the GL driver's): reset-on-fork starts those at nice 0, so it comes first, and
+ * without it the nice stays. A refusal is a warning, the thread runs on as before. */
+static void graphics_thread_raise(void)
+{
+	const int nice_level = -5;
+	const struct sched_param other = {0};
+	if (sched_setscheduler(0, SCHED_OTHER | SCHED_RESET_ON_FORK, &other) != 0) {
+		blog(LOG_WARNING, "graphics thread: reset-on-fork refused: %s -- its nice is unchanged (obs#163)",
+		     strerror(errno));
+		return;
+	}
+	if (setpriority(PRIO_PROCESS, 0, nice_level) != 0) {
+		blog(LOG_WARNING, "graphics thread: nice %d refused: %s -- its nice is unchanged (obs#163)",
+		     nice_level, strerror(errno));
+		return;
+	}
+	blog(LOG_INFO, "graphics thread: nice %d, the threads it creates start at 0 (obs#163)", nice_level);
+}
+#endif
+
 void *obs_graphics_thread(void *param)
 {
 #ifdef _WIN32
@@ -1753,6 +1790,9 @@ void *obs_graphics_thread(void *param)
 	obs->video.video_time = os_gettime_ns();
 
 	os_set_thread_name("libobs: graphics thread");
+#if defined(__linux__)
+	graphics_thread_raise();
+#endif
 
 #if defined(__linux__) && !defined(_WIN32)
 	/* camera-box #484 / issue 1357: decide the render-tick pin (the isolated nohz_full cores, or none)

@@ -7341,9 +7341,8 @@ static bool genlock_should_drain_one(const obs_source_t *source, uint32_t reserv
  * wall-clock step leaves the ticks off the grid until the render tick re-grids (one tick since issue
  * 1372; a 2 ms-per-tick slew before it), so a read there would shed a frame after a forward step and
  * hold one once back on the grid.
- * A normal or caught-up late tick is scheduled on its slot, or at most GENLOCK_MAX_SLEW_NS after it
- * (a tick that overran the next grid point by under 2 ms sleeps to that slot + the clamped 2 ms),
- * so it is on the grid; at that +2 ms edge the wall/monotonic read order can defer one tick. */
+ * A normal tick is scheduled on its slot, and since obs#163 a late one keeps its slot too (the next
+ * tick starts at once), so both are on the grid. */
 static inline uint64_t genlock_n1_tick_wall_ns(uint64_t wall_now_ns, uint64_t mono_now_ns, uint64_t scheduled_mono_ns)
 {
 	const uint64_t lateness = mono_now_ns > scheduled_mono_ns ? mono_now_ns - scheduled_mono_ns : 0;

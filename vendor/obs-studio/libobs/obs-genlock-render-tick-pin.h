@@ -47,7 +47,7 @@
  *   sleeping thread creates nothing, so nothing inherits the pin now. FIFO also carries
  *   SCHED_RESET_ON_FORK, so the kernel resets it for any thread created under it. The flag stays on
  *   the thread once FIFO worked (an unprivileged thread may not clear it), so a child it creates
- *   also starts at nice 0 -- harmless, the tick itself runs at nice 0.
+ *   also starts at nice 0 -- wanted: the tick itself runs at nice -5 (obs#163), its children do not.
  * - What the pin buys is honest and small: the WAKE-UP happens on a quiet tickless core under FIFO.
  *   The render work after it runs SCHED_OTHER on the shared process mask, like every other OBS
  *   thread. A tick that is already late skips the pin (no sleep, nothing to protect).

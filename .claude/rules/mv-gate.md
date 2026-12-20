@@ -11,6 +11,7 @@ paths:
   - "vendor/obs-studio/frontend/components/DrmOutputView.cpp"
   - "tests/vendored/tests/mv_split_cells_126.rs"
   - "vendor/obs-studio/libobs/obs-video.c"
+  - "tests/vendored/tests/render_tick_late_163.rs"
   - "vendor/obs-studio/libobs/obs.c"
   - "vendor/distroav/src/ndi-filter.cpp"
   - "tests/vendored/tests/scene_ndi_output_pass_155.rs"
@@ -22,6 +23,10 @@ paths:
 - obs#130: EVERY display goes through the gate, not only the Multiview. A display with `render_divisor <= 1` (main-window preview/program, a projector) uses effective divisor 1: no cadence skip, only the budget and the floor. All displays measure EWMA + peak.
 - obs#130: at most ONE over-budget (floor-forced) render per tick across all displays (`obs_display_floor_defer`, token `obs->video.display_forced_tick_ns` = the tick's `graphics_frame_start_ns`). A floor render that would overrun the whole interval waits too. Both wait only below `obs_display_hard_max_skips` = 2 * max_skips + 1 (30 fps: >= 7.5 fps worst case). Without the token the floors of all displays fire on the same tick.
 - obs#130: a vsync display (the fullscreen program projector, imag's HDMI IMAG) is a program picture, never gated. Non-MV displays log `display-audit: id= ... rendered_fps= floor_fps= min_fps= ... deferred=` every ~5 s; `multiview-audit:` ends ` mv_deferred=%u`.
+
+- obs#163: a 35.3 ms program tick with `sleep` left is NOT a slow display. It is the genlock deadline walking (33.3 + the 2 ms slew cap). `genlock_next_deadline` aims at the grid point nearest the due slot; aiming at the next one after NOW walked a late tick forward across a whole slot, one skipped frame on every input at once. Read `sleep=` before blaming the Multiview. A late tick starts the next one at once and catches up. Test: `render_tick_late_163.rs`.
+- obs#163: the graphics thread runs at nice -5 with SCHED_RESET_ON_FORK, so threads it creates start at nice 0. Set the flag before the nice, or they inherit -5.
+- The stall probe's `displays=` also holds the aux senders' pass (obs#155), so it is larger than the slowest display's draw + swap.
 
 - Owner rule (1.12.2026, camera-box#1569): a low-priority branch (the Multiview projector, the aux senders) lowers its fps and never delays the program tick. ~15 fps is fine, a few fps is not.
 - The projector path (`render_display`) uses `obs_display_should_skip_k`, and four things feed it:
