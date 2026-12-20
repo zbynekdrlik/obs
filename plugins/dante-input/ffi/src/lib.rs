@@ -130,7 +130,7 @@ static LOG: OnceLock<LogCb> = OnceLock::new();
 
 /// obs#163: sets the calling thread's nice to `nice` (Linux: nice is per thread, and every thread
 /// it starts afterwards inherits it) and logs the outcome for `whose` threads. 0 leaves the thread
-/// as it is. A refusal (RLIMIT_NICE) is a warning: the threads run on at the nice they have.
+/// at the nice it started with. A refusal (RLIMIT_NICE) is a warning: the threads run on at the nice they have.
 fn take_nice(nice: i32, whose: &str) {
     if nice == 0 {
         log(
@@ -1017,8 +1017,9 @@ impl DanteInput {
         let tray_feed = Arc::clone(&feed);
         let tray = Arc::new(Mutex::new(tray::Tray::new(rate, Instant::now())));
         let mut started = 0u64;
-        // obs#163: the keeper calls `start` on its own thread, dlink-kept; the device's threads
-        // (the pump, RX, TX, PTP) start on it and inherit its nice. Once, before the first start.
+        // obs#163: the keeper calls `start` on its own thread, dlink-kept; every thread dlink starts
+        // there (the pump, RX, TX, PTP, the device and mDNS threads) inherits its nice. Once,
+        // before the first start; a restart runs on the same thread.
         let thread_nice = cfg.thread_nice();
         let mut niced = false;
         let start = move |place: &Place| -> Result<Link, HostError> {
@@ -1026,7 +1027,7 @@ impl DanteInput {
                 niced = true;
                 take_nice(
                     thread_nice,
-                    "dlink-kept and the device threads dlink starts on it (pump, RX, TX, PTP)",
+                    "dlink-kept and every thread dlink starts on it (pump, RX, TX, PTP, device, mDNS)",
                 );
             }
             let map = Map {

@@ -30,9 +30,11 @@ flows_port = 4455
 #                                  # (a hand-off margin), so OBS's FIXED 0 ms mix never leaves a
 #                                  # chunk handed after its end out of a tick; unset = 0 = no
 #                                  # latency change; 0..=50; a constant shift of the Dante audio
-# thread_nice = -5                 # obs#163: the nice of dlink's pump, RX, TX, PTP threads and the
-#                                  # feeder; -5 unless set (as OBS's JPEG XS and graphics threads),
-#                                  # 0 = leave them as started (v0.4.92 and before); -20..=19
+# thread_nice = -5                 # obs#163: the nice of every thread dlink starts (pump, RX, TX,
+#                                  # PTP, ...) and of the feeder; -5 unless set (as OBS's JPEG XS and
+#                                  # graphics threads); 0 = the nice they start with (OBS's; v0.4.92
+#                                  # and before); -20..=19. Set it only to override: obs v0.4.92 and
+#                                  # older refuse a file with this key
 
 # One subscription per RX channel; each names its own transmitter, so channels from two TX
 # devices are fine.

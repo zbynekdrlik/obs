@@ -108,10 +108,11 @@ pub struct InputConfig {
     /// its timeline then runs one tick late). Unset = 0 = dlink's play time itself: no latency
     /// change. 0..=50 ms.
     pub rx_stamp_margin_ms: Option<f64>,
-    /// obs#163: the nice of the device's threads: dlink's keeper and every thread it starts on it
-    /// (the pump, RX, TX, PTP) and the feeder `dante-input-obs`. v0.4.92 ran OBS's JPEG XS and
-    /// graphics threads at -5 and dlink's pump at 0 lost its core (strih-snv, 12 blocks twice).
-    /// -5 unless set (the boxes' RLIMIT_NICE floor), 0 leaves them as started, -20..=19.
+    /// obs#163: the nice of the device's threads: dlink's keeper and every thread dlink starts on
+    /// it (the pump, RX, TX, PTP, the device and mDNS threads) and the feeder `dante-input-obs`.
+    /// v0.4.92 ran OBS's JPEG XS and graphics threads at -5 and dlink's pump at 0 lost its core
+    /// (strih-snv, 12 blocks twice). -5 unless set (the boxes' RLIMIT_NICE floor); 0 leaves the
+    /// threads at the nice they start with (OBS's, 0 on the boxes); -20..=19.
     pub thread_nice: Option<i32>,
 }
 
@@ -128,8 +129,8 @@ impl InputConfig {
             .map_or(0, |ms| (ms * 1_000_000.0).round() as i64)
     }
 
-    /// obs#163: the nice of the device's threads ([`DEFAULT_THREAD_NICE`] unless set; 0 = leave
-    /// them as started). Call after [`InputConfig::check`] (a nice).
+    /// obs#163: the nice of the device's threads ([`DEFAULT_THREAD_NICE`] unless set; 0 = the
+    /// nice they start with). Call after [`InputConfig::check`] (a nice).
     pub fn thread_nice(&self) -> i32 {
         self.thread_nice.unwrap_or(DEFAULT_THREAD_NICE)
     }
