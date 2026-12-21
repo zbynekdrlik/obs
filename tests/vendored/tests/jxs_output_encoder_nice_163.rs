@@ -90,8 +90,10 @@ struct jxs_output {
 static const char *obs_output_get_name(void *) { return "camera-box JPEG XS program"; }
 
 static bool refuse = false;
+static int last_set = 1000; /* the last nice asked for */
 static int test_setpriority(int which, id_t who, int n)
 {
+	last_set = n;
 	if (refuse) {
 		errno = EACCES;
 		return -1;
@@ -127,10 +129,16 @@ int main()
 		after = getpriority(PRIO_PROCESS, 0);
 	}).join();
 	if (!niced || had != before || during != want) return 20;
-	if (child != want) return 21;  /* the library's threads inherit it */
-	if (after != before) return 22; /* the caller gets its own nice back */
+	if (child != want) return 21; /* the library's threads inherit it */
+	/* The restore asks for the thread's own nice. On the boxes it raises the nice (-5 back to 0),
+	 * which needs no right. Here it lowers it (5 back to 0), which needs RLIMIT_NICE or
+	 * CAP_SYS_NICE (dev1 and CI have neither): then the thread keeps the nice and one warning
+	 * says so. */
+	if (last_set != before) return 22;
+	if (after != before && after != want) return 25;
+	const int restore_warnings = after == before ? 0 : 1;
 	if (getpriority(PRIO_PROCESS, 0) != before) return 23; /* only that thread */
-	if (infos != 1 || warnings != 0) return 24;
+	if (infos != 1 || warnings != restore_warnings) return 24;
 
 	/* 0 = unchanged: nothing is asked, nothing to give back */
 	bool zero = true;
@@ -138,14 +146,14 @@ int main()
 		zero = jxs_output_take_nice(&o, 0, &had);
 		during = getpriority(PRIO_PROCESS, 0);
 	}).join();
-	if (zero || during != before || infos != 1 || warnings != 0) return 30;
+	if (zero || during != before || infos != 1 || warnings != restore_warnings) return 30;
 
 	/* a refusal is one warning; the sender opens at the caller's nice, nothing to give back */
 	refuse = true;
 	bool refused = true;
 	std::thread([&] { refused = jxs_output_take_nice(&o, -5, &had); }).join();
 	if (refused) return 40;
-	if (infos != 1 || warnings != 1) return 41;
+	if (infos != 1 || warnings != restore_warnings + 1) return 41;
 	return 0;
 }
 "#;
