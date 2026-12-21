@@ -760,10 +760,25 @@ void obs_source_frame_init(struct obs_source_frame *frame, enum video_format for
 	}
 }
 
-static inline void obs_source_frame_decref(struct obs_source_frame *frame)
+/* obs#171: every source's slot frames (obs-async-slots.h), for obs_source_release_frame(NULL, frame) */
+struct async_slot_registry obs_async_slot_registry = {PTHREAD_MUTEX_INITIALIZER, NULL};
+
+/* obs#171: a cached frame's end. A frame of an upload slot goes back to the source's pool (its memory
+ * is the slot's mapping, never bfree'd); any other frame is freed as before. Under async_mutex, or in
+ * the source's destroy. */
+static void async_frame_destroy(struct obs_source *source, struct obs_source_frame *frame)
+{
+	struct async_slot *slot = async_slot_of(&source->async_slots, frame);
+	if (slot)
+		async_slot_return(slot, os_gettime_ns());
+	else
+		obs_source_frame_destroy(frame);
+}
+
+static inline void obs_source_frame_decref(struct obs_source *source, struct obs_source_frame *frame)
 {
 	if (os_atomic_dec_long(&frame->refs) == 0)
-		obs_source_frame_destroy(frame);
+		async_frame_destroy(source, frame);
 }
 
 static bool obs_source_filter_remove_refless(obs_source_t *source, obs_source_t *filter);
@@ -849,9 +864,21 @@ static void obs_source_destroy_defer(struct obs_source *source)
 	obs_hotkey_pair_unregister(source->mute_unmute_key);
 
 	for (i = 0; i < source->async_cache.num; i++)
-		obs_source_frame_decref(source->async_cache.array[i].frame);
+		obs_source_frame_decref(source, source->async_cache.array[i].frame);
+
+	/* obs#171: the pool's totals, before its slots go. A pool that never had a slot (D3D11, Metal, a
+	 * source that sent no frame) has nothing to say. */
+	const struct async_slot_pool *slots = &source->async_slots;
+	if (slots->num || slots->uploads_slot)
+		blog(LOG_INFO,
+		     "async-slots '%s': destroyed with %zu slot(s); %" PRIu64
+		     " frames found no slot, planes uploaded %" PRIu64 " from a slot / %" PRIu64
+		     " copied (%" PRIu64 " do not fit a slot) (obs#171)",
+		     source->context.name ? source->context.name : "", slots->num, slots->misses, slots->uploads_slot,
+		     slots->uploads_copy, slots->uploads_unfit);
 
 	gs_enter_context(obs->video.graphics);
+	async_slots_free(&source->async_slots);
 	if (source->async_texrender)
 		gs_texrender_destroy(source->async_texrender);
 	if (source->async_prev_texrender)
@@ -1395,9 +1422,74 @@ void process_media_actions(obs_source_t *source)
 	}
 }
 
+/* obs#171: a backend without an upload buffer (D3D11, Metal) says so once per process */
+static volatile bool async_slots_none_logged;
+
+/* obs#171: a line per pool change (a new layout, a slot more, retired or idle slots freed, the pool
+ * turned off) and the 10 s line while frames find no slot or planes are copied. After async_mutex. */
+static void async_slots_log(obs_source_t *source, const struct async_slots_plan *plan)
+{
+	const char *name = obs_source_get_name(source);
+	if (!name)
+		name = "";
+
+	if (plan->events & ASYNC_SLOTS_UPLOAD_FAILED) {
+		blog(LOG_WARNING,
+		     "async-slots '%s': the graphics backend refused an upload from a slot; the pool is off and every "
+		     "frame is copied as before (obs#171)",
+		     name);
+	} else if (plan->events & ASYNC_SLOTS_DISABLED) {
+		if (!os_atomic_set_bool(&async_slots_none_logged, true))
+			blog(LOG_INFO, "async-slots: no persistent upload buffer on this graphics backend; async "
+				       "frames are copied as before (obs#171)");
+	} else if (plan->events) {
+		blog(LOG_INFO,
+		     "async-slots '%s':%s%s%s%s %s %ux%u, %zu of %d slot(s) of %zu KB, %zu retired held; %" PRIu64
+		     " frames found no slot, planes uploaded %" PRIu64 " from a slot / %" PRIu64
+		     " copied; %.2f ms (obs#171)",
+		     name, (plan->events & ASYNC_SLOTS_RELAYOUT) ? " new layout" : "",
+		     (plan->events & ASYNC_SLOTS_GREW) ? " one more slot" : "",
+		     (plan->events & ASYNC_SLOTS_FREED) ? " retired slots freed" : "",
+		     (plan->events & ASYNC_SLOTS_SHRANK) ? " idle slots freed" : "",
+		     get_video_format_name(plan->format), plan->width, plan->height, plan->live, ASYNC_SLOTS_MAX,
+		     plan->size / 1024, plan->num - plan->live, plan->misses, plan->uploads_slot, plan->uploads_copy,
+		     (double)plan->took_ns / 1e6);
+	}
+	if (plan->report)
+		blog(LOG_INFO,
+		     "async-slots '%s': last %.0f s: %" PRIu64 " frames found no slot, planes uploaded %" PRIu64
+		     " from a slot / %" PRIu64 " copied (%" PRIu64 " do not fit a slot); %zu of %d slot(s) (obs#171)",
+		     name, (double)plan->report_window_ns / 1e9, plan->report_misses, plan->report_slot,
+		     plan->report_copy, plan->report_unfit, plan->live, ASYNC_SLOTS_MAX);
+}
+
+/* obs#171: async_tick's pool plan, carried out after async_mutex: the slots taken out of the pool are
+ * destroyed and the new one made inside the graphics context, and only the insert takes async_mutex
+ * again (graphics -> async_mutex, the render's order). Waiting for the graphics lock here never holds
+ * async_mutex, so cache_video on the receive thread never waits behind it. */
+static void async_slots_finish(obs_source_t *source, struct async_slots_plan *plan)
+{
+	if (plan->num_drop || plan->make) {
+		const uint64_t t0 = os_gettime_ns();
+		gs_enter_context(obs->video.graphics);
+		for (size_t i = 0; i < plan->num_drop; i++)
+			async_slot_destroy(plan->drop[i]);
+		struct async_slot *slot = plan->make ? async_slot_make(plan) : NULL;
+		pthread_mutex_lock(&source->async_mutex);
+		const bool kept = async_slots_insert(&source->async_slots, plan, slot, os_gettime_ns());
+		pthread_mutex_unlock(&source->async_mutex);
+		if (slot && !kept)
+			async_slot_destroy(slot);
+		gs_leave_context();
+		plan->took_ns = os_gettime_ns() - t0;
+	}
+	async_slots_log(source, plan);
+}
+
 static void async_tick(obs_source_t *source)
 {
 	uint64_t sys_time = obs->video.video_time;
+	struct async_slots_plan slots_plan;
 
 #if defined(__linux__)
 	/* obs#110: the async_mutex wait vs hold on the graphics thread (clock reads only). */
@@ -1434,6 +1526,12 @@ static void async_tick(obs_source_t *source)
 	if (source->cur_async_frame)
 		source->async_update_texture = set_async_texture_size(source, source->cur_async_frame);
 
+	/* obs#171: what the source's upload slots need for the layout cache_video last saw (a new layout, one
+	 * slot more, retired or idle slots to free, the 10 s line), decided under the lock with no graphics
+	 * call. async_slots_finish carries it out after the lock. */
+	async_slots_plan(&source->async_slots, source->async_cache_format, source->async_cache_width,
+			 source->async_cache_height, os_gettime_ns(), &slots_plan);
+
 	pthread_mutex_unlock(&source->async_mutex);
 
 #if defined(__linux__)
@@ -1450,6 +1548,8 @@ static void async_tick(obs_source_t *source)
 		obs_stall_probe_submit(&rec, &span, sp_t2);
 	}
 #endif
+
+	async_slots_finish(source, &slots_plan); /* obs#171: outside async_mutex */
 }
 
 /* obs#30: whether this tick may run a new source's first deferred update: always outside
@@ -3669,7 +3769,31 @@ bool set_async_texture_size(struct obs_source *source, const struct obs_source_f
 	return source->async_textures[0] != NULL;
 }
 
-static void upload_raw_frame(gs_texture_t *tex[MAX_AV_PLANES], const struct obs_source_frame *frame)
+/* obs#171: each plane of a slot frame goes up from its slot (glTexSubImage2D from the persistent
+ * buffer, no CPU copy); any other frame, or a plane the buffer path refuses, is copied as before.
+ * pool is the source's slot pool for a frame of the async cache (graphics thread), NULL for the
+ * preload frame: obs_source_show_preloaded_video and obs_source_set_video_frame upload that from
+ * their own thread, outside async_mutex, while async_tick may change the pool; it is never a slot's. */
+static void upload_frame_planes(struct async_slot_pool *pool, gs_texture_t *tex[MAX_AV_PLANES],
+				const struct obs_source_frame *frame)
+{
+	struct async_slot *slot = pool ? async_slot_of(pool, frame) : NULL;
+
+	for (size_t c = 0; c < MAX_AV_PLANES; c++) {
+		if (!tex[c])
+			continue;
+		if (slot && async_slot_upload_plane(pool, slot, tex[c], frame, c)) {
+			pool->uploads_slot++;
+			continue;
+		}
+		gs_texture_set_image(tex[c], frame->data[c], frame->linesize[c], false);
+		if (pool)
+			pool->uploads_copy++;
+	}
+}
+
+static void upload_raw_frame(struct async_slot_pool *pool, gs_texture_t *tex[MAX_AV_PLANES],
+			     const struct obs_source_frame *frame)
 {
 	switch (get_convert_type(frame->format, frame->full_range, frame->trc)) {
 	case CONVERT_422_PACK:
@@ -3692,10 +3816,7 @@ static void upload_raw_frame(gs_texture_t *tex[MAX_AV_PLANES], const struct obs_
 	case CONVERT_P010:
 	case CONVERT_V210:
 	case CONVERT_R10L:
-		for (size_t c = 0; c < MAX_AV_PLANES; c++) {
-			if (tex[c])
-				gs_texture_set_image(tex[c], frame->data[c], frame->linesize[c], false);
-		}
+		upload_frame_planes(pool, tex, frame);
 		break;
 
 	case CONVERT_NONE:
@@ -3865,13 +3986,14 @@ static inline void set_eparam(gs_effect_t *effect, const char *name, float val)
 }
 
 static bool update_async_texrender(struct obs_source *source, const struct obs_source_frame *frame,
-				   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender)
+				   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender,
+				   struct async_slot_pool *pool)
 {
 	GS_DEBUG_MARKER_BEGIN(GS_DEBUG_COLOR_CONVERT_FORMAT, "Convert Format");
 
 	gs_texrender_reset(texrender);
 
-	upload_raw_frame(tex, frame);
+	upload_raw_frame(pool, tex, frame);
 
 	uint32_t cx = source->async_width;
 	uint32_t cy = source->async_height;
@@ -3959,8 +4081,10 @@ bool update_async_texture(struct obs_source *source, const struct obs_source_fra
 	return update_async_textures(source, frame, tex3, texrender);
 }
 
-bool update_async_textures(struct obs_source *source, const struct obs_source_frame *frame,
-			   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender)
+/* obs#171: pool as for upload_frame_planes */
+static bool update_async_textures_from(struct obs_source *source, const struct obs_source_frame *frame,
+				       gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender,
+				       struct async_slot_pool *pool)
 {
 	enum convert_type type;
 
@@ -3968,15 +4092,24 @@ bool update_async_textures(struct obs_source *source, const struct obs_source_fr
 	source->async_linear_alpha = (frame->flags & OBS_SOURCE_FRAME_LINEAR_ALPHA) != 0;
 
 	if (source->async_gpu_conversion && texrender)
-		return update_async_texrender(source, frame, tex, texrender);
+		return update_async_texrender(source, frame, tex, texrender, pool);
 
 	type = get_convert_type(frame->format, frame->full_range, frame->trc);
 	if (type == CONVERT_NONE) {
-		gs_texture_set_image(tex[0], frame->data[0], frame->linesize[0], false);
+		/* obs#171: one plane (RGBA / BGRA / BGRX), from its slot when it has one */
+		gs_texture_t *one[MAX_AV_PLANES] = {tex[0], NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+		upload_frame_planes(pool, one, frame);
 		return true;
 	}
 
 	return false;
+}
+
+/* a frame of the async cache, on the graphics thread: its slot, if it has one, goes up from the slot */
+bool update_async_textures(struct obs_source *source, const struct obs_source_frame *frame,
+			   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender)
+{
+	return update_async_textures_from(source, frame, tex, texrender, &source->async_slots);
 }
 
 static inline void obs_source_draw_texture(struct obs_source *source, gs_effect_t *effect)
@@ -4030,6 +4163,9 @@ static void obs_source_update_async_video(obs_source_t *source)
 {
 	if (!source->async_rendered) {
 		source->async_rendered = true;
+
+		/* obs#171: slots whose uploads the GPU finished may be written again (no wait) */
+		async_slots_poll(&source->async_slots);
 
 		struct obs_source_frame *frame = obs_source_get_frame(source);
 		if (frame) {
@@ -5002,7 +5138,7 @@ static inline bool async_texture_changed(struct obs_source *source, const struct
 static inline void free_async_cache(struct obs_source *source)
 {
 	for (size_t i = 0; i < source->async_cache.num; i++)
-		obs_source_frame_decref(source->async_cache.array[i].frame);
+		obs_source_frame_decref(source, source->async_cache.array[i].frame);
 
 	da_resize(source->async_cache, 0);
 	da_resize(source->async_frames, 0);
@@ -5020,7 +5156,7 @@ static void clean_cache(obs_source_t *source)
 		struct async_frame *af = &source->async_cache.array[i - 1];
 		if (!af->used) {
 			if (++af->unused_count == MAX_UNUSED_FRAME_DURATION) {
-				obs_source_frame_destroy(af->frame);
+				async_frame_destroy(source, af->frame);
 				da_erase(source->async_cache, i - 1);
 			}
 		}
@@ -5051,7 +5187,7 @@ struct cache_video_times {
 	bool dropped_cap;     /* the drop-cap force-drained the FIFO; this frame is dropped */
 };
 
-//if return value is not null then do (os_atomic_dec_long(&output->refs) == 0) && obs_source_frame_destroy(output)
+//if return value is not null then do (os_atomic_dec_long(&output->refs) == 0) && async_frame_destroy(source, output)
 static inline struct obs_source_frame *cache_video(struct obs_source *source, const struct obs_source_frame *frame,
 						   struct cache_video_times *times)
 {
@@ -5111,14 +5247,50 @@ static inline struct obs_source_frame *cache_video(struct obs_source *source, co
 	source->async_cache_full_range = frame->full_range;
 	source->async_cache_trc = frame->trc;
 
+	/* obs#171: a frame goes into an upload slot when one is free, so copy_frame_data below writes it
+	 * straight into GPU-visible memory and the graphics thread uploads it without a copy. First a cached
+	 * slot frame nothing references any more whose last upload the GPU finished (the graphics thread's
+	 * fence poll), then a free slot of the pool, then today's heap frames. No graphics call here: the
+	 * graphics thread makes the slots. */
 	for (size_t i = 0; i < source->async_cache.num; i++) {
 		struct async_frame *af = &source->async_cache.array[i];
-		if (!af->used) {
+		if (!af->used && af->slot && async_slot_reusable(af->slot)) {
+			if (!async_slot_fits(af->slot, format, frame->width, frame->height))
+				continue;
 			new_frame = af->frame;
-			new_frame->format = format;
 			af->used = true;
 			af->unused_count = 0;
 			break;
+		}
+	}
+
+	if (!new_frame) {
+		struct async_slot *slot =
+			async_slots_take(&source->async_slots, format, frame->width, frame->height);
+		if (slot) {
+			struct async_frame new_af;
+
+			new_frame = &slot->frame;
+			new_af.frame = new_frame;
+			new_af.slot = slot;
+			new_af.used = true;
+			new_af.unused_count = 0;
+			new_frame->refs = 1;
+
+			da_push_back(source->async_cache, &new_af);
+		}
+	}
+
+	if (!new_frame) {
+		for (size_t i = 0; i < source->async_cache.num; i++) {
+			struct async_frame *af = &source->async_cache.array[i];
+			if (!af->used && !af->slot) {
+				new_frame = af->frame;
+				new_frame->format = format;
+				af->used = true;
+				af->unused_count = 0;
+				break;
+			}
 		}
 	}
 
@@ -5130,6 +5302,7 @@ static inline struct obs_source_frame *cache_video(struct obs_source *source, co
 		new_frame = obs_source_frame_create(format, frame->width, frame->height);
 		times->alloc_wh = ((uint64_t)frame->width << 32) | (uint64_t)frame->height;
 		new_af.frame = new_frame;
+		new_af.slot = NULL;
 		new_af.used = true;
 		new_af.unused_count = 0;
 		new_frame->refs = 1;
@@ -5215,7 +5388,7 @@ static void obs_source_output_video_internal(obs_source_t *source, const struct 
 	uint64_t iv797_t2 = os_gettime_ns();
 	if (output) {
 		if (os_atomic_dec_long(&output->refs) == 0) {
-			obs_source_frame_destroy(output);
+			async_frame_destroy(source, output);
 			output = NULL;
 		} else {
 			da_push_back(source->async_frames, &output);
@@ -5494,7 +5667,9 @@ void obs_source_show_preloaded_video(obs_source_t *source)
 	obs_enter_graphics();
 
 	set_async_texture_size(source, source->async_preload_frame);
-	update_async_textures(source, source->async_preload_frame, source->async_textures, source->async_texrender);
+	/* obs#171: not the pool's (this thread does not hold async_mutex) */
+	update_async_textures_from(source, source->async_preload_frame, source->async_textures,
+				   source->async_texrender, NULL);
 	source->async_active = true;
 
 	obs_leave_graphics();
@@ -5522,7 +5697,9 @@ static void obs_source_set_video_frame_internal(obs_source_t *source, const stru
 
 	copy_frame_data(source->async_preload_frame, frame);
 	set_async_texture_size(source, source->async_preload_frame);
-	update_async_textures(source, source->async_preload_frame, source->async_textures, source->async_texrender);
+	/* obs#171: not the pool's (this thread does not hold async_mutex) */
+	update_async_textures_from(source, source->async_preload_frame, source->async_textures,
+				   source->async_texrender, NULL);
 
 	source->last_frame_ts = frame->timestamp;
 
@@ -9353,12 +9530,18 @@ void obs_source_release_frame(obs_source_t *source, struct obs_source_frame *fra
 		return;
 
 	if (!source) {
-		obs_source_frame_destroy(frame);
+		/* obs#171: a slot frame's memory is its slot's mapping, never bfree'd. Without its source it
+		 * cannot go back to its pool: the slot stays out until the source is destroyed. */
+		if (async_slot_frame_known(frame))
+			blog(LOG_WARNING, "obs_source_release_frame: a frame of an upload slot released without its "
+					  "source; the slot is kept until the source is destroyed (obs#171)");
+		else
+			obs_source_frame_destroy(frame);
 	} else {
 		pthread_mutex_lock(&source->async_mutex);
 
 		if (os_atomic_dec_long(&frame->refs) == 0)
-			obs_source_frame_destroy(frame);
+			async_frame_destroy(source, frame); /* obs#171: a slot frame goes back to its pool */
 		else
 			remove_async_frame(source, frame);
 
