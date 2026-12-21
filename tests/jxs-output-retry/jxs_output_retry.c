@@ -140,7 +140,8 @@ int main(void)
 					" resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4"
 					" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-") == 0,
 		      "the sender's words are taken whole from slot_fills= on: the slowest frame's (obs#163), resend_* and pace_* (obs#140)");
-		/* obs#163: vstack v1.9.22's whole line; every u64 at its maximum and the ms values large still fit */
+		/* obs#163: vstack v1.9.22's whole line; every u64 at its maximum, the i64-based ms values at theirs and the
+		 * other ms values large still fit */
 		const char *full =
 			"jxs send: fps=30.0 bpp=8 auto=on bpp_reason=- frames=150 slices=20400 bytes=60000000 dropped_busy=1"
 			" in_flight=3/3 first_slice_ms_avg/max=1.40/37.00 encode_ms_avg/max=30.05/97.20 fec_sent=20400 fec_repaired=0"
@@ -155,13 +156,14 @@ int main(void)
 			" pace_train_bytes_max=4294967295 datagram=8972 jumbo=on jumbo_ups=18446744073709551615"
 			" jumbo_downs=18446744073709551615 jumbo_down=18446744073709551615 probes=18446744073709551615/18446744073709551615"
 			" rx_slices_lost=18446744073709551615 rx_bpp_cap=255 rx_late=18446744073709551615 encode_load=99.99"
-			" own_backlog_ms_max=99999999.9 own_backlogged=18446744073709551615 lateness_ms_avg=-99999999.99 (issue 1387)";
+			" own_backlog_ms_max=922337203685477.6 own_backlogged=18446744073709551615"
+			" lateness_ms_avg=-9223372036854775.81 (issue 1387)";
 		CHECK(cb_jxs_out_resend_words(full, w, sizeof w) && strncmp(w, "slot_fills=18446744073709551615 ", 32) == 0 &&
 			      strstr(w, " slow_wait_ms=99999999.99 slow_coded_ms=99999999.99 slow_enc_cpu_ms=99999999.99 ") &&
 			      strstr(w, " probe_us_avg/max=99999999.9/99999999.9 resend_requests=") &&
-			      strstr(w, " encode_load=99.99 own_backlog_ms_max=99999999.9 own_backlogged=18446744073709551615"
-					" lateness_ms_avg=-99999999.99") &&
-			      w[strlen(w) - 1] == '9' && !strstr(w, "(issue") &&
+			      strstr(w, " encode_load=99.99 own_backlog_ms_max=922337203685477.6 own_backlogged=18446744073709551615"
+					" lateness_ms_avg=-9223372036854775.81") &&
+			      w[strlen(w) - 1] == '1' && !strstr(w, "(issue") &&
 			      !strstr(w, "fec_repaired") && !strstr(w, "in_flight"),
 		      "v1.9.22's 30 words fit whole with their largest values, from slot_fills= to lateness_ms_avg= (obs#163)");
 		strcpy(w, "kept");
