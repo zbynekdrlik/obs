@@ -56,7 +56,9 @@ static inline uint32_t cb_jxs_out_pace_mbps(long long v)
  * resend_hold_ms = the receiver's hold (its jxs_hold_ms, the same value), 0 = off (the default:
  * the sender keeps no history and ignores every request); resend_cap = the most datagrams resent
  * for one frame, 0 = the library's 64. Clamped into the library's bounds, so a setting never makes
- * the start fail. */
+ * the start fail. obs#163 (vstack#117, v1.9.20): resend_hold_ms also sizes the sender's pictures,
+ * as many as whole frame intervals fit in it, 3 to 8 (800 ms = 8), so a CPU shortage of ~100 ms in
+ * OBS costs latency inside the receiver's reserve instead of dropped_busy frames. */
 #define CB_JXS_OUT_RESEND_HOLD_MS_MAX 1000
 #define CB_JXS_OUT_RESEND_CAP_MAX 4096
 
