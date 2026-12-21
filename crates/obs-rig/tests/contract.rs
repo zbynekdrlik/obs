@@ -497,6 +497,32 @@ fn sq_survives_a_quote_in_the_path() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "active");
 }
 
+/// obs#173: every test writes its own fake `systemctl` while other tests' threads spawn
+/// processes. A child forked in between holds a copy of the fake's writable descriptor until it
+/// execs, and an exec of the fake in that window failed with "Text file busy" (ETXTBSY): about
+/// once in 100 runs of this suite, in a random test (v0.4.97's first tag run).
+#[test]
+fn the_fake_systemctl_never_hits_a_busy_text_file() {
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            std::thread::spawn(|| {
+                for _ in 0..50 {
+                    let dir = tempfile::tempdir().unwrap();
+                    std::fs::write(dir.path().join("active"), "active\n").unwrap();
+                    let out = std::process::Command::new(common::fake_systemctl(dir.path()))
+                        .args(["--user", "is-active", "x.service"])
+                        .output()
+                        .unwrap_or_else(|e| panic!("the fake did not run: {e}"));
+                    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "active");
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_lock_that_cannot_be_taken_is_500_without_a_path() {
     let rig = Rig::new("active");
