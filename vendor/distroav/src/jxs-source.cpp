@@ -323,6 +323,18 @@ static void jxs_log_status(jxs_source *s, const cbjxs_stats &now, const cbjxs_st
 				      now.report_errors - prev.report_errors, -1);
 }
 
+/* obs#163 (vstack#124, ABI 10): log the receiver's own line of its last finished 5 s window, once: stamp
+ * to first datagram, spread and stamp to decoded, which split the camera and the network from this box's
+ * receive and decode. The library keeps only the newest line, so this runs after every poll. The prefix
+ * is not the status line's: this line has `fps=` too, and a reader of `jxs-source '...'` must not count
+ * a window twice. */
+static void jxs_log_window(jxs_source *s, cbjxs_receiver *rx)
+{
+	char line[2048]; /* the header: 2048 bytes hold the whole line */
+	if (cbjxs_take_window_line(rx, line, sizeof line) > 0)
+		obs_log(LOG_INFO, "jxs-recv '%s': %s", obs_source_get_name(s->source), line);
+}
+
 /* Sleep up to `ns` in 50 ms steps, returning early when the source stops. */
 static void jxs_sleep(jxs_source *s, uint64_t ns)
 {
@@ -461,6 +473,7 @@ static void jxs_thread(jxs_source *s)
 			continue;
 		}
 		note_connected(now);
+		jxs_log_window(s, rx);
 		if (now - last_status_ns >= CB_JXS_STATUS_PERIOD_NS) {
 			cbjxs_stats st = {};
 			cbjxs_get_stats(rx, &st);
