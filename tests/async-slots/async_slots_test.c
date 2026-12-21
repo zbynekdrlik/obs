@@ -8,13 +8,19 @@
  *
  *   - phase 0: I422 frames alternating black / white every frame (the texrender conversion path);
  *   - phase 1: BGRA frames alternating red / blue (the one-plane CONVERT_NONE path, a new layout);
- *   - phase 2: I422 again with blend deinterlacing (the previous frame is uploaded from its slot too).
+ *   - phase 2: I422 again with 2x blend deinterlacing, which samples the previous frame (uploaded from
+ *     its own slot). Frame n has grey level n % 8 on its even rows and black on its odd rows. The
+ *     shader's first half averages the current frame's row y with the previous frame's row y + 1, so
+ *     one output row parity shows the current frame's level and the other the previous frame's; the
+ *     second half shows the current level on both.
  *
- * Every output frame must be one uniform colour of its phase: a slot the source thread wrote while
- * the GPU still read it, or a stale or foreign slot, shows as a mixed or wrong frame. Both colours
- * must reach the output, so each frame was uploaded. The source's log lines must name a pool for each
- * layout, no buffer upload may fail, and the destroy line must count almost every plane as uploaded
- * from a slot.
+ * In phases 0 and 1 every output frame must be one uniform colour of its phase: a slot the source
+ * thread wrote while the GPU still read it, or a stale or foreign slot, shows as a mixed or wrong
+ * frame. Both colours must reach the output, so each frame was uploaded. In phase 2 the previous
+ * frame must be the current one's predecessor (or one before it, when the deinterlacer skipped a
+ * frame): a previous frame's slot written with a newer frame shows a later level. The source's log
+ * lines must name a pool for each layout, no buffer upload may fail, and the destroy line must count
+ * almost every plane as uploaded from a slot.
  *
  *   async-slots-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
  *
@@ -106,7 +112,7 @@ static void src_destroy(void *data)
 
 /* ---- the program, read back ---- */
 
-static volatile long phase; /* 0 = I422 black / white, 1 = BGRA red / blue, 2 = I422 deinterlaced */
+static volatile long phase; /* 0 = I422 black / white, 1 = BGRA red / blue, 2 = I422 deinterlaced 2x */
 static volatile long out_frames, out_mixed, out_a, out_b, out_other;
 
 static bool near(int value, int want)
@@ -114,9 +120,98 @@ static bool near(int value, int want)
 	return abs(value - want) <= 6;
 }
 
+/* phase 2: the grey levels, the rows read, and what each output frame showed */
+#define LEVELS 8
+#define ROW_EVEN 44
+#define ROW_ODD 45
+#define MAX_PAIRS 1024
+static pthread_mutex_t pairs_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int pair_even[MAX_PAIRS], pair_odd[MAX_PAIRS];
+static size_t pair_count;
+static volatile long pairs_on; /* record this phase's frames (after the settle second) */
+
+static uint8_t level_rgb(long n)
+{
+	return (uint8_t)(31 + 32 * (n % LEVELS)); /* 31 .. 255 */
+}
+
+/* the green of a row, or -1 when the row is not one value */
+static int row_value(const struct video_data *frame, int y)
+{
+	const uint8_t *row = frame->data[0] + (size_t)y * frame->linesize[0];
+	const int g = row[1];
+	for (int x = 0; x < W; x += 5) {
+		if (!near(row[x * 4 + 1], g))
+			return -1;
+	}
+	return g;
+}
+
+static void raw_video_2x(const struct video_data *frame)
+{
+	os_atomic_inc_long(&out_frames);
+	if (!os_atomic_load_long(&pairs_on))
+		return;
+	/* each row parity is one value from top to bottom */
+	const int even = row_value(frame, ROW_EVEN), odd = row_value(frame, ROW_ODD);
+	if (even < 0 || odd < 0 || row_value(frame, ROW_EVEN - 4) != even || row_value(frame, ROW_ODD - 4) != odd) {
+		os_atomic_inc_long(&out_mixed);
+		return;
+	}
+	pthread_mutex_lock(&pairs_mutex);
+	if (pair_count < MAX_PAIRS) {
+		pair_even[pair_count] = even;
+		pair_odd[pair_count] = odd;
+		pair_count++;
+	}
+	pthread_mutex_unlock(&pairs_mutex);
+}
+
+static int cmp_int(const void *a, const void *b)
+{
+	return *(const int *)a - *(const int *)b;
+}
+
+/* The output levels, learnt from the frames: the blend maps each source level to one output value
+ * (linear light or not), the same for every row, so the even-row values fall into LEVELS clusters in
+ * the levels' order. -1 when a value is in none. */
+static int centre[LEVELS];
+static int centres;
+
+static void learn_levels(void)
+{
+	static int v[MAX_PAIRS];
+	size_t n = pair_count;
+	memcpy(v, pair_even, n * sizeof(int));
+	qsort(v, n, sizeof(int), cmp_int);
+	centres = 0;
+	for (size_t i = 0; i < n;) {
+		size_t j = i;
+		while (j + 1 < n && v[j + 1] - v[j] <= 3)
+			j++;
+		if (centres < LEVELS)
+			centre[centres] = v[(i + j) / 2];
+		centres++;
+		i = j + 1;
+	}
+}
+
+static int level_of(int value)
+{
+	for (int i = 0; i < centres && i < LEVELS; i++) {
+		if (near(value, centre[i]))
+			return i;
+	}
+	return -1;
+}
+
 static void raw_video(void *param, struct video_data *frame)
 {
 	(void)param;
+	if (os_atomic_load_long(&phase) == 2) {
+		raw_video_2x(frame);
+		return;
+	}
 	const uint8_t *first = frame->data[0];
 	const int b0 = first[0], g0 = first[1], r0 = first[2];
 	bool uniform = true;
@@ -156,8 +251,15 @@ static void *producer(void *arg)
 		f.width = W;
 		f.height = H;
 		f.timestamp = os_gettime_ns();
-		if (os_atomic_load_long(&phase) != 1) {
+		const long ph = os_atomic_load_long(&phase);
+		if (ph == 2) {
+			const uint8_t luma = (uint8_t)(16 + (level_rgb(n) * 219 + 127) / 255);
+			for (int r = 0; r < H; r++)
+				memset(y + (size_t)r * W, (r & 1) ? 16 : luma, W);
+		} else if (ph != 1) {
 			memset(y, (n & 1) ? 235 : 16, sizeof(y));
+		}
+		if (ph != 1) {
 			memset(u, 128, sizeof(u));
 			memset(v, 128, sizeof(v));
 			f.data[0] = y;
@@ -187,6 +289,43 @@ static void *producer(void *arg)
 		os_sleep_ms(20);
 	}
 	return NULL;
+}
+
+/* phase 2: every output frame's current and previous level. The output may be upside down, so the
+ * row that shows the current frame is the one whose level the other trails. */
+static void check_previous_frames(void)
+{
+	pthread_mutex_lock(&pairs_mutex);
+	learn_levels();
+	long trail[LEVELS] = {0}, lost = 0;
+	for (size_t i = 0; i < pair_count; i++) {
+		const int e = level_of(pair_even[i]), o = level_of(pair_odd[i]);
+		if (e < 0 || o < 0) {
+			lost++;
+			continue;
+		}
+		trail[(e - o + LEVELS) % LEVELS]++; /* how far the odd row trails the even row */
+	}
+	const size_t frames = pair_count;
+	pthread_mutex_unlock(&pairs_mutex);
+
+	/* the even row is the current frame when the odd row trails by 1, else the picture is flipped */
+	const bool flipped = trail[LEVELS - 1] > trail[1];
+	const long same = trail[0];
+	const long prev1 = flipped ? trail[LEVELS - 1] : trail[1];
+	const long prev2 = flipped ? trail[LEVELS - 2] : trail[2];
+	const long wrong = (long)frames - lost - same - prev1 - prev2;
+	fprintf(stderr,
+		"I422 deinterlaced 2x: %ld program frames, %zu read, %d output levels, %s; previous frame = "
+		"current %ld, 1 before %ld, 2 before %ld, later or other %ld; no level %ld, mixed %ld\n",
+		os_atomic_load_long(&out_frames), frames, centres, flipped ? "flipped" : "upright", same, prev1, prev2,
+		wrong, lost, os_atomic_load_long(&out_mixed));
+	expect(os_atomic_load_long(&out_frames) >= 90, "the program ran (>= 90 frames in 4 s)");
+	expect(os_atomic_load_long(&out_mixed) == 0, "each row parity of a program frame is one value");
+	expect(centres == LEVELS, "the program shows the 8 grey levels, each as one value");
+	expect(lost == 0, "every row shows one of the levels");
+	expect(wrong == 0, "the previous frame is never a later frame (its slot was not written while uploaded)");
+	expect(prev1 >= 10, "the previous frame, uploaded from its slot, reaches the program");
 }
 
 int main(int argc, char **argv)
@@ -251,18 +390,24 @@ int main(int argc, char **argv)
 	pthread_t prod;
 	pthread_create(&prod, NULL, producer, src);
 
-	static const char *phase_name[3] = {"I422", "BGRA", "I422 deinterlaced"};
+	static const char *phase_name[3] = {"I422", "BGRA", "I422 deinterlaced 2x"};
 	for (long ph = 0; ph < 3; ph++) {
 		os_atomic_set_long(&phase, ph);
 		if (ph == 2)
-			obs_source_set_deinterlace_mode(src, OBS_DEINTERLACE_MODE_BLEND);
+			obs_source_set_deinterlace_mode(src, OBS_DEINTERLACE_MODE_BLEND_2X);
 		os_sleep_ms(1000); /* the new layout's pool and the frames already in flight */
 		os_atomic_set_long(&out_frames, 0);
 		os_atomic_set_long(&out_mixed, 0);
 		os_atomic_set_long(&out_a, 0);
 		os_atomic_set_long(&out_b, 0);
 		os_atomic_set_long(&out_other, 0);
+		os_atomic_set_long(&pairs_on, ph == 2);
 		os_sleep_ms(4000);
+		os_atomic_set_long(&pairs_on, 0);
+		if (ph == 2) {
+			check_previous_frames();
+			continue;
+		}
 		fprintf(stderr, "%s: %ld program frames, %ld of colour A, %ld of colour B, %ld other, %ld mixed\n",
 			phase_name[ph], os_atomic_load_long(&out_frames), os_atomic_load_long(&out_a),
 			os_atomic_load_long(&out_b), os_atomic_load_long(&out_other), os_atomic_load_long(&out_mixed));
@@ -284,9 +429,12 @@ int main(int argc, char **argv)
 	expect(count_lines("async-slots 'slots-src': new layout", "I422 160x90") >= 2,
 	       "a pool for the I422 layout, made again after the BGRA phase");
 	expect(count_lines("async-slots 'slots-src': new layout", "BGRA 160x90") == 1, "a pool for the BGRA layout");
-	expect(count_lines("async-slots 'slots-src':", "no persistent upload buffer") == 0,
+	expect(count_lines("no persistent upload buffer", NULL) == 0,
 	       "Mesa's GL has an upload buffer (the pool is not turned off)");
-	expect(count_lines("gs_texture_set_image_from_buffer (GL) failed", NULL) == 0, "no buffer upload failed");
+	expect(count_lines("device_texture_set_image_from_buffer (GL) failed", NULL) == 0, "no buffer upload failed");
+	expect(count_lines("async-slots 'slots-src':", "refused an upload") == 0, "the pool never turned itself off");
+	expect(count_lines("async-slots 'slots-src': last ", "frames found no slot") >= 1,
+	       "the 10 s line names the frames that found no slot (each new layout's first frames)");
 
 	char destroyed[1024];
 	last_line("async-slots 'slots-src': destroyed", destroyed, sizeof(destroyed));
