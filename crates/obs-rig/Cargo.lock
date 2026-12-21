@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "obs-rig"
-version = "0.4.97"
+version = "0.4.98"
 dependencies = [
  "axum",
  "clap",
