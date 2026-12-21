@@ -120,7 +120,7 @@ fn the_sender_is_set_after_the_open_and_follows_a_change_without_a_reopen() {
         "obs_data_set_default_string(settings, PROP_JXS_SENDER, \"\");",
         "cb_jxs_sender_setting(sender, sizeof sender, obs_data_get_string(settings, PROP_JXS_SENDER))",
         // one lock: the config and the sender are read together
-        "jxs_read_config(s, &gen, sender, &nice);",
+        "jxs_read_config(s, &gen, sender);",
         // a too-long value is refused: the previous sender stays
         "if (sender_ok) memcpy(s->sender, sender, sizeof sender);",
         // the window line: this window's foreign_sender delta next to foreign=

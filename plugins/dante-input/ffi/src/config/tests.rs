@@ -518,30 +518,13 @@ fn rx_stamp_margin_ms_is_off_unless_set_and_bounded() {
     }
 }
 
-/// obs#163: v0.4.92 ran OBS's JPEG XS and graphics threads at nice -5 and left dlink's pump at 0;
-/// it lost its core more often (wakes > 5 ms late 10-17/h -> 33-54/h on strih-snv) and twice 12
-/// blocks of the program audio. `thread_nice` sets the device's threads (dlink's pump, RX, TX, PTP
-/// and the feeder): -5 unless set, 0 leaves them as started, and it must be a nice (-20..=19).
+/// obs#163, owner decision 21.12.2026: the device's threads keep the nice they start with, as in
+/// v0.4.92 and before. `thread_nice` (v0.4.93-v0.4.96) is refused by name, so a file that still sets
+/// it is seen, not silently ignored.
 #[test]
-fn thread_nice_is_minus_5_unless_set_and_bounded() {
-    let parse = |text: &str| toml::from_str::<InputConfig>(text).unwrap();
-    let cfg = parse(GOOD);
-    assert_eq!(cfg.thread_nice, None);
-    assert_eq!(cfg.thread_nice(), -5);
-    assert!(cfg.check(false).is_ok());
-    for (set, nice) in [("0", 0), ("3", 3), ("-20", -20), ("19", 19)] {
-        let cfg = parse(&format!("thread_nice = {set}\n{GOOD}"));
-        assert_eq!(cfg.thread_nice(), nice);
-        assert!(cfg.check(false).is_ok(), "{set}");
-    }
-    for bad in ["-21", "20"] {
-        let e = parse(&format!("thread_nice = {bad}\n{GOOD}"))
-            .check(false)
-            .unwrap_err()
-            .join("; ");
-        assert!(
-            e.contains(&format!("thread_nice: {bad} is not within -20..=19")),
-            "{bad}: {e}"
-        );
-    }
+fn thread_nice_is_refused_by_name() {
+    let e = toml::from_str::<InputConfig>(&format!("thread_nice = -5\n{GOOD}"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("unknown field `thread_nice`"), "{e}");
 }

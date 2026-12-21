@@ -126,7 +126,8 @@ int main(void)
 	CHECK(cb_jxs_out_send_nice(20) == 19 && cb_jxs_out_send_nice(1000) == 19, "send nice past 19 is 19");
 
 	/* obs#120/#140/#163: the sender's words come from its own (dropped) status line: the slowest frame's
-	 * (vstack#35) from slot_fills=, then the resend and pace words and the rest up to encode_load= */
+	 * (vstack#35) from slot_fills=, then the resend and pace words and the rest up to encode_load= and, since
+	 * vstack v1.9.22 (vstack#121), the sender's backlog words after it */
 	{
 		const char *line =
 			"jxs send: fps=30.0 bpp=6 auto=on frames=150 slot_fills=0 enc_threads=7 probe_us_avg/max=4.0/5.0"
@@ -139,7 +140,8 @@ int main(void)
 					" resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4"
 					" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-") == 0,
 		      "the sender's words are taken whole from slot_fills= on: the slowest frame's (obs#163), resend_* and pace_* (obs#140)");
-		/* obs#163: vstack v1.9.19's whole line; every u64 at its maximum and the ms values large still fit */
+		/* obs#163: vstack v1.9.22's whole line; every u64 at its maximum, the i64-based ms values at theirs and the
+		 * other ms values large still fit */
 		const char *full =
 			"jxs send: fps=30.0 bpp=8 auto=on bpp_reason=- frames=150 slices=20400 bytes=60000000 dropped_busy=1"
 			" in_flight=3/3 first_slice_ms_avg/max=1.40/37.00 encode_ms_avg/max=30.05/97.20 fec_sent=20400 fec_repaired=0"
@@ -153,13 +155,17 @@ int main(void)
 			" pace_credit_sends=18446744073709551615 pace_restarts=18446744073709551615 pace_late_us_max=4294967295.0"
 			" pace_train_bytes_max=4294967295 datagram=8972 jumbo=on jumbo_ups=18446744073709551615"
 			" jumbo_downs=18446744073709551615 jumbo_down=18446744073709551615 probes=18446744073709551615/18446744073709551615"
-			" rx_slices_lost=18446744073709551615 rx_bpp_cap=255 rx_late=18446744073709551615 encode_load=99.99 (issue 1387)";
+			" rx_slices_lost=18446744073709551615 rx_bpp_cap=255 rx_late=18446744073709551615 encode_load=99.99"
+			" own_backlog_ms_max=922337203685477.6 own_backlogged=18446744073709551615"
+			" lateness_ms_avg=-9223372036854776.00 (issue 1387)";
 		CHECK(cb_jxs_out_resend_words(full, w, sizeof w) && strncmp(w, "slot_fills=18446744073709551615 ", 32) == 0 &&
 			      strstr(w, " slow_wait_ms=99999999.99 slow_coded_ms=99999999.99 slow_enc_cpu_ms=99999999.99 ") &&
 			      strstr(w, " probe_us_avg/max=99999999.9/99999999.9 resend_requests=") &&
-			      strstr(w, " encode_load=99.99") && w[strlen(w) - 1] == '9' && !strstr(w, "(issue") &&
+			      strstr(w, " encode_load=99.99 own_backlog_ms_max=922337203685477.6 own_backlogged=18446744073709551615"
+					" lateness_ms_avg=-9223372036854776.00") &&
+			      w[strlen(w) - 1] == '0' && !strstr(w, "(issue") &&
 			      !strstr(w, "fec_repaired") && !strstr(w, "in_flight"),
-		      "v1.9.19's 27 words fit whole with their largest values, from slot_fills= to encode_load= (obs#163)");
+		      "v1.9.22's 30 words fit whole with their largest values, from slot_fills= to lateness_ms_avg= (obs#163)");
 		strcpy(w, "kept");
 		CHECK(!cb_jxs_out_resend_words("jxs send: fps=1 slot_fills=0 (issue 1387) resend_requests=3 resent=1"
 					       " resend_missed=0 resend_capped=0 resend_fails=2",
@@ -196,8 +202,9 @@ int main(void)
 			     " resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"
 			     " pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-"
 			     " datagram=- jumbo=- jumbo_ups=- jumbo_downs=- jumbo_down=- probes=-"
-			     " rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=-") == 0,
-		      "before the sender's first line all 27 words read - (obs#140, obs#164, obs#163)");
+			     " rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=-"
+			     " own_backlog_ms_max=- own_backlogged=- lateness_ms_avg=-") == 0,
+		      "before the sender's first line all 30 words read - (obs#140, obs#164, obs#163)");
 		const char *end = "jxs send: fps=1 resend_requests=9 resent=8 resend_missed=7 resend_capped=6 resend_fails=5";
 		CHECK(cb_jxs_out_resend_words(end, w, sizeof w) && strstr(w, "resend_fails=5") && w[strlen(w) - 1] == '5',
 		      "the words at the line's very end are taken");

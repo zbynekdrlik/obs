@@ -55,7 +55,6 @@
 #include <sched.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/resource.h> /* obs#163: setpriority */
 #endif
 
 /* obs#30: every strih OBS start lost 2-3 JPEG XS and 6-7 program frames to one 70-117 ms
@@ -1752,30 +1751,6 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	return !stop_requested();
 }
 
-#if defined(__linux__)
-/* obs#163: the program's render tick waited for a core behind the decoder and sender threads (strih-snv:
- * more than half of the late ticks had over 5 ms off-CPU). nice -5 is jxs-send's and the jxs inputs'
- * (obs#164), the lowest the boxes' RLIMIT_NICE allows. The graphics thread creates threads while it
- * works (NDI receivers, the GL driver's): reset-on-fork starts those at nice 0, so it comes first, and
- * without it the nice stays. A refusal is a warning, the thread runs on as before. */
-static void graphics_thread_raise(void)
-{
-	const int nice_level = -5;
-	const struct sched_param other = {0};
-	if (sched_setscheduler(0, SCHED_OTHER | SCHED_RESET_ON_FORK, &other) != 0) {
-		blog(LOG_WARNING, "graphics thread: reset-on-fork refused: %s -- its nice is unchanged (obs#163)",
-		     strerror(errno));
-		return;
-	}
-	if (setpriority(PRIO_PROCESS, 0, nice_level) != 0) {
-		blog(LOG_WARNING, "graphics thread: nice %d refused: %s -- its nice is unchanged (obs#163)",
-		     nice_level, strerror(errno));
-		return;
-	}
-	blog(LOG_INFO, "graphics thread: nice %d, the threads it creates start at 0 (obs#163)", nice_level);
-}
-#endif
-
 void *obs_graphics_thread(void *param)
 {
 #ifdef _WIN32
@@ -1790,9 +1765,6 @@ void *obs_graphics_thread(void *param)
 	obs->video.video_time = os_gettime_ns();
 
 	os_set_thread_name("libobs: graphics thread");
-#if defined(__linux__)
-	graphics_thread_raise();
-#endif
 
 #if defined(__linux__) && !defined(_WIN32)
 	/* camera-box #484 / issue 1357: decide the render-tick pin (the isolated nohz_full cores, or none)

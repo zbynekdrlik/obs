@@ -14,7 +14,7 @@ paths:
 
 # dante-input CPUs
 
-- obs#163: `thread_nice` (default -5, 0 = leave, -20..=19) sets the device threads' nice. dante-input calls `setpriority` on the keeper thread `dlink-kept` inside its `start` closure, before the first `Link::start`, so every thread dlink starts there inherits it (`dstack-engine` the pump, `dstack-device`, which starts `dstack-rx`/`dstack-tx`, the PTP follower, mDNS, `dstack-app-status`); 0 = the nice they start with; the feeder sets its own. dlink's Linux normal profile asks no priority itself, and its EEVDF slice request (`slice.rs`) keeps the nice. Why: v0.4.92 raised OBS's JPEG XS and graphics threads to -5 and the pump at 0 lost 12 blocks twice on strih-snv (wakes > 5 ms late 10-17/h to 33-54/h). Raising any OBS thread's nice: read the pump's `dante-input pump: a late wake` lines per hour before and after. `tests/device_e2e.rs` checks the inherited nice with `thread_nice = 3` (a raised nice needs no privilege); it reads only threads its own device started and polls them (`dstack-rx` and the feeder come up after `start` returns). OBS's own `audio-io: audio thread` stays at nice 0.
+- obs#163, owner decision 21.12.2026: the device's threads keep the nice they start with. `thread_nice` (v0.4.93-v0.4.96) is gone and refused by name, so a config that still sets it stops the device from starting. Read `dante-input pump: a late wake` per hour when the box runs short of CPU.
 - dante-input.toml has no CPU keys. The owner ruled CPU-core pinning for dlink apps out (dstack#1, 4.11.2026). v0.4.11 had `pump_cpu`/`rx_cpu`, and v0.4.12 removed them. Because of `deny_unknown_fields`, a file that still sets them is refused at load.
 
 # dante-input status line
