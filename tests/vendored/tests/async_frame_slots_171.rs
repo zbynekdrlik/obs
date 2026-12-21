@@ -631,9 +631,10 @@ fn a_slot_frame_goes_back_to_its_pool_never_to_bfree() {
         ),
         "obs#171: the last release of a source's frame goes through async_frame_destroy"
     );
+    // the definition, not its forward declaration (`...source);`)
     let defer = squash(body(
         &src,
-        "static void obs_source_destroy_defer(struct obs_source *source)",
+        "static void obs_source_destroy_defer(struct obs_source *source)\n{",
     ));
     let decref = at(
         &defer,
