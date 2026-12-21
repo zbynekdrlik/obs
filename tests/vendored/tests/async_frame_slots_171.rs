@@ -643,6 +643,19 @@ int main(void)
 			return 152;
 		if (async_slots_due(&fp, I422, W, H, now) || graphics_tick(&fp, I422, W, H, now) || fp.disabled)
 			return 153;
+		/* upload_frame_planes copies the two: a source whose layout never fits says nothing every 10 s */
+		fp.uploads_copy += 2;
+		graphics_tick(&fp, I422, W, H, now + ASYNC_SLOTS_REPORT_NS);
+		if (last.report)
+			return 154;
+		/* a copy for another reason is reported, the planes that did not fit apart */
+		in_graphics = true;
+		async_slot_upload_plane(&fp, s, &wide, &s->frame, 0);
+		in_graphics = false;
+		fp.uploads_copy += 2;
+		graphics_tick(&fp, I422, W, H, now + 2 * ASYNC_SLOTS_REPORT_NS);
+		if (!last.report || last.report_copy != 2 || last.report_unfit != 1 || fp.uploads_unfit != 3)
+			return 155;
 		graphics_free(&fp);
 	}
 
