@@ -92,7 +92,8 @@ int main()
 	/* a forwarded line goes on; the status line is kept, not logged */
 	jxs_output_forward_log(CBJXS_SEND_LOG_INFO, "jxs send: link ON to 10.77.9.204:7100");
 	jxs_output_forward_log(CBJXS_SEND_LOG_INFO,
-		"jxs send: fps=30.0 bpp=6 auto=on frames=150 slot_fills=0 probe_us_avg/max=4.0/5.0"
+		"jxs send: fps=30.0 bpp=6 auto=on frames=150 dropped_busy=0 in_flight=1/3 fec_sent=300 fec_repaired=0"
+		" slot_fills=0 enc_threads=7 slow_wait_ms=10.30 slow_coded_ms=102.00 slow_enc_cpu_ms=12.25 slow_send_minflt/majflt/nivcsw=1/0/2 slow_wholeproc_minflt/majflt/nivcsw=5/0/40 probe_us_avg/max=4.0/5.0"
 		" resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4"
 		" pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850.0 pace_train_bytes_max=65536"
 		" datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 (issue 1387)");
@@ -103,6 +104,24 @@ int main()
 	return 0;
 }
 "#;
+
+/// obs#163: the pinned sender writes its slowest frame's words (vstack#35) right after `fec_repaired=` and
+/// before the resend words, which is where the forwarder starts taking them.
+#[test]
+fn the_pinned_sender_line_has_the_slow_frame_words_before_the_resend_words() {
+    let link = vstack::read("jxs/link/src/jxs_link.rs");
+    assert!(
+        link.contains("fec_repaired={} slot_fills={} {} {} {} {} rx_slices_lost={}"),
+        "obs#163: the pinned vstack's status line no longer has slot_fills= and four word blocks after fec_repaired="
+    );
+    assert!(
+        link.contains(
+            "\"enc_threads={} slow_wait_ms={} slow_coded_ms={} slow_enc_cpu_ms={} \
+             slow_send_minflt/majflt/nivcsw={} slow_wholeproc_minflt/majflt/nivcsw={} probe_us_avg/max={}\""
+        ),
+        "obs#163: the pinned vstack's slow-frame words (vstack#35) changed: update CB_JXS_OUT_RESEND_WORDS_NONE"
+    );
+}
 
 /// obs#164: the pinned sender still ends its line with the encoder's load, after the resend words.
 #[test]
@@ -172,7 +191,9 @@ fn the_window_line_ends_with_the_sender_s_resend_words() {
     );
     assert!(
         lines[0].ends_with(
-            " fec_repaired=0 resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=- \
+            " fec_repaired=0 slot_fills=- enc_threads=- slow_wait_ms=- slow_coded_ms=- slow_enc_cpu_ms=- \
+             slow_send_minflt/majflt/nivcsw=-/-/- slow_wholeproc_minflt/majflt/nivcsw=-/-/- probe_us_avg/max=-/- \
+             resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=- \
              pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=- \
              datagram=- jumbo=- jumbo_ups=- jumbo_downs=- jumbo_down=- probes=- \
              rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=- (issue 1387)"
@@ -185,8 +206,10 @@ fn the_window_line_ends_with_the_sender_s_resend_words() {
         "jxs-output: jxs send: link ON to 10.77.9.204:7100"
     );
     // obs#140: the pace words ride along (vstack#37 reads pace_credit_sends on strih); obs#164: so
-    // does everything after them, up to vstack v1.9.19's encode_load
-    let words = " resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4 \
+    // does everything after them, up to vstack v1.9.19's encode_load; obs#163: so does the slowest
+    // frame's split before them (vstack#35), from slot_fills=
+    let words = " slot_fills=0 enc_threads=7 slow_wait_ms=10.30 slow_coded_ms=102.00 slow_enc_cpu_ms=12.25 slow_send_minflt/majflt/nivcsw=1/0/2 slow_wholeproc_minflt/majflt/nivcsw=5/0/40 probe_us_avg/max=4.0/5.0 \
+                 resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4 \
                  pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850.0 pace_train_bytes_max=65536 \
                  datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 \
                  rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 (issue 1387)";
