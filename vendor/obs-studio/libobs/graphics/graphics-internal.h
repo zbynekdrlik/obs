@@ -145,13 +145,14 @@ struct gs_exports {
 	bool (*gs_texture_is_rect)(const gs_texture_t *tex);
 	void *(*gs_texture_get_obj)(const gs_texture_t *tex);
 
-	/* obs#171: optional, GL only */
+	/* obs#171: optional, GL only. device_* names: libobs's own gs_upload_buffer_* wrappers are found
+	 * by dlsym too, so a backend without one would resolve to the wrapper, which calls itself. */
 	gs_upload_buffer_t *(*device_upload_buffer_create)(gs_device_t *device, size_t size);
-	void (*gs_upload_buffer_destroy)(gs_upload_buffer_t *buf);
-	uint8_t *(*gs_upload_buffer_get_ptr)(gs_upload_buffer_t *buf);
-	bool (*gs_upload_buffer_gpu_done)(gs_upload_buffer_t *buf);
-	bool (*gs_texture_set_image_from_buffer)(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,
-						 uint32_t linesize);
+	void (*device_upload_buffer_destroy)(gs_upload_buffer_t *buf);
+	uint8_t *(*device_upload_buffer_get_ptr)(gs_upload_buffer_t *buf);
+	bool (*device_upload_buffer_gpu_done)(gs_upload_buffer_t *buf);
+	bool (*device_texture_set_image_from_buffer)(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,
+						     uint32_t linesize);
 
 	void (*gs_cubetexture_destroy)(gs_texture_t *cubetex);
 	uint32_t (*gs_cubetexture_get_size)(const gs_texture_t *cubetex);

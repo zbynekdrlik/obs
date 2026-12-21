@@ -2779,7 +2779,7 @@ gs_upload_buffer_t *device_upload_buffer_create(gs_device_t *, size_t)
 	return nullptr;
 }
 
-bool gs_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)
+bool device_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)
 {
 	return false;
 }

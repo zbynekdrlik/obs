@@ -2510,10 +2510,10 @@ void gs_upload_buffer_destroy(gs_upload_buffer_t *buf)
 
 	if (!gs_valid("gs_upload_buffer_destroy"))
 		return;
-	if (!buf || !graphics->exports.gs_upload_buffer_destroy)
+	if (!buf || !graphics->exports.device_upload_buffer_destroy)
 		return;
 
-	graphics->exports.gs_upload_buffer_destroy(buf);
+	graphics->exports.device_upload_buffer_destroy(buf);
 }
 
 uint8_t *gs_upload_buffer_get_ptr(gs_upload_buffer_t *buf)
@@ -2522,10 +2522,10 @@ uint8_t *gs_upload_buffer_get_ptr(gs_upload_buffer_t *buf)
 
 	if (!gs_valid_p("gs_upload_buffer_get_ptr", buf))
 		return NULL;
-	if (!graphics->exports.gs_upload_buffer_get_ptr)
+	if (!graphics->exports.device_upload_buffer_get_ptr)
 		return NULL;
 
-	return graphics->exports.gs_upload_buffer_get_ptr(buf);
+	return graphics->exports.device_upload_buffer_get_ptr(buf);
 }
 
 bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf)
@@ -2535,10 +2535,10 @@ bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf)
 	/* false keeps the buffer's bytes untouched */
 	if (!gs_valid_p("gs_upload_buffer_gpu_done", buf))
 		return false;
-	if (!graphics->exports.gs_upload_buffer_gpu_done)
+	if (!graphics->exports.device_upload_buffer_gpu_done)
 		return false;
 
-	return graphics->exports.gs_upload_buffer_gpu_done(buf);
+	return graphics->exports.device_upload_buffer_gpu_done(buf);
 }
 
 bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)
@@ -2547,10 +2547,10 @@ bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf
 
 	if (!gs_valid_p2("gs_texture_set_image_from_buffer", tex, buf))
 		return false;
-	if (!graphics->exports.gs_texture_set_image_from_buffer)
+	if (!graphics->exports.device_texture_set_image_from_buffer)
 		return false;
 
-	return graphics->exports.gs_texture_set_image_from_buffer(tex, buf, offset, linesize);
+	return graphics->exports.device_texture_set_image_from_buffer(tex, buf, offset, linesize);
 }
 
 bool gs_texture_is_rect(const gs_texture_t *tex)

@@ -303,7 +303,7 @@ fail:
 	return NULL;
 }
 
-void gs_upload_buffer_destroy(gs_upload_buffer_t *buf)
+void device_upload_buffer_destroy(gs_upload_buffer_t *buf)
 {
 	if (!buf)
 		return;
@@ -316,13 +316,13 @@ void gs_upload_buffer_destroy(gs_upload_buffer_t *buf)
 	bfree(buf);
 }
 
-uint8_t *gs_upload_buffer_get_ptr(gs_upload_buffer_t *buf)
+uint8_t *device_upload_buffer_get_ptr(gs_upload_buffer_t *buf)
 {
 	return buf ? buf->ptr : NULL;
 }
 
 /* Never waits and never flushes: glClientWaitSync with no timeout and no flag. */
-bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf)
+bool device_upload_buffer_gpu_done(gs_upload_buffer_t *buf)
 {
 	if (!buf)
 		return false;
@@ -343,12 +343,12 @@ bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf)
 }
 
 /* glTexSubImage2D of the whole texture from the buffer at offset, rows linesize bytes apart, then a
- * fence for gs_upload_buffer_gpu_done. The texture keeps its storage, so no reallocation either. */
-bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)
+ * fence for device_upload_buffer_gpu_done. The texture keeps its storage, so no reallocation either. */
+bool device_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)
 {
 	struct gs_texture_2d *tex2d = (struct gs_texture_2d *)tex;
 
-	if (!buf || !is_texture_2d(tex, "gs_texture_set_image_from_buffer"))
+	if (!buf || !is_texture_2d(tex, "device_texture_set_image_from_buffer"))
 		return false;
 	if (gs_is_compressed_format(tex->format))
 		return false;
@@ -395,7 +395,7 @@ done:
 	gl_bind_texture(tex->gl_target, 0);
 	gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, 0);
 	if (!success)
-		blog(LOG_ERROR, "gs_texture_set_image_from_buffer (GL) failed");
+		blog(LOG_ERROR, "device_texture_set_image_from_buffer (GL) failed (obs#171)");
 	return success;
 }
 
