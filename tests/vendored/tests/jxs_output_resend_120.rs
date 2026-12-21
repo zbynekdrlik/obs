@@ -239,6 +239,39 @@ fn the_window_line_ends_with_the_sender_s_resend_words() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// obs#163 (vstack#117): OBS on strih-snv ran short of CPU for ~100 ms at a time, one frame coded for
+/// 94-114 ms, and the program sender dropped the next one because its three pictures were in use.
+/// The pinned sender holds as many pictures as whole frame intervals fit in `resend_hold_ms`, 3 to
+/// 8 (800 ms = 8), so such a stall costs latency inside the receiver's reserve, not a frame.
+#[test]
+fn the_pinned_sender_holds_eight_pictures_for_an_800_ms_reserve() {
+    let squash = |s: String| s.split_whitespace().collect::<String>();
+    let send = vstack::read("jxs/link/src/jxs_send.rs");
+    let most: usize = send
+        .split("pub const MAX_FRAMES_IN_FLIGHT: usize = ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .and_then(|n| n.trim().parse().ok())
+        .expect(
+            "obs#163: the pinned vstack has one fixed number of pictures (vstack#117 is not in)",
+        );
+    assert!(
+        most >= 8,
+        "obs#163: the pinned sender holds at most {most} pictures"
+    );
+    assert!(
+        squash(vstack::read("jxs/link/src/jxs_send/options.rs")).contains(
+            "frames_in_flight:reserve_frames.clamp(super::FRAMES_IN_FLIGHT,super::MAX_FRAMES_IN_FLIGHT)"
+        ),
+        "obs#163: the pinned sender does not size its pictures from the receiver's reserve"
+    );
+    assert!(
+        squash(vstack::read("jxs/link/src/jxs_send/handoff.rs"))
+            .contains("JxsHandoff::unstarted_with(opts.frames_in_flight)"),
+        "obs#163: the pinned sender's hand-off does not use the pictures its options allow"
+    );
+}
+
 /// The settings reach the sender's config at the start (jxs-output.json keys, clamped).
 #[test]
 fn the_resend_settings_reach_the_sender_config() {
