@@ -16,3 +16,4 @@ The forked OBS. Start with `docs/HANDOVER.md`.
 - DistroAV GPU readback (NDI preview / filter stagesurface ring) → `.claude/rules/distroav-readback.md`
 - display gate (render_display budget / fps floor, every display) → `.claude/rules/mv-gate.md`
 - obs-rig (rig-service contract v2, OBS on/off, machine) → `.claude/rules/obs-rig.md`
+- async frame upload slots (cache_video, persistent GL buffers, obs#171) → `.claude/rules/async-slots.md`
