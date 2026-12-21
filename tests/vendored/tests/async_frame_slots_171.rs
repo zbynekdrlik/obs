@@ -212,7 +212,7 @@ static enum gs_buffer_upload gs_texture_set_image_from_buffer(gs_texture_t *tex,
 	if (d3d11)
 		return GS_BUFFER_UPLOAD_FAILED;
 	/* the backend's own check, before any GL call: a texture row longer than the slot's line (an
-	 * odd-width UYVY frame: 2w + 2 bytes against 2w; P010 chroma) does not fit */
+	 * odd-width UYVY frame: 2w + 2 bytes against 2w; odd-width P010 or NV12 chroma) does not fit */
 	if (linesize < tex->width * tex->pixel) {
 		unfit++;
 		return GS_BUFFER_UPLOAD_UNFIT;
@@ -621,7 +621,7 @@ int main(void)
 		graphics_free(&rp);
 	}
 
-	/* A texture the slot's layout does not fit (an odd-width UYVY frame, P010 chroma) is copied and
+	/* A texture the slot's layout does not fit (an odd-width UYVY frame, odd-width P010 or NV12 chroma) is copied and
 	 * counted; it never turns the pool off. Only a backend failure (a GL error) does. */
 	{
 		struct async_slot_pool fp;
@@ -1143,7 +1143,7 @@ fn gl_uploads_from_a_persistent_buffer_and_fences_it() {
 
 /// D3D11 keeps its upload: no buffer, and the buffer upload says no.
 #[test]
-fn d3d11_has_no_upload_buffer_and_returns_false() {
+fn d3d11_has_no_upload_buffer_and_fails_the_upload() {
     let src = code(&read(D3D11));
     let create = squash(body(
         &src,

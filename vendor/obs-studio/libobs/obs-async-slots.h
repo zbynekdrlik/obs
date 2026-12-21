@@ -540,7 +540,7 @@ static inline void async_slots_poll(struct async_slot_pool *pool)
 
 /* Graphics thread, in the graphics context: upload plane c of the slot's frame from the slot. False
  * when the plane is not the slot's (a filter re-pointed it), when the texture does not fit the slot's
- * layout (an odd-width UYVY frame: the texture row is 2w + 2 bytes, the line 2w; P010 chroma) or when
+ * layout (an odd-width UYVY frame: the texture row is 2w + 2 bytes, the line 2w; odd-width P010 or NV12 chroma) or when
  * the backend failed: the caller then copies it with gs_texture_set_image. A plane that does not fit
  * is only counted; the pool stays on for the frames that do. Only a backend failure (a GL error) stops
  * the buffer path for the pool (one backend error, not one per frame and plane); the next tick turns
