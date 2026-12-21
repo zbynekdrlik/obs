@@ -560,16 +560,6 @@ struct gs_texture_2d {
 	GLuint unpack_buffer;
 };
 
-/* obs#171: a persistently mapped pixel-unpack buffer (glBufferStorage) and the fence of its last
- * upload; see gs_upload_buffer_create in graphics.h */
-struct gs_upload_buffer {
-	gs_device_t *device;
-	GLuint buffer;
-	GLsizeiptr size;
-	uint8_t *ptr;
-	GLsync fence;
-};
-
 struct gs_texture_3d {
 	struct gs_texture base;
 

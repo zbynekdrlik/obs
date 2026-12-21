@@ -2491,69 +2491,6 @@ void gs_texture_unmap(gs_texture_t *tex)
 	graphics->exports.gs_texture_unmap(tex);
 }
 
-/* obs#171: see graphics.h. A backend without these exports has no upload buffer. */
-gs_upload_buffer_t *gs_upload_buffer_create(size_t size)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_upload_buffer_create"))
-		return NULL;
-	if (!graphics->exports.device_upload_buffer_create)
-		return NULL;
-
-	return graphics->exports.device_upload_buffer_create(graphics->device, size);
-}
-
-void gs_upload_buffer_destroy(gs_upload_buffer_t *buf)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_upload_buffer_destroy"))
-		return;
-	if (!buf || !graphics->exports.device_upload_buffer_destroy)
-		return;
-
-	graphics->exports.device_upload_buffer_destroy(buf);
-}
-
-uint8_t *gs_upload_buffer_get_ptr(gs_upload_buffer_t *buf)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid_p("gs_upload_buffer_get_ptr", buf))
-		return NULL;
-	if (!graphics->exports.device_upload_buffer_get_ptr)
-		return NULL;
-
-	return graphics->exports.device_upload_buffer_get_ptr(buf);
-}
-
-bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf)
-{
-	graphics_t *graphics = thread_graphics;
-
-	/* false keeps the buffer's bytes untouched */
-	if (!gs_valid_p("gs_upload_buffer_gpu_done", buf))
-		return false;
-	if (!graphics->exports.device_upload_buffer_gpu_done)
-		return false;
-
-	return graphics->exports.device_upload_buffer_gpu_done(buf);
-}
-
-enum gs_buffer_upload gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,
-						       uint32_t linesize)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid_p2("gs_texture_set_image_from_buffer", tex, buf))
-		return GS_BUFFER_UPLOAD_UNFIT;
-	if (!graphics->exports.device_texture_set_image_from_buffer)
-		return GS_BUFFER_UPLOAD_FAILED;
-
-	return graphics->exports.device_texture_set_image_from_buffer(tex, buf, offset, linesize);
-}
-
 bool gs_texture_is_rect(const gs_texture_t *tex)
 {
 	graphics_t *graphics = thread_graphics;

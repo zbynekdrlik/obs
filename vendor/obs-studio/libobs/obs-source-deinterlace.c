@@ -240,15 +240,12 @@ void deinterlace_update_async_video(obs_source_t *source)
 	const bool updated = source->cur_async_frame != NULL;
 	struct obs_source_frame *frame = source->prev_async_frame;
 	source->prev_async_frame = NULL;
-	/* obs#171: the reference is taken under the lock. A free_async_cache between the unlock and an
-	 * increment after it (a format change on the source thread) would drop the frame's last reference:
-	 * a slot frame would go back to its pool and be written while it is uploaded here. */
-	if (frame)
-		os_atomic_inc_long(&frame->refs);
 
 	pthread_mutex_unlock(&source->async_mutex);
 
 	if (frame) {
+		os_atomic_inc_long(&frame->refs);
+
 		if (set_async_texture_size(source, frame)) {
 			update_async_textures(source, frame, source->async_prev_textures, source->async_prev_texrender);
 		}

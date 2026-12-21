@@ -12,26 +12,16 @@
  * spread over the tick, a thread that copies the two senders' 8 MB frames out each tick, and in the
  * loaded pass busy codec threads.
  *
- * obs#171: ways 7 and 8 are libobs's new path. The decoder thread writes each frame straight into a
- * slot of a persistently mapped pixel buffer (as cache_video's copy_frame_data does), and the timed
- * thread only polls the slots' fences and runs glTexSubImage2D from the slot plus a fence: no copy.
- * A slot is written again only after its fence signalled (the timed thread polls, the decoder never
- * calls GL). Way 7 keeps the slots in client memory (GL_CLIENT_STORAGE_BIT, what libobs uses), way 8
- * lets the driver choose. Their run also reads one frame back from a slot with the CPU, as an async
- * filter would, against the same read from malloc memory.
- *
  * It needs no display, no root and no headers: a GPU, libEGL and a C compiler.
  *
  *   cc -O2 -o gl-upload-bench gl_upload_bench.c -lpthread -ldl && ./gl-upload-bench
  *
- * About two minutes. Options: -t <seconds per run> -j <busy threads in the loaded pass, 0 = no
+ * About a minute and a half. Options: -t <seconds per run> -j <busy threads in the loaded pass, 0 = no
  * loaded pass> -d <EGL device> -w <ways>: only these, by number (0 = libobs's own ... 6 = no pixel
- * buffer, 7 and 8 = the decoder writes a persistent slot), e.g. -w 078
+ * buffer), e.g. -w 056
  *
- * The phases, ONE INPUT, `stage` and the whole tick are the graphics thread's, in ms. The phases and
- * ONE INPUT are per input and tick (p50/p95 over every input's samples); `stage` and the whole tick
- * are per tick. `decoder` is the decoder thread's write of one input's frame (into malloc memory, or
- * into the slot for ways 7 and 8). */
+ * All numbers are the graphics thread's, in ms. The phases and ONE INPUT are per input and tick
+ * (p50/p95 over every input's samples); `stage` and the whole tick are per tick. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <emmintrin.h>
@@ -153,22 +143,6 @@ static void put(int *v, int value)
 	__atomic_store_n(v, value, __ATOMIC_RELEASE);
 }
 
-/* obs#171: the persistent slots of ways 7 and 8, FRAMES per input, each one I422 frame with its
- * planes packed as libobs's slot does (each plane at a 64-byte boundary). Frame n of an input lives
- * in slot n % FRAMES. The decoder writes a FREE slot and makes it FULL; the timed thread uploads a
- * FULL slot and fences it (FENCED); its poll makes a FENCED slot FREE once the fence signalled. */
-enum slot_state { SLOT_FREE, SLOT_FULL, SLOT_FENCED };
-static int slotted_run;
-static unsigned slot_buf[INPUTS][FRAMES];
-static uint8_t *slot_mem[INPUTS][FRAMES];
-static int slot_state[INPUTS][FRAMES];
-static size_t slot_offset[PLANES];
-static long slot_size;
-
-/* the decoder's write of one input's frame, and how often it waited for a slot */
-static double dec_wall[SAMPLES], dec_cpu[SAMPLES];
-static int dec_n, dec_waits;
-
 /* Each tick's frames ahead of the graphics thread, one input after another spread over the tick,
  * as four decoders deliver them. */
 static void *decoder(void *arg)
@@ -180,31 +154,9 @@ static void *decoder(void *arg)
 			usleep(500);
 			continue;
 		}
-		for (int i = 0; i < INPUTS && !get(&stopping); i++) {
-			uint8_t *dst[PLANES];
-			const int s = done % FRAMES;
-			if (slotted_run) {
-				/* the slot's last upload must be off the GPU: the timed thread's poll says so */
-				while (get(&slot_state[i][s]) != SLOT_FREE && !get(&stopping)) {
-					dec_waits++;
-					usleep(200);
-				}
-				for (int p = 0; p < PLANES; p++)
-					dst[p] = slot_mem[i][s] + slot_offset[p];
-			} else {
-				for (int p = 0; p < PLANES; p++)
-					dst[p] = frame[i][s][p];
-			}
-			const int64_t w0 = clock_ns(CLOCK_MONOTONIC), c0 = clock_ns(CLOCK_THREAD_CPUTIME_ID);
+		for (int i = 0; i < INPUTS; i++) {
 			for (int p = 0; p < PLANES; p++)
-				memset(dst[p], (done * 7 + i * 31 + p) & 255, plane_size(p));
-			if (dec_n < SAMPLES) {
-				dec_wall[dec_n] = (double)(clock_ns(CLOCK_MONOTONIC) - w0) / 1e6;
-				dec_cpu[dec_n] = (double)(clock_ns(CLOCK_THREAD_CPUTIME_ID) - c0) / 1e6;
-				dec_n++;
-			}
-			if (slotted_run)
-				put(&slot_state[i][s], SLOT_FULL);
+				memset(frame[i][done % FRAMES][p], (done * 7 + i * 31 + p) & 255, plane_size(p));
 			usleep((useconds_t)(TICK_NS / 1000 / (2 * INPUTS)));
 		}
 		done++;
@@ -272,7 +224,7 @@ static void *busy(void *arg)
 }
 
 /* ---- the upload, in each way ---- */
-enum way { NOW, SUBIMAGE, STREAM, PERSISTENT, PERSISTENT_CLIENT, NT_COPY, NO_PBO, SLOT, SLOT_DEVICE, WAYS };
+enum way { NOW, SUBIMAGE, STREAM, PERSISTENT, PERSISTENT_CLIENT, NT_COPY, NO_PBO, WAYS };
 static const char *way_name[WAYS] = {
 	"now: map-invalidate + glTexImage2D (libobs)",
 	"glTexSubImage2D instead",
@@ -281,17 +233,10 @@ static const char *way_name[WAYS] = {
 	"persistent ring in client memory + SubImage, a fence per slot",
 	"now, with a non-temporal (streaming) copy",
 	"no pixel buffer: glTexSubImage2D from the frame",
-	"obs#171: the decoder writes a persistent slot (client memory); SubImage from it + a fence",
-	"obs#171: the decoder writes a persistent slot (driver's memory); SubImage from it + a fence",
 };
 static int persistent(enum way way)
 {
 	return way == PERSISTENT || way == PERSISTENT_CLIENT;
-}
-/* obs#171: the frame already sits in a slot the decoder wrote */
-static int slotted(enum way way)
-{
-	return way == SLOT || way == SLOT_DEVICE;
 }
 /* per input and tick; WAIT is the fence wait before a persistent slot is written again */
 enum phase { WAIT, MAP, COPY, UNMAP, TEXIMAGE, DRAW, PHASES };
@@ -300,8 +245,6 @@ static const char *phase_name[PHASES] = {"wait", "map", "copy", "unmap", "texima
 static unsigned tex[INPUTS][PLANES], pbo[INPUTS][PLANES][RING], target_tex[INPUTS], target_fbo[INPUTS];
 static uint8_t *mapped[INPUTS][PLANES][RING];
 static P fence[INPUTS][PLANES][RING];
-static P slot_fence[INPUTS][FRAMES]; /* obs#171: the last upload from each slot */
-static int slot_late;                 /* obs#171: ticks whose slot the decoder had not filled yet */
 static unsigned stage_pbo[SENDERS][RING], program;
 static int has_buffer_storage;
 /* [PHASES] = the input's whole upload and draw; ticks: [0] stage, [1] the whole tick */
@@ -405,22 +348,6 @@ static void make_objects(enum way way)
 		}
 		glBindBuffer(PACK, 0);
 	}
-	if (slotted(way)) {
-		/* obs#171: libobs's slot: read + write, persistent, coherent; way 7 in client memory */
-		const unsigned bits = 0x0001 | 0x0002 | 0x0040 | 0x0080;
-		for (int i = 0; i < INPUTS; i++)
-			for (int s = 0; s < FRAMES; s++) {
-				glGenBuffers(1, &slot_buf[i][s]);
-				glBindBuffer(UNPACK, slot_buf[i][s]);
-				glBufferStorage(UNPACK, slot_size, NULL, bits | (way == SLOT ? 0x0200 : 0));
-				slot_mem[i][s] = glMapBufferRange(UNPACK, 0, slot_size, bits);
-				if (!slot_mem[i][s])
-					die("no persistent slot mapping");
-				slot_fence[i][s] = NULL;
-				put(&slot_state[i][s], SLOT_FREE);
-			}
-		glBindBuffer(UNPACK, 0);
-	}
 	ok("make the objects");
 }
 
@@ -441,16 +368,6 @@ static void drop_objects(enum way way)
 	}
 	for (int s = 0; s < SENDERS; s++)
 		glDeleteBuffers(RING, stage_pbo[s]);
-	if (slotted(way))
-		for (int i = 0; i < INPUTS; i++)
-			for (int s = 0; s < FRAMES; s++) {
-				if (slot_fence[i][s]) {
-					glDeleteSync(slot_fence[i][s]);
-					slot_fence[i][s] = NULL;
-				}
-				glDeleteBuffers(1, &slot_buf[i][s]); /* unmaps it */
-				slot_mem[i][s] = NULL;
-			}
 	ok("drop the objects");
 }
 
@@ -486,93 +403,9 @@ static void stream_copy(uint8_t *dst, const uint8_t *src, size_t size)
 	_mm_sfence();
 }
 
-/* obs#171: libobs's new path for one input. The poll (async_slots_poll) frees every slot whose
- * upload the GPU finished; then gs_texture_set_image_from_buffer per plane: bind the slot, the row
- * length, glTexSubImage2D at the plane's offset, a new fence for the slot. No copy on this thread. */
-static void upload_slot(int input, int tick)
-{
-	const int k = tick * INPUTS + input, s = tick % FRAMES;
-	struct span t = span_now();
-	for (int f = 0; f < FRAMES; f++) {
-		if (get(&slot_state[input][f]) != SLOT_FENCED)
-			continue;
-		const unsigned r = glClientWaitSync(slot_fence[input][f], 0, 0); /* no wait, no flush */
-		if (r == 0x911D)                                                  /* WAIT_FAILED */
-			die("a slot's fence failed");
-		if (r == 0x911B) /* TIMEOUT_EXPIRED: still on the GPU */
-			continue;
-		glDeleteSync(slot_fence[input][f]);
-		slot_fence[input][f] = NULL;
-		put(&slot_state[input][f], SLOT_FREE);
-	}
-	ADD(WAIT, k, &t);
-	if (get(&slot_state[input][s]) != SLOT_FULL) {
-		slot_late++; /* libobs would keep the last picture */
-		return;
-	}
-	for (int p = 0; p < PLANES; p++) {
-		const int w = p ? W / 2 : W;
-		glBindBuffer(UNPACK, slot_buf[input][s]);
-		ok("bind the slot");
-		glPixelStorei(0x0CF2, w); /* GL_UNPACK_ROW_LENGTH = the plane's linesize */
-		glPixelStorei(0x0CF5, 1);
-		glBindTexture(TEX2D, tex[input][p]);
-		ok("bind the texture");
-		glTexSubImage2D(TEX2D, 0, 0, 0, w, H, RED, UBYTE, (const void *)(uintptr_t)slot_offset[p]);
-		ok("glTexSubImage2D from the slot");
-		glBindTexture(TEX2D, 0);
-		ok("unbind the texture");
-		glPixelStorei(0x0CF2, 0);
-		glPixelStorei(0x0CF5, 1); /* the bench's own alignment (libobs restores GL's default, 4) */
-		glBindBuffer(UNPACK, 0);
-		ok("unbind the slot");
-		if (slot_fence[input][s])
-			glDeleteSync(slot_fence[input][s]);
-		slot_fence[input][s] = glFenceSync(0x9117, 0);
-		ok("glFenceSync");
-	}
-	ADD(TEXIMAGE, k, &t);
-	put(&slot_state[input][s], SLOT_FENCED);
-}
-
-/* obs#171: a CPU read of one whole frame (all planes) out of a slot, as an async filter reading a
- * cached frame does, against the same read out of malloc memory. Each source is read once, after
- * 96 MB of writes, so neither sits in a cache; the least of FRAMES reads. */
-static double read_from_slot, read_from_heap;
-static void read_back(void)
-{
-	uint8_t *to = malloc((size_t)slot_size);
-	double from_slot = 1e9, from_heap = 1e9;
-	if (!to)
-		die("out of memory");
-	for (int i = 0; i < INPUTS; i++)
-		for (int s = 0; s < FRAMES; s++)
-			memset(slot_mem[i][s], 16 + s, (size_t)slot_size);
-	for (int s = 0; s < FRAMES; s++) {
-		int64_t t0 = clock_ns(CLOCK_MONOTONIC);
-		memcpy(to, slot_mem[0][s], (size_t)slot_size);
-		__asm__ volatile("" : : "r"(to) : "memory");
-		const double a = (double)(clock_ns(CLOCK_MONOTONIC) - t0) / 1e6;
-		t0 = clock_ns(CLOCK_MONOTONIC);
-		for (int p = 0; p < PLANES; p++)
-			memcpy(to + slot_offset[p], frame[0][s][p], plane_size(p));
-		__asm__ volatile("" : : "r"(to) : "memory");
-		const double b = (double)(clock_ns(CLOCK_MONOTONIC) - t0) / 1e6;
-		from_slot = a < from_slot ? a : from_slot;
-		from_heap = b < from_heap ? b : from_heap;
-	}
-	read_from_slot = from_slot;
-	read_from_heap = from_heap;
-	free(to);
-}
-
 static void upload(enum way way, int input, int tick)
 {
 	const int k = tick * INPUTS + input;
-	if (slotted(way)) {
-		upload_slot(input, tick);
-		return;
-	}
 	for (int p = 0; p < PLANES; p++) {
 		const uint8_t *data = frame[input][tick % FRAMES][p];
 		const size_t size = plane_size(p);
@@ -666,10 +499,6 @@ static void run(enum way way, int ticks, int busy_threads)
 	put(&staged_tick, -1);
 	put(&stopping, 0);
 	make_objects(way);
-	dec_n = dec_waits = slot_late = 0;
-	slotted_run = slotted(way);
-	if (slotted_run)
-		read_back();
 	pthread_create(&dec, NULL, decoder, NULL);
 	pthread_create(&copier, NULL, sender_copy, NULL);
 	for (int i = 0; i < busy_threads; i++)
@@ -739,13 +568,6 @@ static void run(enum way way, int ticks, int busy_threads)
 	       pct(in_wall[PHASES], samples, .5), pct(in_wall[PHASES], samples, .95), pct(in_cpu[PHASES], samples, .5),
 	       pct(tick_wall[0], ticks, .5), pct(tick_wall[0], ticks, .95), pct(tick_wall[1], ticks, .5),
 	       pct(tick_wall[1], ticks, .95));
-	/* obs#171: the other thread's share: the decoder's write of one input's frame */
-	printf("  decoder per input frame p50 %.2f ms p95 %.2f ms cpu p50 %.2f ms p95 %.2f ms", pct(dec_wall, dec_n, .5),
-	       pct(dec_wall, dec_n, .95), pct(dec_cpu, dec_n, .5), pct(dec_cpu, dec_n, .95));
-	if (slotted(way))
-		printf(" | waited for a free slot %d times, %d uploads found no frame yet | a CPU read of one frame: from a slot %.2f ms, from malloc %.2f ms",
-		       dec_waits, slot_late, read_from_slot, read_from_heap);
-	printf("\n");
 	fflush(stdout);
 }
 
@@ -845,17 +667,12 @@ int main(int argc, char **argv)
 				memset(frame[i][f][p], 128, plane_size(p));
 			}
 	make_program();
-	/* obs#171: a slot holds one I422 frame, each plane at a 64-byte boundary, as in libobs */
-	for (int p = 0; p < PLANES; p++) {
-		slot_offset[p] = (size_t)slot_size;
-		slot_size += (long)((plane_size(p) + 63) & ~(size_t)63);
-	}
 	printf("ms; %d inputs %dx%d I422, 30 ticks/s, %d ticks (%.1f s) per run\n", INPUTS, W, H, ticks, ticks / 30.0);
 	for (int loaded = 0; loaded < (busy_threads ? 2 : 1); loaded++)
 		for (int way = 0; way < WAYS; way++) {
 			if (ways && !strchr(ways, '0' + way))
 				continue;
-			if ((persistent((enum way)way) || slotted((enum way)way)) && !has_buffer_storage) {
+			if (persistent((enum way)way) && !has_buffer_storage) {
 				printf("%s: skipped, no GL 4.4 and no GL_ARB_buffer_storage\n", way_name[way]);
 				continue;
 			}
