@@ -250,17 +250,29 @@ fn the_pinned_sender_holds_eight_pictures_for_an_800_ms_reserve() {
     let most: usize = send
         .split("pub const MAX_FRAMES_IN_FLIGHT: usize = ")
         .nth(1)
-        .and_then(|rest| rest.split(';').next())
+        .expect("obs#163: the pinned vstack has no MAX_FRAMES_IN_FLIGHT (vstack#117 is not in)")
+        .split(';')
+        .next()
         .and_then(|n| n.trim().parse().ok())
         .expect(
-            "obs#163: the pinned vstack has one fixed number of pictures (vstack#117 is not in)",
+            "obs#163: the pinned vstack's MAX_FRAMES_IN_FLIGHT is no plain number: read it here",
         );
     assert!(
         most >= 8,
         "obs#163: the pinned sender holds at most {most} pictures"
     );
+    let options = squash(vstack::read("jxs/link/src/jxs_send/options.rs"));
     assert!(
-        squash(vstack::read("jxs/link/src/jxs_send/options.rs")).contains(
+        options.contains("letreserve_frames=(hold_msasu64*crate::jxs_link::JXS_FPS/1000)asusize;"),
+        "obs#163: the pinned sender no longer counts the whole frame intervals in the reserve"
+    );
+    assert!(
+        squash(vstack::read("jxs/send-ffi/src/lib.rs"))
+            .contains(".with_resend(check_resend_hold_ms(c.resend_hold_ms)?,"),
+        "obs#163: the pinned C ABI does not hand resend_hold_ms to the sender's options"
+    );
+    assert!(
+        options.contains(
             "frames_in_flight:reserve_frames.clamp(super::FRAMES_IN_FLIGHT,super::MAX_FRAMES_IN_FLIGHT)"
         ),
         "obs#163: the pinned sender does not size its pictures from the receiver's reserve"
