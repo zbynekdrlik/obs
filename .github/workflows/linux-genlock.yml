@@ -434,10 +434,12 @@ jobs:
         # job range of this file never names it.)
         # libvlc-dev + vlc-plugin-base: vlc_audio_through_amem_80 plays a WAV through real libvlc 3
         # (adummy, amem, wav, araw) to prove VLC's audio reaches OBS's callbacks (obs#80).
+        # uthash-dev: the_pool_header_compiles_in_libobs_without_the_stubs compiles obs-internal.h,
+        # whose util/uthash.h includes the system <uthash.h> (obs#171).
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential libjansson-dev libsimde-dev libvlc-dev vlc-plugin-base
+          sudo apt-get install -y --no-install-recommends build-essential libjansson-dev libsimde-dev libvlc-dev vlc-plugin-base uthash-dev
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
