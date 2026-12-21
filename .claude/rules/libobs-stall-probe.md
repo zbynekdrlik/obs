@@ -33,3 +33,5 @@ paths:
   ```
   Run it as `LD_LIBRARY_PATH=build_ubuntu/libobs:build_ubuntu/libobs-opengl xvfb-run -a <bin> libobs/data/`.
 - An async video filter's `filter_video` runs under the source's async_mutex inside `async_tick`. A sleeping filter is how the test makes a lock wait deterministic.
+- obs#163: a lagged render tick can have no `stall-probe: graphics loop` line at all. The probe logs at most 20 lines/s (its hourly `not logged (over 20 lines/s)` counter), and the video output thread lines of the same overload use them up. Count lagged ticks from `program-render-audit ... lagged=`, and per camera from consumed + dropped_due over the audit window's slots: one lagged tick = one copy and one gap on every grid-release camera. In a graphics line, `past_deadline` of a tick that did not sleep is how far its end ran past the NEXT tick's deadline, not how late it started.
+- Box reads cost the box: a grep over a 1 GB OBS log on strih-snv during a show cost the program JPEG XS output 4 frames (obs#163, 21.12.2026). Run reads under `nice -n 19`, on the current log, with a time window.

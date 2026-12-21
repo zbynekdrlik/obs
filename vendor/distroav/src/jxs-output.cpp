@@ -52,12 +52,16 @@
 
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <cinttypes>
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <thread>
+
+#include <sys/resource.h>
 
 #include "plugin-support.h"
 #include "camera_box_jxs_send.h"
@@ -81,6 +85,8 @@
 #define PROP_SEND_SLICE_100US "send_slice_100us"
 #define PROP_SEND_FIFO_PRIO "send_fifo_prio"
 #define PROP_SEND_NICE "send_nice"
+/* obs#163: the nice of the threads the sender's open starts (jxs-output.json key, -5 unless set) */
+#define PROP_ENCODER_NICE "encoder_nice"
 
 /* camera-box#1387: true only on the supervisor's thread while it stops a dead sender. libobs runs
  * info.stop synchronously on the stopping thread for this raw output, so jxs_output_stop reads it
@@ -102,6 +108,7 @@ struct jxs_output {
 	uint8_t send_slice_100us = 0;
 	uint8_t send_fifo_prio = 0;
 	int8_t send_nice = 0;
+	int8_t encoder_nice = CB_JXS_OUT_ENCODER_NICE_DEFAULT;
 	/* running state */
 	std::mutex tx_mutex;
 	cbjxs_sender *tx = nullptr;
@@ -194,6 +201,7 @@ static void jxs_output_getdefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, PROP_SEND_SLICE_100US, 0);
 	obs_data_set_default_int(settings, PROP_SEND_FIFO_PRIO, 0);
 	obs_data_set_default_int(settings, PROP_SEND_NICE, 0);
+	obs_data_set_default_int(settings, PROP_ENCODER_NICE, CB_JXS_OUT_ENCODER_NICE_DEFAULT);
 }
 
 static obs_properties_t *jxs_output_getproperties(void *)
@@ -218,6 +226,8 @@ static obs_properties_t *jxs_output_getproperties(void *)
 			       CB_JXS_OUT_SEND_FIFO_PRIO_MAX, 1);
 	obs_properties_add_int(props, PROP_SEND_NICE, "Send thread nice (0 = unchanged)", CB_JXS_OUT_SEND_NICE_MIN,
 			       CB_JXS_OUT_SEND_NICE_MAX, 1);
+	obs_properties_add_int(props, PROP_ENCODER_NICE, "Feed and encoder threads nice (0 = unchanged)",
+			       CB_JXS_OUT_SEND_NICE_MIN, CB_JXS_OUT_SEND_NICE_MAX, 1);
 	return props;
 }
 
@@ -237,6 +247,7 @@ static void jxs_output_update(void *data, obs_data_t *settings)
 	o->send_slice_100us = cb_jxs_out_send_slice_100us(obs_data_get_int(settings, PROP_SEND_SLICE_100US));
 	o->send_fifo_prio = cb_jxs_out_send_fifo_prio(obs_data_get_int(settings, PROP_SEND_FIFO_PRIO));
 	o->send_nice = cb_jxs_out_send_nice(obs_data_get_int(settings, PROP_SEND_NICE));
+	o->encoder_nice = cb_jxs_out_encoder_nice(obs_data_get_int(settings, PROP_ENCODER_NICE));
 }
 
 static void *jxs_output_create(obs_data_t *settings, obs_output_t *output)
@@ -256,6 +267,54 @@ static bool jxs_output_start_failed(jxs_output *o, const std::string &msg, const
 			obs_output_get_name(o->output), msg.c_str());
 	obs_output_set_last_error(o->output, last_error);
 	return false;
+}
+
+/* obs#163: lowers the calling thread's nice to `nice` just before cbjxs_send_open, so every thread
+ * the library starts from that call inherits it (jxs-open, jxs-feed, jxs-send, and the encoder's
+ * jxe-* that jxs-open creates at each session open). `*had` = the thread's own nice, given back by
+ * jxs_output_restore_nice right after the open: the caller is the UI thread at load or
+ * jxs-output-retry, and neither keeps it. 0 = unchanged. A refusal (RLIMIT_NICE) is a warning and
+ * the sender opens as before. Returns whether the nice was changed (then it must be given back). */
+static bool jxs_output_take_nice(jxs_output *o, int nice, int *had)
+{
+	/* the retry opens every 2 s while the target is down: one line per value and outcome */
+	static int logged = 1000;
+	errno = 0;
+	*had = getpriority(PRIO_PROCESS, 0);
+	if (nice == 0)
+		return false;
+	if (*had == -1 && errno != 0) {
+		const int err = errno;
+		if (logged != 2000) {
+			logged = 2000;
+			obs_log(LOG_WARNING, "jxs-output '%s': the thread's nice unreadable: %s -- the feed and encoder threads start at it (obs#163)",
+				obs_output_get_name(o->output), strerror(err));
+		}
+		return false;
+	}
+	if (setpriority(PRIO_PROCESS, 0, nice) == 0) {
+		if (logged != nice) {
+			logged = nice;
+			obs_log(LOG_INFO, "jxs-output '%s': feed and encoder threads at nice %d (encoder_nice, obs#163)",
+				obs_output_get_name(o->output), nice);
+		}
+		return true;
+	}
+	const int err = errno;
+	if (logged != nice - 100) {
+		logged = nice - 100;
+		obs_log(LOG_WARNING, "jxs-output '%s': nice %d refused: %s -- the feed and encoder threads start at %d (obs#163)",
+			obs_output_get_name(o->output), nice, strerror(err), *had);
+	}
+	return false;
+}
+
+/* obs#163: gives the opening thread its own nice back (a higher nice needs no right). */
+static void jxs_output_restore_nice(jxs_output *o, int had)
+{
+	if (setpriority(PRIO_PROCESS, 0, had) != 0)
+		obs_log(LOG_WARNING, "jxs-output '%s': the opening thread's nice %d not given back: %s (obs#163)",
+			obs_output_get_name(o->output), had, strerror(errno));
 }
 
 static bool jxs_output_start(void *data)
@@ -292,6 +351,7 @@ static bool jxs_output_start(void *data)
 			"the canvas is not BT.709 limited range");
 	const double framerate = video_output_get_frame_rate(video);
 	std::string target, cores;
+	int encoder_nice = 0;
 	cbjxs_send_config cfg = {};
 	{
 		std::lock_guard<std::mutex> lock(o->settings_mutex);
@@ -306,12 +366,18 @@ static bool jxs_output_start(void *data)
 		cfg.send_slice_100us = o->send_slice_100us;
 		cfg.send_fifo_prio = o->send_fifo_prio;
 		cfg.send_nice = o->send_nice;
+		encoder_nice = o->encoder_nice;
 	}
 	cfg.target = target.c_str();
 	cfg.cores = cores.c_str();
 	cfg.emit_fps = cb_jxs_out_fps(framerate);
 	char err[256] = "";
+	/* obs#163: the threads this open starts inherit the encoder nice; the caller keeps its own */
+	int had_nice = 0;
+	const bool niced = jxs_output_take_nice(o, encoder_nice, &had_nice);
 	cbjxs_sender *tx = cbjxs_send_open(&cfg, err, sizeof err);
+	if (niced)
+		jxs_output_restore_nice(o, had_nice);
 	if (!tx)
 		return jxs_output_start_failed(o, "cannot start the sender to '" + target + "': " + err, err);
 	{
