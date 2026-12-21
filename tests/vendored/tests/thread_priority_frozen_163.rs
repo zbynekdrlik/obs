@@ -25,6 +25,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
         } else if path
             .extension()
             .is_some_and(|e| ["c", "h", "cpp", "hpp", "rs"].iter().any(|x| e == *x))
+            || path.file_name().is_some_and(|n| n == "Cargo.toml")
         {
             out.push(path);
         }
@@ -39,9 +40,16 @@ fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
     let mut hits: Vec<&'static str> = [
         "setpriority(",
         "SYS_setpriority",
+        "__NR_setpriority",
         "sched_setattr",
+        "sched_setparam",
         "pthread_setschedparam",
+        "pthread_setschedprio",
+        "pthread_attr_setschedparam",
+        "pthread_attr_setschedpolicy",
         "SetThreadPriority",
+        "thread-priority",
+        "thread_priority::",
     ]
     .into_iter()
     .filter(|call| text.contains(call))
@@ -49,12 +57,17 @@ fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
     if !is_render_tick_pin && text.contains("sched_setscheduler") {
         hits.push("sched_setscheduler");
     }
-    // `nice(` as a call of its own, not the end of a longer name like `send_nice(`
+    // `nice(` as a call of libc's: not the end of a longer name (`send_nice(`), not a method
+    // (`.nice(`, `->nice(`), not a definition (`fn nice(`), not the man page `nice(2)`
     let bare_nice = text.match_indices("nice(").any(|(at, _)| {
-        text[..at]
+        let before = &text[..at];
+        let after = &text[at + "nice(".len()..];
+        before
             .chars()
             .next_back()
-            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '>'))
+            && !before.ends_with("fn ")
+            && !after.starts_with("2)")
     });
     if bare_nice {
         hits.push("nice(");
@@ -79,7 +92,30 @@ fn the_check_sees_each_way_of_setting_a_priority() {
             "obs#163: the check misses {call}"
         );
     }
-    assert!(priority_calls("cfg.send_nice = o->send_nice; set_send_nice(s, 1);", false).is_empty());
+    for not_a_call in [
+        "cfg.send_nice = o->send_nice; set_send_nice(s, 1);",
+        "o.nice(3); p->nice(3); fn nice(x: i32) {}",
+        "// see nice(2) and setpriority's man page",
+    ] {
+        assert!(
+            priority_calls(not_a_call, false).is_empty(),
+            "obs#163: the check reports {not_a_call}"
+        );
+    }
+    for call in [
+        "pthread_setschedprio(t, 5);",
+        "pthread_attr_setschedparam(&a, &p);",
+        "pthread_attr_setschedpolicy(&a, SCHED_RR);",
+        "sched_setparam(0, &p);",
+        "syscall(__NR_setpriority, 0, 0, -5);",
+        "thread-priority = \"1\"",
+        "thread_priority::set_current_thread_priority(p)",
+    ] {
+        assert!(
+            !priority_calls(call, false).is_empty(),
+            "obs#163: the check misses {call}"
+        );
+    }
     assert!(priority_calls("sched_setscheduler(0, SCHED_FIFO, &p);", true).is_empty());
 }
 
@@ -106,6 +142,17 @@ fn no_obs_thread_sets_a_nice() {
             (!hits.is_empty()).then(|| format!("{} ({})", f.display(), hits.join(", ")))
         })
         .collect();
+    let pin = fs::read_to_string(
+        root()
+            .join("vendor/obs-studio/libobs")
+            .join(RENDER_TICK_PIN),
+    )
+    .expect("read the render tick's pin");
+    assert_eq!(
+        pin.matches("sched_setscheduler(").count(),
+        3,
+        "obs#163: the render tick's pin switches the scheduler class in its three v0.4.90 places only"
+    );
     assert!(
         found.is_empty(),
         "obs#163: the thread priorities are frozen at v0.4.90's (owner, camera-box#1637), but these set a priority: {found:?}"

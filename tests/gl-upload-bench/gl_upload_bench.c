@@ -26,6 +26,7 @@
 #include <dlfcn.h>
 #include <emmintrin.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,7 +132,7 @@ static size_t plane_size(int p)
 	return (size_t)(p ? W / 2 : W) * H;
 }
 static uint8_t *frame[INPUTS][FRAMES][PLANES];
-static int now_tick, stopping;
+static int now_tick, staged_tick = -1, stopping;
 
 static int get(const int *v)
 {
@@ -163,29 +164,39 @@ static void *decoder(void *arg)
 	return NULL;
 }
 
-/* The senders' worker: copies each sender's read-back frame (8 MB) out once a tick. */
+/* The senders' worker: once a tick's targets are staged, copies each sender's read-back frame (8 MB)
+ * out, as the NDI senders' ring worker does after the aux pass. It reads a ring of RING frames per
+ * sender (48 MB, more than a last-level cache), so the source arrives cold like a GPU-written one. */
 static void *sender_copy(void *arg)
 {
 	const size_t n = (size_t)W * H * 4;
-	uint8_t *from = malloc(n), *to = malloc(n);
+	uint8_t *from[SENDERS][RING], *to = malloc(n);
 	int seen = -1;
 	(void)arg;
-	if (!from || !to)
+	if (!to)
 		die("out of memory");
-	memset(from, 3, n);
+	for (int s = 0; s < SENDERS; s++)
+		for (int r = 0; r < RING; r++) {
+			from[s][r] = malloc(n);
+			if (!from[s][r])
+				die("out of memory");
+			memset(from[s][r], 3 + s + r, n);
+		}
 	while (!get(&stopping)) {
-		const int tick = get(&now_tick);
-		if (tick == seen) {
+		const int tick = get(&staged_tick);
+		if (tick == seen || tick < 0) {
 			usleep(500);
 			continue;
 		}
 		seen = tick;
 		for (int s = 0; s < SENDERS; s++) {
-			from[s] = (uint8_t)tick;
-			memcpy(to, from, n);
+			memcpy(to, from[s][tick % RING], n);
+			__asm__ volatile("" : : "r"(to) : "memory"); /* the copy is not a dead store */
 		}
 	}
-	free(from);
+	for (int s = 0; s < SENDERS; s++)
+		for (int r = 0; r < RING; r++)
+			free(from[s][r]);
 	free(to);
 	return NULL;
 }
@@ -485,6 +496,7 @@ static void run(enum way way, int ticks, int busy_threads)
 	memset(tick_wall, 0, sizeof tick_wall);
 	memset(tick_cpu, 0, sizeof tick_cpu);
 	put(&now_tick, 0);
+	put(&staged_tick, -1);
 	put(&stopping, 0);
 	make_objects(way);
 	pthread_create(&dec, NULL, decoder, NULL);
@@ -528,6 +540,7 @@ static void run(enum way way, int ticks, int busy_threads)
 		}
 		glFlush();
 		add(&tick_wall[0][tick], &tick_cpu[0][tick], &t);
+		put(&staged_tick, tick);
 		struct span whole = tick_start;
 		add(&tick_wall[1][tick], &tick_cpu[1][tick], &whole);
 		due += TICK_NS;
@@ -598,13 +611,14 @@ static void open_gl(int wanted)
 found:
 	L(glGetError), L(glGenTextures), L(glBindTexture), L(glActiveTexture), L(glTexParameteri), L(glTexImage2D);
 	L(glTexSubImage2D), L(glGetTexImage), L(glPixelStorei), L(glGenBuffers), L(glBindBuffer), L(glBufferData);
-	L(glBufferStorage), L(glMapBufferRange), L(glMapBuffer), L(glUnmapBuffer), L(glGenFramebuffers);
+	L(glMapBufferRange), L(glMapBuffer), L(glUnmapBuffer), L(glGenFramebuffers);
 	L(glBindFramebuffer), L(glFramebufferTexture2D), L(glViewport), L(glCreateShader), L(glShaderSource);
 	L(glCompileShader), L(glGetShaderiv), L(glCreateProgram), L(glAttachShader), L(glLinkProgram);
 	L(glGetProgramiv), L(glUseProgram), L(glGetUniformLocation), L(glUniform1i), L(glGenVertexArrays);
 	L(glBindVertexArray), L(glDrawArrays), L(glFlush), L(glDeleteTextures), L(glDeleteBuffers), L(glDeleteFramebuffers);
 	L(glFenceSync), L(glClientWaitSync), L(glDeleteSync), L(glGetIntegerv), L(glGetStringi);
-	/* the persistent ways need GL 4.4 or ARB_buffer_storage */
+	/* the persistent ways need GL 4.4 or ARB_buffer_storage, and the entry point */
+	*(P *)&glBufferStorage = eglGetProcAddress_("glBufferStorage");
 	int major = 0, minor = 0, extensions = 0;
 	glGetIntegerv(0x821B, &major);
 	glGetIntegerv(0x821C, &minor);
@@ -612,6 +626,7 @@ found:
 	glGetIntegerv(0x821D, &extensions);
 	for (int i = 0; i < extensions && !has_buffer_storage; i++)
 		has_buffer_storage = !strcmp(glGetStringi(0x1F03, (unsigned)i), "GL_ARB_buffer_storage");
+	has_buffer_storage = has_buffer_storage && glBufferStorage;
 	ok("the context");
 }
 
@@ -635,6 +650,13 @@ int main(int argc, char **argv)
 		die("-t from 1, -j 0 to 64");
 	const int ticks = seconds * 30 < MAX_TICKS ? seconds * 30 : MAX_TICKS;
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	cpu_set_t cpus;
+	if (sched_getaffinity(0, sizeof cpus, &cpus) == 0) {
+		const int n = CPU_COUNT(&cpus);
+		printf("%d CPUs allowed\n", n);
+		if (n < 3)
+			printf("WARNING: the decoder, the senders' copy and any busy threads share these CPUs with the timed thread: wall times include their scheduling, CPU times their cache traffic\n");
+	}
 	open_gl(device);
 	for (int i = 0; i < INPUTS; i++)
 		for (int f = 0; f < FRAMES; f++)
