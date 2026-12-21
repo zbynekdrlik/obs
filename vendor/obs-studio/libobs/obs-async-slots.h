@@ -64,10 +64,11 @@ void video_frame_get_plane_heights(uint32_t heights[MAX_AV_PLANES], enum video_f
 /* The most slots a source keeps for its current layout. A slot is one frame (1080p I422: 4 MB of
  * pinned memory). A source with P frames queued needs about P + 3 slots: the queue, the frame on
  * screen, the frame released this tick (its upload stays on the GPU until the next render polls its
- * fence) and the frame cache_video is writing. A genlock source's queue stops at its drop cap, preload
- * 1 + reserve 4 = 5 frames (genlock_source_drop_cap), so 8 = 5 + 3. A deinterlaced source holds its
- * previous frame too, one more. A frame past the cap takes the copy, as before obs#171; the source's
- * 10 s line counts those frames. */
+ * fence) and the frame cache_video is writing. With the default preload and no per-source latency
+ * override, a genlock source's queue stops at its drop cap, preload 1 + reserve 4 = 5 frames
+ * (genlock_source_drop_cap), so 8 = 5 + 3. A latency override raises the drop cap (100 ms: 6 + 4 =
+ * 10 frames), and a deinterlaced source holds its previous frame too, one more. A frame past the cap
+ * takes the copy, as before obs#171; the source's 10 s line counts those frames. */
 #define ASYNC_SLOTS_MAX 8
 /* live slots plus retired ones whose frames are still referenced after a size or format change */
 #define ASYNC_SLOTS_CAPACITY 16
