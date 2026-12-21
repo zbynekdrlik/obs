@@ -39,8 +39,10 @@ const RENDER_TICK_PIN: &str = "obs-genlock-render-tick-pin.h";
 /// `#` line in a Cargo.toml. The text after a block's closing `*/` is kept as code, and a `*` line
 /// counts as comment only while a block is open, so a wrapped `* x` product stays code. Strings and
 /// nested Rust comments are not parsed: a `/*` after code on a line opens nothing here, so its
-/// comment lines are read as code and a name in them fails the test loudly, never quietly.
-fn code_only(text: &str, is_cargo_toml: bool) -> String {
+/// comment lines are read as code and a name in them fails the test loudly. The one way left to
+/// hide code is a line starting `/*` inside a multi-line string; when no `*/` follows it, the block
+/// is still open at the end of the file, which is returned as `true` and reported as a hit.
+fn code_only(text: &str, is_cargo_toml: bool) -> (String, bool) {
     let mut out = Vec::new();
     let mut in_block = false;
     for line in text.lines() {
@@ -64,12 +66,12 @@ fn code_only(text: &str, is_cargo_toml: bool) -> String {
             out.push(line);
         }
     }
-    out.join("\n")
+    (out.join("\n"), in_block)
 }
 
 /// Each call in a source's `text` that changes a thread's nice or scheduling.
 fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
-    let code = code_only(text, false);
+    let (code, unclosed) = code_only(text, false);
     let mut hits: Vec<&'static str> = [
         "setpriority(",
         "SYS_setpriority",
@@ -102,13 +104,16 @@ fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
     if bare_nice {
         hits.push("nice(");
     }
+    if unclosed {
+        hits.push("a /* block left open to the end, which may hide code");
+    }
     hits
 }
 
 /// A Cargo.toml that depends on a thread-priority crate: as a key (`thread-priority = ...`, quoted
 /// or not), as a table (`[dependencies.thread-priority]`), or renamed (`package = "thread-priority"`).
 fn priority_crate(cargo_toml: &str) -> bool {
-    code_only(cargo_toml, true).lines().any(|line| {
+    code_only(cargo_toml, true).0.lines().any(|line| {
         let l: String = line.chars().filter(|c| !c.is_whitespace()).collect();
         l.trim_start_matches(['"', '\''])
             .starts_with("thread-priority")
@@ -146,6 +151,7 @@ fn the_check_sees_each_way_of_setting_a_priority() {
         "int y = 2\n\t* pthread_setschedprio(t, 5);",
         "/* old note\n */ setpriority(PRIO_PROCESS, 0, -5);",
         "/* a */ setpriority(PRIO_PROCESS, 0, -5); /* b */",
+        "let s = \"a\n/* not a comment\n\";\nlibc::nice(-5);",
     ] {
         assert!(
             !priority_calls(call, false).is_empty(),
@@ -224,7 +230,7 @@ fn no_obs_thread_sets_a_nice() {
     )
     .expect("read the render tick's pin");
     assert_eq!(
-        code_only(&pin, false).matches("sched_setscheduler(").count(),
+        code_only(&pin, false).0.matches("sched_setscheduler(").count(),
         3,
         "obs#163: the render tick's pin switches the scheduler class in its three v0.4.90 places only"
     );
