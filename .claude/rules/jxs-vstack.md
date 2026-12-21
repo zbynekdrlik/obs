@@ -52,3 +52,11 @@ paths:
   - The pool's fill, `in_flight=n/8`, is on the sender's own line before `slot_fills=`, so it is not in the OBS log.
 
   `the_pinned_sender_holds_eight_pictures_for_an_800_ms_reserve` keeps a later pin from losing it.
+- vstack v1.9.22 (obs#163, vstack#121): after a host stall the program sender no longer reads its own backlog as congestion. Its pace has a floor at its own measured need (`pace_auto::sender_need_mbps`: the frame plus the packet thread's lateness in 1/1.1 of the interval), so a stall no longer leaves the pace at the frame's bare need for 15-30 s. Both C ABIs are unchanged (headers byte-identical to v1.9.20). The sender's line ends with three new words after `encode_load=`:
+  - `own_backlog_ms_max`: the longest wait of a frame in the sender's own queue that the window's reports held (`-` = no report judged);
+  - `own_backlogged`: the frames sent while the sender was behind its own frames, at the frame spread with no congestion cut;
+  - `lateness_ms_avg`: the paced frames' mean lateness (`-` at line rate).
+
+  Live check: a stall shows `own_backlogged>0` for a window or two, then 0. A step line during it reads `held=own-backlog` with `fired=queue:…`, not a pace cut to the 1.1x floor. The step and pace lines get `fired=` / `held=` / `own_backlog_ms=` / `lateness_ms=` too; they are forwarded whole.
+
+  They ride along on the `jxs-output` line, and `CB_JXS_OUT_RESEND_WORDS_NONE` lists them as `-`. `CB_JXS_OUT_RESEND_WORDS_LEN` grew to 1280 (the 30 words take at most 1094 bytes). `the_pinned_sender_floors_its_pace_at_its_own_need` keeps a later pin from losing the floor.

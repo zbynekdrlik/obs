@@ -119,8 +119,10 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
  * probe_us_avg/max=X/Y resend_requests=N resent=N resend_missed=N resend_capped=N resend_fails=N
  * pace_credit_sends=N pace_restarts=N pace_late_us_max=N pace_train_bytes_max=N datagram=N jumbo=on
  * jumbo_ups=N jumbo_downs=N jumbo_down=- probes=N/N rx_slices_lost=N rx_bpp_cap=N rx_late=N
- * encode_load=N (issue 1387)` (the resend and pace words read `-` while off). The output drops that line (cb_jxs_out_forward_line) and logs its own, so the
- * forwarder keeps the sender's words for it: from `resend_requests=` up to the ` (issue` tail (or the
+ * encode_load=N own_backlog_ms_max=X own_backlogged=N lateness_ms_avg=X (issue 1387)` (the resend and pace
+ * words read `-` while off; vstack v1.9.22's backlog words, vstack#121, read `-` before a judged report).
+ * The output drops that line (cb_jxs_out_forward_line) and logs its own, so the forwarder keeps the
+ * sender's words for it: from `resend_requests=` up to the ` (issue` tail (or the
  * line's end), so a sender-only word vstack adds after resend_fails rides along too (obs#140: the
  * pace words, vstack#37). obs#163: from `slot_fills=` when it comes before `resend_requests=`, so
  * the slowest frame of the window (vstack#35) rides along too: `slow_wait_ms` = hand-off to submit
@@ -130,16 +132,17 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
  * same), `slow_send_*` = the packet thread's faults and involuntary switches, `slow_wholeproc_*` =
  * the whole OBS process's (UI, sources, NDI), never the encoder alone. False (out untouched) for a line without a whole resend_* run up to a non-empty
  * resend_fails value, a ` (issue` between the start and that value, or an out too small to hold the
- * words whole (v1.9.19's 27 words, slot_fills to encode_load, take at most 999 bytes of the 1024:
+ * words whole (v1.9.22's 30 words, slot_fills to lateness_ms_avg, take at most 1094 bytes of the 1280:
  * every field at its type's maximum as vstack formats it; then the words stay the last window's). */
-#define CB_JXS_OUT_RESEND_WORDS_LEN 1024
+#define CB_JXS_OUT_RESEND_WORDS_LEN 1280
 #define CB_JXS_OUT_RESEND_WORDS_NONE                                                                           \
 	"slot_fills=- enc_threads=- slow_wait_ms=- slow_coded_ms=- slow_enc_cpu_ms=-"                          \
 	" slow_send_minflt/majflt/nivcsw=-/-/- slow_wholeproc_minflt/majflt/nivcsw=-/-/- probe_us_avg/max=-/-" \
 	" resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=-"                           \
 	" pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=-"                       \
 	" datagram=- jumbo=- jumbo_ups=- jumbo_downs=- jumbo_down=- probes=-"                                  \
-	" rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=-"
+	" rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=-"                                               \
+	" own_backlog_ms_max=- own_backlogged=- lateness_ms_avg=-"
 
 static inline bool cb_jxs_out_resend_words(const char *line, char *out, size_t len)
 {
