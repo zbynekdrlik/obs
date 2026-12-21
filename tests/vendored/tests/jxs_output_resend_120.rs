@@ -96,7 +96,8 @@ int main()
 		" slot_fills=0 enc_threads=7 slow_wait_ms=10.30 slow_coded_ms=102.00 slow_enc_cpu_ms=12.25 slow_send_minflt/majflt/nivcsw=1/0/2 slow_wholeproc_minflt/majflt/nivcsw=5/0/40 probe_us_avg/max=4.0/5.0"
 		" resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4"
 		" pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850.0 pace_train_bytes_max=65536"
-		" datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 (issue 1387)");
+		" datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31"
+		" own_backlog_ms_max=41.3 own_backlogged=3 lateness_ms_avg=-0.37 (issue 1387)");
 	jxs_output_log_status(&o, st);
 	/* a line without the words (an older sender) keeps the last ones */
 	jxs_output_forward_log(CBJXS_SEND_LOG_INFO, "jxs send: fps=30.0 bpp=6 (issue 1387)");
@@ -135,13 +136,37 @@ fn the_pinned_sender_line_has_the_slow_frame_words_before_the_resend_words() {
     );
 }
 
-/// obs#164: the pinned sender still ends its line with the encoder's load, after the resend words.
+/// obs#164: the pinned sender ends its line with the encoder's load, after the resend words; obs#163
+/// (vstack#121): then its own backlog and the packet thread's lateness. CB_JXS_OUT_RESEND_WORDS_NONE
+/// lists each of them by hand.
 #[test]
-fn the_pinned_sender_line_ends_with_encode_load() {
+fn the_pinned_sender_line_ends_with_encode_load_and_its_backlog_words() {
     let link = vstack::read("jxs/link/src/jxs_link.rs");
     assert!(
-        link.contains("rx_late={} encode_load={:.2} (issue 1387)\""),
-        "obs#164: the pinned vstack's status line no longer ends with encode_load="
+        link.contains(
+            "rx_late={} encode_load={:.2} own_backlog_ms_max={} own_backlogged={} lateness_ms_avg={} (issue 1387)\""
+        ),
+        "obs#163: the pinned vstack's status line no longer ends with encode_load= own_backlog_ms_max= \
+         own_backlogged= lateness_ms_avg=: update CB_JXS_OUT_RESEND_WORDS_NONE"
+    );
+}
+
+/// obs#163 (vstack#121): after a stall of the host, the program sender used to read its own backlog
+/// as congestion and step its pace down to the frame's bare need, where a picture took the whole
+/// interval and the queue stayed for 15-30 s. The pinned sender floors its pace at its own measured
+/// capacity (the frame plus the packet thread's lateness in 1/1.1 of the interval).
+#[test]
+fn the_pinned_sender_floors_its_pace_at_its_own_need() {
+    let pace = vstack::read("jxs/link/src/jxs_link/pace_auto.rs");
+    assert!(
+        pace.contains(
+            "pub fn sender_need_mbps(frame_wire_bytes: u64, fps: u32, lateness_us: u32) -> u64"
+        ),
+        "obs#163: the pinned vstack has no sender_need_mbps (vstack#121 is not in)"
+    );
+    assert!(
+        pace.contains("let need = sender_need_mbps(i.frame_wire_bytes, i.fps, i.lateness_us);"),
+        "obs#163: the pinned vstack's pace no longer floors at the sender's own need"
     );
 }
 
@@ -208,7 +233,8 @@ fn the_window_line_ends_with_the_sender_s_resend_words() {
              resend_requests=- resent=- resend_missed=- resend_capped=- resend_fails=- \
              pace_credit_sends=- pace_restarts=- pace_late_us_max=- pace_train_bytes_max=- \
              datagram=- jumbo=- jumbo_ups=- jumbo_downs=- jumbo_down=- probes=- \
-             rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=- (issue 1387)"
+             rx_slices_lost=- rx_bpp_cap=- rx_late=- encode_load=- \
+             own_backlog_ms_max=- own_backlogged=- lateness_ms_avg=- (issue 1387)"
         ),
         "obs#120: before the sender's first line the words read `-`: {}",
         lines[0]
@@ -219,12 +245,14 @@ fn the_window_line_ends_with_the_sender_s_resend_words() {
     );
     // obs#140: the pace words ride along (vstack#37 reads pace_credit_sends on strih); obs#164: so
     // does everything after them, up to vstack v1.9.19's encode_load; obs#163: so does the slowest
-    // frame's split before them (vstack#35), from slot_fills=
+    // frame's split before them (vstack#35), from slot_fills=, and v1.9.22's backlog words after
+    // encode_load (vstack#121)
     let words = " slot_fills=0 enc_threads=7 slow_wait_ms=10.30 slow_coded_ms=102.00 slow_enc_cpu_ms=12.25 slow_send_minflt/majflt/nivcsw=1/0/2 slow_wholeproc_minflt/majflt/nivcsw=5/0/40 probe_us_avg/max=4.0/5.0 \
                  resend_requests=3 resent=17 resend_missed=1 resend_capped=2 resend_fails=4 \
                  pace_credit_sends=40 pace_restarts=2 pace_late_us_max=850.0 pace_train_bytes_max=65536 \
                  datagram=1472 jumbo=off jumbo_ups=0 jumbo_downs=0 jumbo_down=- probes=0/0 \
-                 rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 (issue 1387)";
+                 rx_slices_lost=0 rx_bpp_cap=0 rx_late=0 encode_load=0.31 \
+                 own_backlog_ms_max=41.3 own_backlogged=3 lateness_ms_avg=-0.37 (issue 1387)";
     assert!(
         lines[2].ends_with(words)
             && lines[2].starts_with("jxs-output 'camera-box JPEG XS program': fps=30.00 "),
