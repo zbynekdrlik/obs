@@ -35,27 +35,36 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 /// The render tick's pin (issue 1357, in v0.4.90) is the one file that may switch a scheduler class.
 const RENDER_TICK_PIN: &str = "obs-genlock-render-tick-pin.h";
 
-/// `text` without its whole-line comments: `//`, a `/* ... */` alone on its line, the `*` lines of a
-/// block, and `#` in a Cargo.toml. A name in such a line (an issue note, a man page like `nice(2)`)
-/// sets nothing. Nothing else is parsed, so no code is ever hidden: a name in a comment after code
-/// still counts, and fails the test loudly instead of passing quietly.
+/// `text` without its comments, line by line: a `//` line, the lines of an open `/* */` block, and a
+/// `#` line in a Cargo.toml. The text after a block's closing `*/` is kept as code, and a `*` line
+/// counts as comment only while a block is open, so a wrapped `* x` product stays code. Strings and
+/// nested Rust comments are not parsed: a `/*` after code on a line opens nothing here, so its
+/// comment lines are read as code and a name in them fails the test loudly, never quietly.
 fn code_only(text: &str, is_cargo_toml: bool) -> String {
-    text.lines()
-        .filter(|line| {
-            let l = line.trim_start();
-            let comment = if is_cargo_toml {
-                l.starts_with('#')
-            } else {
-                l.starts_with("//")
-                    || l == "*"
-                    || l.starts_with("* ")
-                    || l.starts_with("*/")
-                    || (l.starts_with("/*") && (!l.contains("*/") || l.trim_end().ends_with("*/")))
-            };
-            !comment
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        let l = line.trim_start();
+        if is_cargo_toml {
+            if !l.starts_with('#') {
+                out.push(line);
+            }
+        } else if in_block {
+            if let Some(end) = l.find("*/") {
+                in_block = false;
+                out.push(&l[end + 2..]);
+            }
+        } else if l.starts_with("//") {
+        } else if let Some(rest) = l.strip_prefix("/*") {
+            match rest.find("*/") {
+                Some(end) => out.push(&rest[end + 2..]),
+                None => in_block = true,
+            }
+        } else {
+            out.push(line);
+        }
+    }
+    out.join("\n")
 }
 
 /// Each call in a source's `text` that changes a thread's nice or scheduling.
@@ -104,6 +113,8 @@ fn priority_crate(cargo_toml: &str) -> bool {
         l.trim_start_matches(['"', '\''])
             .starts_with("thread-priority")
             || l.contains(".thread-priority]")
+            || l.contains(".\"thread-priority\"]")
+            || l.contains(".'thread-priority']")
             || l.contains("package=\"thread-priority\"")
             || l.contains("package='thread-priority'")
     })
@@ -131,6 +142,10 @@ fn the_check_sees_each_way_of_setting_a_priority() {
         "p = \"/*.*\"; setpriority(PRIO_PROCESS, 0, -5);",
         "u(\"http://x\"); nice(-5);",
         "/* a note */ setpriority(PRIO_PROCESS, 0, -5);",
+        "let x = a\n    * libc::nice(-5);",
+        "int y = 2\n\t* pthread_setschedprio(t, 5);",
+        "/* old note\n */ setpriority(PRIO_PROCESS, 0, -5);",
+        "/* a */ setpriority(PRIO_PROCESS, 0, -5); /* b */",
     ] {
         assert!(
             !priority_calls(call, false).is_empty(),
@@ -159,6 +174,9 @@ fn the_check_sees_each_way_of_setting_a_priority() {
     ));
     assert!(priority_crate(
         "[dependencies]\n\"thread-priority\" = \"1\"\n"
+    ));
+    assert!(priority_crate(
+        "[dependencies.\"thread-priority\"]\nversion = \"1\"\n"
     ));
     assert!(priority_crate(
         "[dependencies]\nx = { git = \"https://e/x#r\", package=\"thread-priority\" }\n"
