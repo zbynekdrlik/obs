@@ -144,9 +144,16 @@ int base_get_alignment(void) { return 32; }
 /* ---- the graphics backend: GL calls only inside the graphics context, never under async_mutex ---- */
 static bool in_graphics;    /* the harness is the graphics thread inside the context */
 static bool in_lock;        /* the harness holds the source's async_mutex */
-static bool d3d11;          /* the D3D11 backend: no upload buffer, set_image_from_buffer false */
-static bool refuse_uploads; /* a GL backend that refuses every upload from a buffer */
-static int created, destroyed, uploads, refused, fences_polled;
+static bool d3d11;          /* the D3D11 backend: no upload buffer, set_image_from_buffer fails */
+static bool refuse_uploads; /* a GL backend whose every upload from a buffer fails (a GL error) */
+static int created, destroyed, uploads, refused, unfit, fences_polled;
+
+/* graphics.h's answer of gs_texture_set_image_from_buffer */
+enum gs_buffer_upload {
+	GS_BUFFER_UPLOAD_UNFIT = 0,
+	GS_BUFFER_UPLOAD_DONE = 1,
+	GS_BUFFER_UPLOAD_FAILED = 2,
+};
 
 typedef struct gs_texture { uint32_t width, height, pixel; } gs_texture_t;
 typedef struct gs_upload_buffer {
@@ -198,21 +205,28 @@ static bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *b)
 	b->fence = false;
 	return true;
 }
-static bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *b, size_t offset, uint32_t linesize)
+static enum gs_buffer_upload gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *b, size_t offset,
+							     uint32_t linesize)
 {
 	GL_ONLY("gs_texture_set_image_from_buffer");
 	if (d3d11)
-		return false;
+		return GS_BUFFER_UPLOAD_FAILED;
+	/* the backend's own check, before any GL call: a texture row longer than the slot's line (an
+	 * odd-width UYVY frame: 2w + 2 bytes against 2w; P010 chroma) does not fit */
+	if (linesize < tex->width * tex->pixel) {
+		unfit++;
+		return GS_BUFFER_UPLOAD_UNFIT;
+	}
 	if (refuse_uploads) {
 		refused++;
-		return false;
+		return GS_BUFFER_UPLOAD_FAILED;
 	}
 	if (offset + (size_t)linesize * (tex->height - 1) + (size_t)tex->width * tex->pixel > b->size)
 		FAIL("an upload reads past the slot: offset %zu linesize %u", offset, linesize);
 	uploads++;
 	b->fence = true;
 	b->signalled = false;
-	return true;
+	return GS_BUFFER_UPLOAD_DONE;
 }
 
 #define OBS_ASYNC_SLOTS_STUBS 1
@@ -607,6 +621,58 @@ int main(void)
 		graphics_free(&rp);
 	}
 
+	/* A texture the slot's layout does not fit (an odd-width UYVY frame, P010 chroma) is copied and
+	 * counted; it never turns the pool off. Only a backend failure (a GL error) does. */
+	{
+		struct async_slot_pool fp;
+		memset(&fp, 0, sizeof(fp));
+		graphics_tick(&fp, I422, W, H, now);
+		struct async_slot *s = async_slots_take(&fp, I422, W, H);
+		if (!s)
+			return 150;
+		gs_texture_t wide = {W + 2, H, 1};
+		const int u0 = unfit, r0 = refused;
+		in_graphics = true;
+		const bool up1 = async_slot_upload_plane(&fp, s, &wide, &s->frame, 0);
+		const bool up2 = async_slot_upload_plane(&fp, s, &wide, &s->frame, 0);
+		in_graphics = false;
+		if (up1 || up2 || unfit != u0 + 2 || refused != r0 || fp.upload_failed || fp.uploads_unfit != 2)
+			return 151;
+		/* the planes that fit still go up from the slot */
+		if (!graphics_upload(&fp, s, tex))
+			return 152;
+		if (async_slots_due(&fp, I422, W, H, now) || graphics_tick(&fp, I422, W, H, now) || fp.disabled)
+			return 153;
+		graphics_free(&fp);
+	}
+
+	/* A tick that grows the pool frees no idle slot: a slot asked for means the pool is short. */
+	{
+		struct async_slot_pool sp;
+		memset(&sp, 0, sizeof(sp));
+		const uint64_t t = now;
+		graphics_tick(&sp, I422, W, H, t);
+		struct async_slot *on = async_slots_take(&sp, I422, W, H);
+		if (!on || async_slots_take(&sp, I422, W, H))
+			return 160;
+		graphics_tick(&sp, I422, W, H, t);
+		struct async_slot *busy = async_slots_take(&sp, I422, W, H);
+		if (!busy || sp.live != 2)
+			return 161;
+		/* busy is uploaded and dropped: free since t, its upload still on the GPU */
+		if (!graphics_upload(&sp, busy, tex))
+			return 162;
+		async_slot_return(busy, t);
+		/* ten seconds on, a take finds no slot (on is out, busy's fence is pending): one more slot */
+		if (async_slots_take(&sp, I422, W, H) || !sp.want)
+			return 163;
+		ev = graphics_tick(&sp, I422, W, H, t + ASYNC_SLOTS_IDLE_NS);
+		if (!(ev & ASYNC_SLOTS_GREW) || (ev & ASYNC_SLOTS_SHRANK) || sp.live != 3 ||
+		    async_slot_of(&sp, &busy->frame) != busy)
+			return 164;
+		graphics_free(&sp);
+	}
+
 	/* every slot made was destroyed, and each left the registry */
 	if (created != destroyed || obs_async_slot_registry.first)
 		return 140;
@@ -715,43 +781,70 @@ fn cache_video_takes_a_slot_before_it_allocates() {
 }
 
 /// upload_raw_frame (and the CONVERT_NONE path) upload a slot frame from the slot's buffer; any
-/// other frame, or a plane the buffer path refuses, keeps gs_texture_set_image.
+/// other frame, or a plane the buffer path refuses, keeps gs_texture_set_image. The preload frame
+/// is never a slot's and is uploaded from other threads, outside async_mutex, while async_tick may
+/// change the pool: its uploads never touch the pool.
 #[test]
 fn upload_raw_frame_uses_the_buffer_path_for_a_slot_frame() {
     let src = code(&read(OBS_SOURCE));
     let planes = squash(body(&src, "static void upload_frame_planes("));
     let slot = at(
         &planes,
-        "struct async_slot *slot = async_slot_of(&source->async_slots, frame);",
+        "struct async_slot *slot = pool ? async_slot_of(pool, frame) : NULL;",
         "upload_frame_planes",
     );
     let buffer = at(
         &planes,
-        "if (slot && async_slot_upload_plane(&source->async_slots, slot, tex[c], frame, c))",
+        "if (slot && async_slot_upload_plane(pool, slot, tex[c], frame, c))",
         "upload_frame_planes",
     );
     let copy = at(
         &planes,
-        "gs_texture_set_image(tex[c], frame->data[c], frame->linesize[c], false);",
+        "gs_texture_set_image(tex[c], frame->data[c], frame->linesize[c], false); if (pool) pool->uploads_copy++;",
         "upload_frame_planes",
     );
     assert!(slot < buffer && buffer < copy);
+    assert!(
+        !planes.contains("source->"),
+        "obs#171: upload_frame_planes reaches the pool only through its pool argument"
+    );
 
     let raw = squash(body(&src, "static void upload_raw_frame("));
     assert!(
-        raw.contains("upload_frame_planes(source, tex, frame);")
+        raw.contains("upload_frame_planes(pool, tex, frame);")
             && !raw.contains("gs_texture_set_image("),
         "obs#171: upload_raw_frame goes through upload_frame_planes"
+    );
+    let texrender = squash(body(&src, "static bool update_async_texrender("));
+    assert!(texrender.contains("upload_raw_frame(pool, tex, frame);"));
+    let from = squash(body(&src, "static bool update_async_textures_from("));
+    assert!(
+        from.contains("return update_async_texrender(source, frame, tex, texrender, pool);")
+            && from.contains("upload_frame_planes(pool, one, frame);")
+            && !from.contains("gs_texture_set_image("),
+        "obs#171: the CONVERT_NONE upload (a BGRA frame) goes through upload_frame_planes too"
     );
     let textures = squash(body(
         &src,
         "bool update_async_textures(struct obs_source *source,",
     ));
     assert!(
-        textures.contains("upload_frame_planes(source, one, frame);")
-            && !textures.contains("gs_texture_set_image("),
-        "obs#171: the CONVERT_NONE upload (a BGRA frame) goes through upload_frame_planes too"
+        textures.contains(
+            "return update_async_textures_from(source, frame, tex, texrender, &source->async_slots);"
+        ),
+        "obs#171: a frame of the async cache is uploaded with the source's pool"
     );
+    for head in [
+        "void obs_source_show_preloaded_video(obs_source_t *source)",
+        "static void obs_source_set_video_frame_internal(obs_source_t *source, const struct obs_source_frame *frame)",
+    ] {
+        let b = squash(body(&src, head));
+        assert!(
+            b.contains("update_async_textures_from(source, source->async_preload_frame, source->async_textures, source->async_texrender, NULL);")
+                && !b.contains("update_async_textures("),
+            "obs#171: {head} uploads the preload frame without the pool"
+        );
+    }
 
     // the fences are polled on the graphics thread, inside the render, before this tick's upload
     let update = squash(body(
@@ -982,8 +1075,23 @@ fn gl_uploads_from_a_persistent_buffer_and_fences_it() {
     }
     let set = squash(body(
         &src,
-        "bool device_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)",
+        "enum gs_buffer_upload device_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,",
     ));
+    // arguments that do not fit the texture are UNFIT, before any GL call; only a GL error FAILED
+    let first_gl = at(
+        &set,
+        "gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, buf->buffer)",
+        "set_image_from_buffer",
+    );
+    assert!(set[..first_gl].contains(
+        "if (linesize % pixel || linesize < row || offset % pixel) return GS_BUFFER_UPLOAD_UNFIT;"
+    ));
+    assert!(
+        !set[..first_gl].contains("GS_BUFFER_UPLOAD_FAILED")
+            && !set[..first_gl].contains("return false"),
+        "obs#171: a layout that does not fit is not a backend failure"
+    );
+    assert!(set.contains("return success ? GS_BUFFER_UPLOAD_DONE : GS_BUFFER_UPLOAD_FAILED;"));
     let bind = at(
         &set,
         "gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, buf->buffer)",
@@ -1031,9 +1139,9 @@ fn d3d11_has_no_upload_buffer_and_returns_false() {
     assert_eq!(create, "{ return nullptr; }");
     let set = squash(body(
         &src,
-        "bool device_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)",
+        "enum gs_buffer_upload device_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)",
     ));
-    assert_eq!(set, "{ return false; }");
+    assert_eq!(set, "{ return GS_BUFFER_UPLOAD_FAILED; }");
     let map = squash(body(
         &src,
         "bool gs_texture_map(gs_texture_t *tex, uint8_t **ptr, uint32_t *linesize)",
@@ -1099,7 +1207,7 @@ fn the_graphics_api_is_optional_per_backend() {
             "return graphics->exports.device_upload_buffer_gpu_done(buf);",
         ),
         (
-            "bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)",
+            "enum gs_buffer_upload gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,",
             "return graphics->exports.device_texture_set_image_from_buffer(tex, buf, offset, linesize);",
         ),
     ] {
@@ -1108,11 +1216,11 @@ fn the_graphics_api_is_optional_per_backend() {
     }
     let set = squash(body(
         &g,
-        "bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)",
+        "enum gs_buffer_upload gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,",
     ));
-    assert!(
-        set.contains("if (!graphics->exports.device_texture_set_image_from_buffer) return false;")
-    );
+    assert!(set.contains(
+        "if (!graphics->exports.device_texture_set_image_from_buffer) return GS_BUFFER_UPLOAD_FAILED;"
+    ));
     // no backend defines libobs's wrapper names
     for (file, what) in [(GL_TEXTURE2D, "GL"), (D3D11, "D3D11")] {
         let b = code(&read(file));
