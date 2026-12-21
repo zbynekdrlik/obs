@@ -343,26 +343,29 @@ bool device_upload_buffer_gpu_done(gs_upload_buffer_t *buf)
 }
 
 /* glTexSubImage2D of the whole texture from the buffer at offset, rows linesize bytes apart, then a
- * fence for device_upload_buffer_gpu_done. The texture keeps its storage, so no reallocation either. */
-bool device_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)
+ * fence for device_upload_buffer_gpu_done. The texture keeps its storage, so no reallocation either.
+ * Arguments that do not fit the texture are UNFIT before any GL call (an odd-width UYVY frame: the
+ * texture row is 2w + 2 bytes, the line 2w); only a failed GL call is FAILED. */
+enum gs_buffer_upload device_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,
+							     uint32_t linesize)
 {
 	struct gs_texture_2d *tex2d = (struct gs_texture_2d *)tex;
 
 	if (!buf || !is_texture_2d(tex, "device_texture_set_image_from_buffer"))
-		return false;
+		return GS_BUFFER_UPLOAD_UNFIT;
 	if (gs_is_compressed_format(tex->format))
-		return false;
+		return GS_BUFFER_UPLOAD_UNFIT;
 
 	const uint32_t bpp = gs_get_format_bpp(tex->format);
 	if (!bpp || bpp % 8 || !tex2d->width || !tex2d->height)
-		return false;
+		return GS_BUFFER_UPLOAD_UNFIT;
 	const uint32_t pixel = bpp / 8;
 	const size_t row = (size_t)tex2d->width * pixel;
 	if (linesize % pixel || linesize < row || offset % pixel)
-		return false;
+		return GS_BUFFER_UPLOAD_UNFIT;
 	const size_t last = offset + (size_t)linesize * (tex2d->height - 1) + row;
 	if (last > (size_t)buf->size || last < offset)
-		return false;
+		return GS_BUFFER_UPLOAD_UNFIT;
 
 	bool success = false;
 	if (!gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, buf->buffer))
@@ -396,7 +399,7 @@ done:
 	gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, 0);
 	if (!success)
 		blog(LOG_ERROR, "device_texture_set_image_from_buffer (GL) failed (obs#171)");
-	return success;
+	return success ? GS_BUFFER_UPLOAD_DONE : GS_BUFFER_UPLOAD_FAILED;
 }
 
 bool gs_texture_is_rect(const gs_texture_t *tex)

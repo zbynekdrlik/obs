@@ -151,8 +151,8 @@ struct gs_exports {
 	void (*device_upload_buffer_destroy)(gs_upload_buffer_t *buf);
 	uint8_t *(*device_upload_buffer_get_ptr)(gs_upload_buffer_t *buf);
 	bool (*device_upload_buffer_gpu_done)(gs_upload_buffer_t *buf);
-	bool (*device_texture_set_image_from_buffer)(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,
-						     uint32_t linesize);
+	enum gs_buffer_upload (*device_texture_set_image_from_buffer)(gs_texture_t *tex, gs_upload_buffer_t *buf,
+								      size_t offset, uint32_t linesize);
 
 	void (*gs_cubetexture_destroy)(gs_texture_t *cubetex);
 	uint32_t (*gs_cubetexture_get_size)(const gs_texture_t *cubetex);

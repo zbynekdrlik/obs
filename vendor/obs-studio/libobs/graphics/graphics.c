@@ -2541,14 +2541,15 @@ bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf)
 	return graphics->exports.device_upload_buffer_gpu_done(buf);
 }
 
-bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)
+enum gs_buffer_upload gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,
+						       uint32_t linesize)
 {
 	graphics_t *graphics = thread_graphics;
 
 	if (!gs_valid_p2("gs_texture_set_image_from_buffer", tex, buf))
-		return false;
+		return GS_BUFFER_UPLOAD_UNFIT;
 	if (!graphics->exports.device_texture_set_image_from_buffer)
-		return false;
+		return GS_BUFFER_UPLOAD_FAILED;
 
 	return graphics->exports.device_texture_set_image_from_buffer(tex, buf, offset, linesize);
 }

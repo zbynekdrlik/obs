@@ -745,15 +745,23 @@ EXPORT void gs_texture_unmap(gs_texture_t *tex);
  * thread; the other calls need the graphics context.
  *
  * gs_texture_set_image_from_buffer uploads the whole 2D texture from the buffer, starting at offset
- * with rows linesize bytes apart, then fences the buffer. False (nothing uploaded) when the backend
- * cannot (D3D11) or the arguments do not fit the texture. gs_upload_buffer_gpu_done never waits: true
- * once the GPU has finished every upload from the buffer, so its bytes may be written again. */
+ * with rows linesize bytes apart, then fences the buffer. Compare its answer with the values below
+ * (it is not a bool): UNFIT when the arguments do not fit the texture (a texture row longer than
+ * linesize, e.g. an odd-width UYVY frame; nothing was called), FAILED when the backend cannot (D3D11,
+ * no export) or a GL call failed. Nothing is uploaded unless it is DONE. gs_upload_buffer_gpu_done
+ * never waits: true once the GPU has finished every upload from the buffer, so its bytes may be
+ * written again. */
+enum gs_buffer_upload {
+	GS_BUFFER_UPLOAD_UNFIT = 0,
+	GS_BUFFER_UPLOAD_DONE = 1,
+	GS_BUFFER_UPLOAD_FAILED = 2,
+};
 EXPORT gs_upload_buffer_t *gs_upload_buffer_create(size_t size);
 EXPORT void gs_upload_buffer_destroy(gs_upload_buffer_t *buf);
 EXPORT uint8_t *gs_upload_buffer_get_ptr(gs_upload_buffer_t *buf);
 EXPORT bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf);
-EXPORT bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset,
-					     uint32_t linesize);
+EXPORT enum gs_buffer_upload gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf,
+							      size_t offset, uint32_t linesize);
 /** special-case function (GL only) - specifies whether the texture is a
  * GL_TEXTURE_RECTANGLE type, which doesn't use normalized texture
  * coordinates, doesn't support mipmapping, and requires address clamping */

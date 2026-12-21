@@ -872,9 +872,10 @@ static void obs_source_destroy_defer(struct obs_source *source)
 	if (slots->num || slots->uploads_slot)
 		blog(LOG_INFO,
 		     "async-slots '%s': destroyed with %zu slot(s); %" PRIu64
-		     " frames found no slot, planes uploaded %" PRIu64 " from a slot / %" PRIu64 " copied (obs#171)",
+		     " frames found no slot, planes uploaded %" PRIu64 " from a slot / %" PRIu64
+		     " copied (%" PRIu64 " do not fit a slot) (obs#171)",
 		     source->context.name ? source->context.name : "", slots->num, slots->misses, slots->uploads_slot,
-		     slots->uploads_copy);
+		     slots->uploads_copy, slots->uploads_unfit);
 
 	gs_enter_context(obs->video.graphics);
 	async_slots_free(&source->async_slots);
@@ -1457,9 +1458,9 @@ static void async_slots_log(obs_source_t *source, const struct async_slots_plan 
 	if (plan->report)
 		blog(LOG_INFO,
 		     "async-slots '%s': last %.0f s: %" PRIu64 " frames found no slot, planes uploaded %" PRIu64
-		     " from a slot / %" PRIu64 " copied; %zu of %d slot(s) (obs#171)",
+		     " from a slot / %" PRIu64 " copied (%" PRIu64 " do not fit a slot); %zu of %d slot(s) (obs#171)",
 		     name, (double)plan->report_window_ns / 1e9, plan->report_misses, plan->report_slot,
-		     plan->report_copy, plan->live, ASYNC_SLOTS_MAX);
+		     plan->report_copy, plan->report_unfit, plan->live, ASYNC_SLOTS_MAX);
 }
 
 /* obs#171: async_tick's pool plan, carried out after async_mutex: the slots taken out of the pool are

@@ -112,16 +112,18 @@ struct async_slot_pool {
 
 	bool want;          /* a take found no free slot: make one more (up to ASYNC_SLOTS_MAX) */
 	bool disabled;      /* no upload buffer, or the backend refused an upload: every frame takes the copy */
-	bool upload_failed; /* the backend refused an upload from a slot (graphics thread) */
+	bool upload_failed; /* an upload from a slot failed in the backend (graphics thread) */
 
 	/* for the log lines */
-	uint64_t misses;       /* takes that found no slot (source thread, async_mutex) */
-	uint64_t uploads_slot; /* planes uploaded from a slot (graphics thread) */
-	uint64_t uploads_copy; /* planes uploaded with gs_texture_set_image (graphics thread) */
-	uint64_t report_ns;    /* the 10 s line's window start, and the counters there (async_mutex) */
+	uint64_t misses;        /* takes that found no slot (source thread, async_mutex) */
+	uint64_t uploads_slot;  /* planes uploaded from a slot (graphics thread) */
+	uint64_t uploads_copy;  /* planes uploaded with gs_texture_set_image (graphics thread) */
+	uint64_t uploads_unfit; /* of those, planes whose texture row is longer than the slot's line */
+	uint64_t report_ns;     /* the 10 s line's window start, and the counters there (async_mutex) */
 	uint64_t reported_misses;
 	uint64_t reported_slot;
 	uint64_t reported_copy;
+	uint64_t reported_unfit;
 };
 
 /* what the pool's tick did, for the caller's log line */
@@ -166,6 +168,7 @@ struct async_slots_plan {
 	uint64_t report_misses;
 	uint64_t report_slot;
 	uint64_t report_copy;
+	uint64_t report_unfit;
 };
 
 /* Every source's slot frames, so obs_source_release_frame(NULL, frame), which has no source to ask,
@@ -350,7 +353,8 @@ static inline void async_slots_snapshot(const struct async_slot_pool *pool, stru
 }
 
 /* Under async_mutex, every tick: the 10 s line when frames found no slot or planes were copied since
- * the last one. A disabled pool copies every frame by design and says so once. */
+ * the last one. A disabled pool copies every frame by design and says so once; a plane that does not
+ * fit a slot's line (an odd-width UYVY frame) is copied every frame by design and only counted. */
 static inline void async_slots_report(struct async_slot_pool *pool, uint64_t now_ns, struct async_slots_plan *plan)
 {
 	if (!pool->report_ns || now_ns < pool->report_ns) {
@@ -358,23 +362,28 @@ static inline void async_slots_report(struct async_slot_pool *pool, uint64_t now
 		pool->reported_misses = pool->misses;
 		pool->reported_slot = pool->uploads_slot;
 		pool->reported_copy = pool->uploads_copy;
+		pool->reported_unfit = pool->uploads_unfit;
 		return;
 	}
 	if (now_ns - pool->report_ns < ASYNC_SLOTS_REPORT_NS)
 		return;
 
-	const bool changed = pool->misses != pool->reported_misses || pool->uploads_copy != pool->reported_copy;
+	const uint64_t copy = pool->uploads_copy - pool->reported_copy;
+	const uint64_t unfit = pool->uploads_unfit - pool->reported_unfit;
+	const bool changed = pool->misses != pool->reported_misses || copy > unfit;
 	if (changed && !pool->disabled) {
 		plan->report = true;
 		plan->report_window_ns = now_ns - pool->report_ns;
 		plan->report_misses = pool->misses - pool->reported_misses;
 		plan->report_slot = pool->uploads_slot - pool->reported_slot;
-		plan->report_copy = pool->uploads_copy - pool->reported_copy;
+		plan->report_copy = copy;
+		plan->report_unfit = unfit;
 	}
 	pool->report_ns = now_ns;
 	pool->reported_misses = pool->misses;
 	pool->reported_slot = pool->uploads_slot;
 	pool->reported_copy = pool->uploads_copy;
+	pool->reported_unfit = pool->uploads_unfit;
 }
 
 /* Graphics thread, async_tick, under async_mutex, no graphics call: what the pool needs this tick.
@@ -527,16 +536,25 @@ static inline void async_slots_poll(struct async_slot_pool *pool)
 }
 
 /* Graphics thread, in the graphics context: upload plane c of the slot's frame from the slot. False
- * when the plane is not the slot's (a filter re-pointed it) or the backend refused: the caller then
- * copies it with gs_texture_set_image. The first refusal stops the buffer path for the pool (one
- * backend error, not one per frame and plane); the next tick turns the pool off. */
+ * when the plane is not the slot's (a filter re-pointed it), when the texture does not fit the slot's
+ * layout (an odd-width UYVY frame: the texture row is 2w + 2 bytes, the line 2w; P010 chroma) or when
+ * the backend failed: the caller then copies it with gs_texture_set_image. A plane that does not fit
+ * is only counted; the pool stays on for the frames that do. Only a backend failure (a GL error) stops
+ * the buffer path for the pool (one backend error, not one per frame and plane); the next tick turns
+ * the pool off. */
 static inline bool async_slot_upload_plane(struct async_slot_pool *pool, struct async_slot *slot, gs_texture_t *tex,
 					   const struct obs_source_frame *frame, size_t c)
 {
 	if (pool->upload_failed || !tex || !slot->linesize[c] || frame->data[c] != slot->ptr + slot->offset[c] ||
 	    frame->linesize[c] != slot->linesize[c])
 		return false;
-	if (!gs_texture_set_image_from_buffer(tex, slot->buffer, slot->offset[c], slot->linesize[c])) {
+	const enum gs_buffer_upload up =
+		gs_texture_set_image_from_buffer(tex, slot->buffer, slot->offset[c], slot->linesize[c]);
+	if (up == GS_BUFFER_UPLOAD_UNFIT) {
+		pool->uploads_unfit++;
+		return false;
+	}
+	if (up != GS_BUFFER_UPLOAD_DONE) {
 		pool->upload_failed = true;
 		return false;
 	}

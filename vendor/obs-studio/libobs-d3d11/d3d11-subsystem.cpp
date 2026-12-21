@@ -2779,9 +2779,9 @@ gs_upload_buffer_t *device_upload_buffer_create(gs_device_t *, size_t)
 	return nullptr;
 }
 
-bool device_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)
+enum gs_buffer_upload device_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)
 {
-	return false;
+	return GS_BUFFER_UPLOAD_FAILED;
 }
 
 void *gs_texture_get_obj(gs_texture_t *tex)
