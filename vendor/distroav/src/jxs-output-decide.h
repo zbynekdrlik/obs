@@ -113,7 +113,8 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
 
 /* obs#163: encoder_nice = the nice jxs_output_start gives the thread that opens the sender, so the
  * threads the library starts from that call (jxs-open, jxs-feed, jxs-send, and the encoder's jxe-*
- * that jxs-open creates) inherit it; jxs-send's own send_nice still applies over it. -5 unless set
+ * that jxs-feed and jxs-open create) inherit it; jxs-send's own send_nice still applies over it, and
+ * send_nice 0 now leaves jxs-send at this value. -5 unless set
  * (the boxes' RLIMIT_NICE floor, as the receivers' jxs_nice), 0 = unchanged, clamped like
  * send_nice. Since v0.4.92 the graphics and Dante threads run at -5 too, and these threads at 0
  * waited behind them: the first coded slice came 27-48 ms late and the program dropped frames. */

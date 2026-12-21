@@ -224,7 +224,7 @@ static obs_properties_t *jxs_output_getproperties(void *)
 			       CB_JXS_OUT_SEND_SLICE_100US_MAX, 1);
 	obs_properties_add_int(props, PROP_SEND_FIFO_PRIO, "Sender threads SCHED_FIFO priority (0 = off)", 0,
 			       CB_JXS_OUT_SEND_FIFO_PRIO_MAX, 1);
-	obs_properties_add_int(props, PROP_SEND_NICE, "Send thread nice (0 = unchanged)", CB_JXS_OUT_SEND_NICE_MIN,
+	obs_properties_add_int(props, PROP_SEND_NICE, "Send thread nice (0 = the encoder threads' nice)", CB_JXS_OUT_SEND_NICE_MIN,
 			       CB_JXS_OUT_SEND_NICE_MAX, 1);
 	obs_properties_add_int(props, PROP_ENCODER_NICE, "Feed and encoder threads nice (0 = unchanged)",
 			       CB_JXS_OUT_SEND_NICE_MIN, CB_JXS_OUT_SEND_NICE_MAX, 1);
@@ -270,11 +270,14 @@ static bool jxs_output_start_failed(jxs_output *o, const std::string &msg, const
 }
 
 /* obs#163: lowers the calling thread's nice to `nice` just before cbjxs_send_open, so every thread
- * the library starts from that call inherits it (jxs-open, jxs-feed, jxs-send, and the encoder's
- * jxe-* that jxs-open creates at each session open). `*had` = the thread's own nice, given back by
- * jxs_output_restore_nice right after the open: the caller is the UI thread at load or
- * jxs-output-retry, and neither keeps it. 0 = unchanged. A refusal (RLIMIT_NICE) is a warning and
- * the sender opens as before. Returns whether the nice was changed (then it must be given back). */
+ * the library starts from that call inherits it: jxs-open, jxs-feed, jxs-send, and the encoder's
+ * jxe-*, which jxs-feed creates (first session, codec-error re-open) and jxs-open creates (bpp
+ * step). `*had` = the thread's own nice, given back by jxs_output_restore_nice right after the open.
+ * The caller is the UI thread at load, jxs-output-retry, or obs-websocket's StartOutput worker, and
+ * none keeps it: giving back raises the nice, which needs no right. A positive value would need a
+ * lowering to give back, refused without RLIMIT_NICE, so the caller would keep it: nobody needs
+ * one. 0 = unchanged. A refusal (RLIMIT_NICE) is a warning and the sender opens as before. Returns
+ * whether the nice was changed (then it must be given back). */
 static bool jxs_output_take_nice(jxs_output *o, int nice, int *had)
 {
 	/* the retry opens every 2 s while the target is down: one line per value and outcome */
@@ -414,13 +417,13 @@ static bool jxs_output_start(void *data)
 	/* the JPEG XS indicator's row (issue 1387): published only while the output runs */
 	cb_jxs_state().set_entry(o, CB_JXS_STATE_OUTPUT, name, "to " + target);
 	obs_log(LOG_INFO,
-		"jxs-output '%s': started -- the program %ux%u %s at %.2f fps to %s (stream id %u, bpp %u..%u, 0 = the sender's default; cores '%s', empty = the OBS thread's own mask; pace %u Mb/s, 0 = automatic from the receiver's link; resend reserve %u ms, 0 = off, cap %u datagrams per frame, 0 = 64; send slice %u x 0.1 ms, 0 = the kernel's own; SCHED_FIFO %u, 0 = off; send nice %d), each frame stamped with the genlock emit timecode of the NDI output, send ABI %u (issue 1387)",
+		"jxs-output '%s': started -- the program %ux%u %s at %.2f fps to %s (stream id %u, bpp %u..%u, 0 = the sender's default; cores '%s', empty = the OBS thread's own mask; pace %u Mb/s, 0 = automatic from the receiver's link; resend reserve %u ms, 0 = off, cap %u datagrams per frame, 0 = 64; send slice %u x 0.1 ms, 0 = the kernel's own; SCHED_FIFO %u, 0 = off; send nice %d, 0 = the encoder threads' nice; encoder threads at nice %d), each frame stamped with the genlock emit timecode of the NDI output, send ABI %u (issue 1387)",
 		name, video_output_get_width(video), video_output_get_height(video),
 		get_video_format_name(video_output_get_format(video)), framerate, target.c_str(),
 		(unsigned)cfg.stream_id, (unsigned)cfg.bpp_min, (unsigned)cfg.bpp_max, cores.c_str(),
 		(unsigned)cfg.pace_mbps, (unsigned)cfg.resend_hold_ms, (unsigned)cfg.resend_cap,
 		(unsigned)cfg.send_slice_100us, (unsigned)cfg.send_fifo_prio, (int)cfg.send_nice,
-		cbjxs_send_abi_version());
+		niced ? encoder_nice : had_nice, cbjxs_send_abi_version());
 	return true;
 }
 
