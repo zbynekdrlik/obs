@@ -2772,6 +2772,18 @@ void gs_texture_unmap(gs_texture_t *tex)
 	tex2d->device->context->Unmap(tex2d->texture, 0);
 }
 
+/* obs#171: no persistent upload buffer on D3D11. libobs's async frame slots turn themselves off at a
+ * source's first frame, and every frame keeps gs_texture_map's WRITE_DISCARD upload above. */
+gs_upload_buffer_t *device_upload_buffer_create(gs_device_t *, size_t)
+{
+	return nullptr;
+}
+
+bool gs_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)
+{
+	return false;
+}
+
 void *gs_texture_get_obj(gs_texture_t *tex)
 {
 	if (tex->type != GS_TEXTURE_2D) {

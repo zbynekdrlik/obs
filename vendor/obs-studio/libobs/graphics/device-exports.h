@@ -47,6 +47,7 @@ EXPORT uint32_t device_get_height(const gs_device_t *device);
 EXPORT gs_texture_t *device_texture_create(gs_device_t *device, uint32_t width, uint32_t height,
 					   enum gs_color_format color_format, uint32_t levels, const uint8_t **data,
 					   uint32_t flags);
+EXPORT gs_upload_buffer_t *device_upload_buffer_create(gs_device_t *device, size_t size); /* obs#171 */
 EXPORT gs_texture_t *device_cubetexture_create(gs_device_t *device, uint32_t size, enum gs_color_format color_format,
 					       uint32_t levels, const uint8_t **data, uint32_t flags);
 EXPORT gs_texture_t *device_voltexture_create(gs_device_t *device, uint32_t width, uint32_t height, uint32_t depth,
