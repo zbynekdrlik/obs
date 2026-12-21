@@ -25,7 +25,6 @@ paths:
 - obs#130: a vsync display (the fullscreen program projector, imag's HDMI IMAG) is a program picture, never gated. Non-MV displays log `display-audit: id= ... rendered_fps= floor_fps= min_fps= ... deferred=` every ~5 s; `multiview-audit:` ends ` mv_deferred=%u`.
 
 - obs#163: a 35.3 ms program tick with `sleep` left is NOT a slow display. It is the genlock deadline walking (33.3 + the 2 ms slew cap). `genlock_next_deadline` aims at the grid point nearest the due slot; aiming at the next one after NOW walked a late tick forward across a whole slot, one skipped frame on every input at once. Read `sleep=` before blaming the Multiview. A late tick starts the next one at once and catches up. Test: `render_tick_late_163.rs`.
-- obs#163: the graphics thread runs at nice -5 with SCHED_RESET_ON_FORK, so threads it creates start at nice 0. Set the flag before the nice, or they inherit -5.
 - The stall probe's `displays=` also holds the aux senders' pass (obs#155), so it is larger than the slowest display's draw + swap.
 
 - Owner rule (1.12.2026, camera-box#1569): a low-priority branch (the Multiview projector, the aux senders) lowers its fps and never delays the program tick. ~15 fps is fine, a few fps is not.
