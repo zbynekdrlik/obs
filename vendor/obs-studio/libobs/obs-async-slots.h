@@ -210,7 +210,9 @@ static inline bool async_slot_layout(enum video_format format, uint32_t width, u
 
 /* The slot whose frame this is (retired ones too), or NULL for a frame of the heap or of a filter.
  * Under async_mutex, or on the graphics thread: only the graphics thread changes slots[], under
- * async_mutex. */
+ * async_mutex. Any other thread does not ask: obs_source_show_preloaded_video and
+ * obs_source_set_video_frame upload the preload frame, never a slot's, with no pool
+ * (upload_frame_planes). */
 static inline struct async_slot *async_slot_of(const struct async_slot_pool *pool,
 					       const struct obs_source_frame *frame)
 {

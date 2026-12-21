@@ -3770,25 +3770,29 @@ bool set_async_texture_size(struct obs_source *source, const struct obs_source_f
 }
 
 /* obs#171: each plane of a slot frame goes up from its slot (glTexSubImage2D from the persistent
- * buffer, no CPU copy); any other frame, or a plane the buffer path refuses, is copied as before. */
-static void upload_frame_planes(struct obs_source *source, gs_texture_t *tex[MAX_AV_PLANES],
+ * buffer, no CPU copy); any other frame, or a plane the buffer path refuses, is copied as before.
+ * pool is the source's slot pool for a frame of the async cache (graphics thread), NULL for the
+ * preload frame: obs_source_show_preloaded_video and obs_source_set_video_frame upload that from
+ * their own thread, outside async_mutex, while async_tick may change the pool; it is never a slot's. */
+static void upload_frame_planes(struct async_slot_pool *pool, gs_texture_t *tex[MAX_AV_PLANES],
 				const struct obs_source_frame *frame)
 {
-	struct async_slot *slot = async_slot_of(&source->async_slots, frame);
+	struct async_slot *slot = pool ? async_slot_of(pool, frame) : NULL;
 
 	for (size_t c = 0; c < MAX_AV_PLANES; c++) {
 		if (!tex[c])
 			continue;
-		if (slot && async_slot_upload_plane(&source->async_slots, slot, tex[c], frame, c)) {
-			source->async_slots.uploads_slot++;
+		if (slot && async_slot_upload_plane(pool, slot, tex[c], frame, c)) {
+			pool->uploads_slot++;
 			continue;
 		}
 		gs_texture_set_image(tex[c], frame->data[c], frame->linesize[c], false);
-		source->async_slots.uploads_copy++;
+		if (pool)
+			pool->uploads_copy++;
 	}
 }
 
-static void upload_raw_frame(struct obs_source *source, gs_texture_t *tex[MAX_AV_PLANES],
+static void upload_raw_frame(struct async_slot_pool *pool, gs_texture_t *tex[MAX_AV_PLANES],
 			     const struct obs_source_frame *frame)
 {
 	switch (get_convert_type(frame->format, frame->full_range, frame->trc)) {
@@ -3812,7 +3816,7 @@ static void upload_raw_frame(struct obs_source *source, gs_texture_t *tex[MAX_AV
 	case CONVERT_P010:
 	case CONVERT_V210:
 	case CONVERT_R10L:
-		upload_frame_planes(source, tex, frame);
+		upload_frame_planes(pool, tex, frame);
 		break;
 
 	case CONVERT_NONE:
@@ -3982,13 +3986,14 @@ static inline void set_eparam(gs_effect_t *effect, const char *name, float val)
 }
 
 static bool update_async_texrender(struct obs_source *source, const struct obs_source_frame *frame,
-				   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender)
+				   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender,
+				   struct async_slot_pool *pool)
 {
 	GS_DEBUG_MARKER_BEGIN(GS_DEBUG_COLOR_CONVERT_FORMAT, "Convert Format");
 
 	gs_texrender_reset(texrender);
 
-	upload_raw_frame(source, tex, frame);
+	upload_raw_frame(pool, tex, frame);
 
 	uint32_t cx = source->async_width;
 	uint32_t cy = source->async_height;
@@ -4076,8 +4081,10 @@ bool update_async_texture(struct obs_source *source, const struct obs_source_fra
 	return update_async_textures(source, frame, tex3, texrender);
 }
 
-bool update_async_textures(struct obs_source *source, const struct obs_source_frame *frame,
-			   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender)
+/* obs#171: pool as for upload_frame_planes */
+static bool update_async_textures_from(struct obs_source *source, const struct obs_source_frame *frame,
+				       gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender,
+				       struct async_slot_pool *pool)
 {
 	enum convert_type type;
 
@@ -4085,17 +4092,24 @@ bool update_async_textures(struct obs_source *source, const struct obs_source_fr
 	source->async_linear_alpha = (frame->flags & OBS_SOURCE_FRAME_LINEAR_ALPHA) != 0;
 
 	if (source->async_gpu_conversion && texrender)
-		return update_async_texrender(source, frame, tex, texrender);
+		return update_async_texrender(source, frame, tex, texrender, pool);
 
 	type = get_convert_type(frame->format, frame->full_range, frame->trc);
 	if (type == CONVERT_NONE) {
 		/* obs#171: one plane (RGBA / BGRA / BGRX), from its slot when it has one */
 		gs_texture_t *one[MAX_AV_PLANES] = {tex[0], NULL, NULL, NULL, NULL, NULL, NULL, NULL};
-		upload_frame_planes(source, one, frame);
+		upload_frame_planes(pool, one, frame);
 		return true;
 	}
 
 	return false;
+}
+
+/* a frame of the async cache, on the graphics thread: its slot, if it has one, goes up from the slot */
+bool update_async_textures(struct obs_source *source, const struct obs_source_frame *frame,
+			   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender)
+{
+	return update_async_textures_from(source, frame, tex, texrender, &source->async_slots);
 }
 
 static inline void obs_source_draw_texture(struct obs_source *source, gs_effect_t *effect)
@@ -5653,7 +5667,9 @@ void obs_source_show_preloaded_video(obs_source_t *source)
 	obs_enter_graphics();
 
 	set_async_texture_size(source, source->async_preload_frame);
-	update_async_textures(source, source->async_preload_frame, source->async_textures, source->async_texrender);
+	/* obs#171: not the pool's (this thread does not hold async_mutex) */
+	update_async_textures_from(source, source->async_preload_frame, source->async_textures,
+				   source->async_texrender, NULL);
 	source->async_active = true;
 
 	obs_leave_graphics();
@@ -5681,7 +5697,9 @@ static void obs_source_set_video_frame_internal(obs_source_t *source, const stru
 
 	copy_frame_data(source->async_preload_frame, frame);
 	set_async_texture_size(source, source->async_preload_frame);
-	update_async_textures(source, source->async_preload_frame, source->async_textures, source->async_texrender);
+	/* obs#171: not the pool's (this thread does not hold async_mutex) */
+	update_async_textures_from(source, source->async_preload_frame, source->async_textures,
+				   source->async_texrender, NULL);
 
 	source->last_frame_ts = frame->timestamp;
 
