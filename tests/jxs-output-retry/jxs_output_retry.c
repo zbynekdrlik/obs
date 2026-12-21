@@ -125,8 +125,8 @@ int main(void)
 	CHECK(cb_jxs_out_send_nice(-21) == -20 && cb_jxs_out_send_nice(-1000) == -20, "send nice below -20 is -20");
 	CHECK(cb_jxs_out_send_nice(20) == 19 && cb_jxs_out_send_nice(1000) == 19, "send nice past 19 is 19");
 
-	/* obs#120: the five resend words come from the sender's own (dropped) status line; the tail is
-	 * vstack v0.1.25's jxs_link.rs test line */
+	/* obs#120/#140/#163: the sender's words come from its own (dropped) status line: the slowest frame's
+	 * (vstack#35) from slot_fills=, then the resend and pace words and the rest up to encode_load= */
 	{
 		const char *line =
 			"jxs send: fps=30.0 bpp=6 auto=on frames=150 slot_fills=0 enc_threads=7 probe_us_avg/max=4.0/5.0"
@@ -154,7 +154,7 @@ int main(void)
 			" pace_train_bytes_max=4294967295 datagram=8972 jumbo=on jumbo_ups=18446744073709551615"
 			" jumbo_downs=18446744073709551615 jumbo_down=18446744073709551615 probes=18446744073709551615/18446744073709551615"
 			" rx_slices_lost=18446744073709551615 rx_bpp_cap=255 rx_late=18446744073709551615 encode_load=99.99 (issue 1387)";
-		CHECK(cb_jxs_out_resend_words(full, w, sizeof w) && strncmp(w, "slot_fills=18446744073709551615 ", 31) == 0 &&
+		CHECK(cb_jxs_out_resend_words(full, w, sizeof w) && strncmp(w, "slot_fills=18446744073709551615 ", 32) == 0 &&
 			      strstr(w, " slow_wait_ms=99999999.99 slow_coded_ms=99999999.99 slow_enc_cpu_ms=99999999.99 ") &&
 			      strstr(w, " probe_us_avg/max=99999999.9/99999999.9 resend_requests=") &&
 			      strstr(w, " encode_load=99.99") && w[strlen(w) - 1] == '9' && !strstr(w, "(issue") &&

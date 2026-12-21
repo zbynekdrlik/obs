@@ -114,6 +114,18 @@ fn the_pinned_sender_line_has_the_slow_frame_words_before_the_resend_words() {
         link.contains("fec_repaired={} slot_fills={} {} {} {} {} rx_slices_lost={}"),
         "obs#163: the pinned vstack's status line no longer has slot_fills= and four word blocks after fec_repaired="
     );
+    let args: Vec<&str> = link.split_whitespace().collect();
+    assert!(
+        args.windows(4).any(|w| w
+            == [
+                "self.slot_fills,",
+                "self.split_text(),",
+                "self.resend_text(),",
+                "self.pace_stats_text(),"
+            ]),
+        "obs#163: the pinned vstack no longer writes slot_fills, the slow-frame split, then the resend and pace words: \
+         update CB_JXS_OUT_RESEND_WORDS_NONE's order"
+    );
     assert!(
         link.contains(
             "\"enc_threads={} slow_wait_ms={} slow_coded_ms={} slow_enc_cpu_ms={} \

@@ -137,11 +137,13 @@ static inline int8_t cb_jxs_out_encoder_nice(long long v)
  * pace words, vstack#37). obs#163: from `slot_fills=` when it comes before `resend_requests=`, so
  * the slowest frame of the window (vstack#35) rides along too: `slow_wait_ms` = hand-off to submit
  * (the wait for the feeder), `slow_coded_ms` = submit to coded, `slow_enc_cpu_ms` = the encoder
- * pool's CPU in that time (far below coded_ms: the pool did not run), the nivcsw = involuntary
- * context switches. False (out untouched) for a line without a whole resend_* run up to a non-empty
+ * pool's CPU in that time, including its work on the neighbouring frames in flight (far below
+ * coded_ms HINTS that the pool did not run; a stage waiting on another inside the codec looks the
+ * same), `slow_send_*` = the packet thread's faults and involuntary switches, `slow_wholeproc_*` =
+ * the whole OBS process's (UI, sources, NDI), never the encoder alone. False (out untouched) for a line without a whole resend_* run up to a non-empty
  * resend_fails value, a ` (issue` between the start and that value, or an out too small to hold the
- * words whole (v1.9.19's 27 words, slot_fills to encode_load, take 929 bytes of the 1024 with every
- * counter at the u64 maximum and the ms values at 1e8). */
+ * words whole (v1.9.19's 27 words, slot_fills to encode_load, take at most 999 bytes of the 1024:
+ * every field at its type's maximum as vstack formats it; then the words stay the last window's). */
 #define CB_JXS_OUT_RESEND_WORDS_LEN 1024
 #define CB_JXS_OUT_RESEND_WORDS_NONE                                                                           \
 	"slot_fills=- enc_threads=- slow_wait_ms=- slow_coded_ms=- slow_enc_cpu_ms=-"                          \
