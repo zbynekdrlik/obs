@@ -11,11 +11,13 @@
  *
  *   cc -O2 -o gl-upload-bench gl_upload_bench.c -lpthread -ldl && ./gl-upload-bench
  *
- * About one minute. Options: -t <seconds per run> -j <busy threads in the loaded runs> -d <EGL device>
+ * About a minute and a half. Options: -t <seconds per run> -j <busy threads in the loaded runs> -d <EGL device>
+ * -w <ways>: only these, by number (0 = libobs's own ... 6 = no pixel buffer), e.g. -w 056
  *
  * All numbers are the graphics thread's; `wall` and `cpu` in ms for ONE input, p50/p95 over the run. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <emmintrin.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -156,13 +158,15 @@ static void *busy(void *arg)
 }
 
 /* ---- the upload, in each way ---- */
-enum way { NOW, SUBIMAGE, STREAM, PERSISTENT, PERSISTENT_CLIENT, WAYS };
+enum way { NOW, SUBIMAGE, STREAM, PERSISTENT, PERSISTENT_CLIENT, NT_COPY, NO_PBO, WAYS };
 static const char *way_name[WAYS] = {
 	"now: map-invalidate + glTexImage2D (libobs)",
 	"glTexSubImage2D instead",
 	"GL_STREAM_DRAW buffer + SubImage",
 	"persistent mapped ring + SubImage",
 	"persistent ring in client memory + SubImage",
+	"now, with a non-temporal (streaming) copy",
+	"no pixel buffer: glTexSubImage2D from the frame",
 };
 enum phase { MAP, COPY, UNMAP, TEXIMAGE, DRAW, STAGE, PHASES };
 static const char *phase_name[PHASES] = {"map", "copy", "unmap", "teximage", "draw", "stage"};
@@ -227,7 +231,7 @@ static void set_filter(void)
 /* fresh objects for each run, so one way never inherits another's buffers */
 static void make_objects(enum way way)
 {
-	const int ring = way >= PERSISTENT ? RING : 1;
+	const int ring = way == PERSISTENT || way == PERSISTENT_CLIENT ? RING : 1;
 	glPixelStorei(0x0CF5, 1);
 	for (int i = 0; i < INPUTS; i++) {
 		glGenTextures(PLANES, tex[i]);
@@ -239,7 +243,7 @@ static void make_objects(enum way way)
 			for (int r = 0; r < ring; r++) {
 				const long size = (long)plane_size(p);
 				glBindBuffer(UNPACK, pbo[i][p][r]);
-				if (way >= PERSISTENT) {
+				if (way == PERSISTENT || way == PERSISTENT_CLIENT) {
 					const unsigned bits = 0x0002 | 0x0040 | 0x0080; /* write, persistent, coherent */
 					glBufferStorage(UNPACK, size, NULL, bits | (way == PERSISTENT_CLIENT ? 0x0200 : 0));
 					mapped[i][p][r] = glMapBufferRange(UNPACK, 0, size, bits);
@@ -275,7 +279,7 @@ static void drop_objects(enum way way)
 	for (int i = 0; i < INPUTS; i++) {
 		glDeleteTextures(PLANES, tex[i]);
 		for (int p = 0; p < PLANES; p++)
-			glDeleteBuffers(way >= PERSISTENT ? RING : 1, pbo[i][p]);
+			glDeleteBuffers(way == PERSISTENT || way == PERSISTENT_CLIENT ? RING : 1, pbo[i][p]);
 		glDeleteFramebuffers(1, &target_fbo[i]);
 		glDeleteTextures(1, &target_tex[i]);
 	}
@@ -299,28 +303,54 @@ static void add(int phase, int tick, struct span *from)
 	*from = to;
 }
 
+/* the copy with streaming stores: no read-for-ownership of the destination, no cache pollution */
+static void stream_copy(uint8_t *dst, const uint8_t *src, size_t size)
+{
+	size_t i = 0;
+	for (; i + 64 <= size; i += 64) {
+		const __m128i a = _mm_loadu_si128((const __m128i *)(src + i)), b = _mm_loadu_si128((const __m128i *)(src + i + 16)),
+			      c = _mm_loadu_si128((const __m128i *)(src + i + 32)), d = _mm_loadu_si128((const __m128i *)(src + i + 48));
+		_mm_stream_si128((__m128i *)(dst + i), a);
+		_mm_stream_si128((__m128i *)(dst + i + 16), b);
+		_mm_stream_si128((__m128i *)(dst + i + 32), c);
+		_mm_stream_si128((__m128i *)(dst + i + 48), d);
+	}
+	memcpy(dst + i, src + i, size - i);
+	_mm_sfence();
+}
+
 static void upload(enum way way, int input, int tick)
 {
 	for (int p = 0; p < PLANES; p++) {
 		const uint8_t *data = frame[input][tick % FRAMES][p];
 		const size_t size = plane_size(p);
-		const int w = p ? W / 2 : W, slot = way >= PERSISTENT ? tick % RING : 0;
+		const int w = p ? W / 2 : W, slot = way == PERSISTENT || way == PERSISTENT_CLIENT ? tick % RING : 0;
 		struct span t = span_now();
+		if (way == NO_PBO) {
+			glBindTexture(TEX2D, tex[input][p]);
+			glTexSubImage2D(TEX2D, 0, 0, 0, w, H, RED, UBYTE, data);
+			glBindTexture(TEX2D, 0);
+			add(TEXIMAGE, tick, &t);
+			continue;
+		}
 		uint8_t *dst = mapped[input][p][slot];
 		glBindBuffer(UNPACK, pbo[input][p][slot]);
-		if (way < PERSISTENT) {
+		if (way < PERSISTENT || way == NT_COPY) {
 			dst = glMapBufferRange(UNPACK, 0, (long)size, 0x0002 | 0x0008); /* write, invalidate buffer */
 			if (!dst)
 				die("no mapping");
 		}
 		add(MAP, tick, &t);
-		memcpy(dst, data, size);
+		if (way == NT_COPY)
+			stream_copy(dst, data, size);
+		else
+			memcpy(dst, data, size);
 		add(COPY, tick, &t);
-		if (way < PERSISTENT)
+		if (way < PERSISTENT || way == NT_COPY)
 			glUnmapBuffer(UNPACK);
 		add(UNMAP, tick, &t);
 		glBindTexture(TEX2D, tex[input][p]);
-		if (way == NOW)
+		if (way == NOW || way == NT_COPY)
 			glTexImage2D(TEX2D, 0, R8, w, H, 0, RED, UBYTE, NULL);
 		else
 			glTexSubImage2D(TEX2D, 0, 0, 0, w, H, RED, UBYTE, NULL);
@@ -461,13 +491,16 @@ found:
 int main(int argc, char **argv)
 {
 	int seconds = 4, busy_threads = 10, device = -1, c;
-	while ((c = getopt(argc, argv, "t:j:d:")) != -1) {
+	const char *ways = NULL;
+	while ((c = getopt(argc, argv, "t:j:d:w:")) != -1) {
 		if (c == 't')
 			seconds = atoi(optarg);
 		else if (c == 'j')
 			busy_threads = atoi(optarg);
 		else if (c == 'd')
 			device = atoi(optarg);
+		else if (c == 'w')
+			ways = optarg;
 		else
 			return 2;
 	}
@@ -487,6 +520,7 @@ int main(int argc, char **argv)
 	printf("ms per input, wall p50/p95 (cpu p50); %d inputs %dx%d I422, 30 ticks/s, %d s per run\n", INPUTS, W, H, seconds);
 	for (int loaded = 0; loaded < 2; loaded++)
 		for (int way = 0; way < WAYS; way++)
-			run((enum way)way, seconds, loaded ? busy_threads : 0);
+			if (!ways || strchr(ways, '0' + way))
+				run((enum way)way, seconds, loaded ? busy_threads : 0);
 	return 0;
 }
