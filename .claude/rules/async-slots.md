@@ -37,6 +37,7 @@ paths:
   - `tests/vendored/tests/async_frame_slots_171.rs` runs the pool against stub `gs_*` and pins the wiring by text. Its `body()` head must not also match a forward declaration: `obs_source_destroy_defer` has one, so the head ends with `\n{`.
   - `the_pool_header_compiles_in_libobs_without_the_stubs` compiles `obs-internal.h` against a minimal generated `obsconfig.h` (`-I deps/libcaption` too).
   - `tests/async-slots` is real libobs + libobs-opengl under xvfb (CI: the strih build job). Plain BLEND averages the two fields of ONE frame and never reads the previous frame. Phase 2 therefore uses BLEND_2X with level-coded even rows and black odd rows. One output row parity then shows the previous frame's level, which must trail the current one. Which half the 30 fps output shows varies run to run (0-38 of 120 second halves on dev1), so the test does not count second halves.
+  - A second source in `tests/async-slots` sends UYVY 161x90 (texture row 324 bytes, line 322): every slot plane is UNFIT, copied and counted, and the pool must stay on.
 - Local runs on dev1 (no root, nothing installed):
   - libobs: `cmake --preset ubuntu-ci -B <scratch> '-DOBS_VERSION_OVERRIDE=32.2.0' -DENABLE_BROWSER=OFF -DENABLE_FRONTEND=OFF -DENABLE_PLUGINS=OFF` in `vendor/obs-studio`, then build. Warnings are errors, as in CI.
   - SDK: `cmake --install <scratch> --prefix <sdk>` (+ `--component Development`). Reinstall after every libobs rebuild before you run `tests/async-slots` again.
