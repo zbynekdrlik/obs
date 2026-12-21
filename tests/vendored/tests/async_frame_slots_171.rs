@@ -142,10 +142,12 @@ void *brealloc(void *ptr, size_t size) { return realloc(ptr, size); }
 void bfree(void *ptr) { free(ptr); }
 int base_get_alignment(void) { return 32; }
 
-/* ---- the graphics backend: GL calls only inside the graphics context ---- */
-static bool in_graphics;     /* the harness is the graphics thread inside the context */
-static bool d3d11;           /* the D3D11 backend: no upload buffer, set_image_from_buffer false */
-static int created, destroyed, uploads, fences_polled;
+/* ---- the graphics backend: GL calls only inside the graphics context, never under async_mutex ---- */
+static bool in_graphics;    /* the harness is the graphics thread inside the context */
+static bool in_lock;        /* the harness holds the source's async_mutex */
+static bool d3d11;          /* the D3D11 backend: no upload buffer, set_image_from_buffer false */
+static bool refuse_uploads; /* a GL backend that refuses every upload from a buffer */
+static int created, destroyed, uploads, refused, fences_polled;
 
 typedef struct gs_texture { uint32_t width, height, pixel; } gs_texture_t;
 typedef struct gs_upload_buffer {
@@ -155,7 +157,13 @@ typedef struct gs_upload_buffer {
 	bool signalled; /* the harness's GPU has finished it */
 } gs_upload_buffer_t;
 
-#define GL_ONLY(fn) do { if (!in_graphics) FAIL("%s outside the graphics context (the source thread never calls GL)", fn); } while (0)
+#define GL_ONLY(fn)                                                                                          \
+	do {                                                                                                 \
+		if (!in_graphics)                                                                            \
+			FAIL("%s outside the graphics context (the source thread never calls GL)", fn);     \
+		if (in_lock)                                                                                 \
+			FAIL("%s under async_mutex (a wait for the graphics lock would stall cache_video)", fn); \
+	} while (0)
 
 static gs_upload_buffer_t *gs_upload_buffer_create(size_t size)
 {
@@ -196,6 +204,10 @@ static bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer
 	GL_ONLY("gs_texture_set_image_from_buffer");
 	if (d3d11)
 		return false;
+	if (refuse_uploads) {
+		refused++;
+		return false;
+	}
 	if (offset + (size_t)linesize * (tex->height - 1) + (size_t)tex->width * tex->pixel > b->size)
 		FAIL("an upload reads past the slot: offset %zu linesize %u", offset, linesize);
 	uploads++;
@@ -207,6 +219,9 @@ static bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer
 #define OBS_ASYNC_SLOTS_STUBS 1
 #include "obs-async-slots.h"
 
+/* libobs defines the registry of slot frames in obs-source.c */
+struct async_slot_registry obs_async_slot_registry = {PTHREAD_MUTEX_INITIALIZER, NULL};
+
 /* the source thread writes a frame into what cache_video handed it */
 static void write_frame(struct async_slot *s, uint8_t value)
 {
@@ -217,14 +232,40 @@ static void write_frame(struct async_slot *s, uint8_t value)
 			memset(s->frame.data[c], value, (size_t)s->frame.linesize[c] * 4);
 }
 
-static void graphics_update(struct async_slot_pool *p, enum video_format f, uint32_t w, uint32_t h, uint32_t *events)
+/* async_tick, under async_mutex: what the pool needs. No graphics call. */
+static void graphics_plan(struct async_slot_pool *p, enum video_format f, uint32_t w, uint32_t h, uint64_t now,
+			  struct async_slots_plan *plan)
 {
-	*events = 0;
-	if (!async_slots_due(p, f, w, h))
+	in_lock = true;
+	async_slots_plan(p, f, w, h, now, plan);
+	in_lock = false;
+}
+
+/* async_slots_finish, after async_mutex: the GL work in the graphics context, the insert under the lock
+ * again (lock order graphics -> async_mutex, as in the render) */
+static void graphics_finish(struct async_slot_pool *p, struct async_slots_plan *plan, uint64_t now)
+{
+	if (!plan->num_drop && !plan->make)
 		return;
 	in_graphics = true;
-	*events = async_slots_update(p, f, w, h);
+	for (size_t i = 0; i < plan->num_drop; i++)
+		async_slot_destroy(plan->drop[i]);
+	struct async_slot *s = plan->make ? async_slot_make(plan) : NULL;
+	in_lock = true;
+	const bool kept = async_slots_insert(p, plan, s, now);
+	in_lock = false;
+	if (s && !kept)
+		async_slot_destroy(s);
 	in_graphics = false;
+}
+
+static struct async_slots_plan last; /* the last tick's plan */
+
+static uint32_t graphics_tick(struct async_slot_pool *p, enum video_format f, uint32_t w, uint32_t h, uint64_t now)
+{
+	graphics_plan(p, f, w, h, now, &last);
+	graphics_finish(p, &last, now);
+	return last.events;
 }
 
 static void graphics_poll(struct async_slot_pool *p)
@@ -235,151 +276,169 @@ static void graphics_poll(struct async_slot_pool *p)
 }
 
 /* upload_raw_frame for a slot frame: every plane from the slot's pixel buffer */
-static bool graphics_upload(struct async_slot *s, gs_texture_t *tex)
+static bool graphics_upload(struct async_slot_pool *p, struct async_slot *s, gs_texture_t *tex)
 {
 	bool all = true;
 	in_graphics = true;
 	for (size_t c = 0; c < 3; c++)
-		all = async_slot_upload_plane(s, &tex[c], &s->frame, c) && all;
+		all = async_slot_upload_plane(p, s, &tex[c], &s->frame, c) && all;
 	in_graphics = false;
 	return all;
+}
+
+static void graphics_free(struct async_slot_pool *p)
+{
+	in_graphics = true;
+	async_slots_free(p);
+	in_graphics = false;
 }
 
 int main(void)
 {
 	const uint32_t W = 64, H = 36;
+	const enum video_format I422 = VIDEO_FORMAT_I422, I420 = VIDEO_FORMAT_I420;
 	gs_texture_t tex[3] = {{W, H, 1}, {W / 2, H, 1}, {W / 2, H, 1}};
 	struct async_slot_pool pool;
+	uint64_t now = 1000000000ULL; /* the clock, ns: the main flow keeps it still */
 	uint32_t ev = 0;
 	memset(&pool, 0, sizeof(pool));
 
 	/* no frame yet: nothing to make, no slot to take, no GL */
-	if (async_slots_take(&pool, VIDEO_FORMAT_I422, W, H))
+	if (async_slots_take(&pool, I422, W, H))
 		return 10;
-	if (async_slots_due(&pool, VIDEO_FORMAT_NONE, 0, 0))
+	if (async_slots_due(&pool, VIDEO_FORMAT_NONE, 0, 0, now))
 		return 11;
 
 	/* the first frame's layout is known: the graphics thread makes the pool and its first slot */
-	graphics_update(&pool, VIDEO_FORMAT_I422, W, H, &ev);
+	ev = graphics_tick(&pool, I422, W, H, now);
 	if (!(ev & ASYNC_SLOTS_RELAYOUT) || !(ev & ASYNC_SLOTS_GREW) || pool.live != 1 || created != 1)
 		return 12;
 	/* the slot's frame has libobs's plane layout (video_frame_init), each plane inside the buffer */
 	{
 		struct async_slot *s = pool.slots[0];
 		uint32_t ls[MAX_AV_PLANES] = {0};
-		video_frame_get_linesizes(ls, VIDEO_FORMAT_I422, W);
+		video_frame_get_linesizes(ls, I422, W);
 		for (size_t c = 0; c < 3; c++) {
 			if (s->frame.linesize[c] != ls[c] || s->frame.data[c] != s->buffer->mem + s->offset[c])
 				return 13;
 			if (s->offset[c] % ASYNC_SLOT_PLANE_ALIGN || s->offset[c] + (size_t)ls[c] * H > s->buffer->size)
 				return 14;
 		}
-		if (s->frame.data[3] || s->frame.format != VIDEO_FORMAT_I422 || s->frame.width != W || s->frame.height != H)
+		if (s->frame.data[3] || s->frame.format != I422 || s->frame.width != W || s->frame.height != H)
 			return 15;
+		/* obs_source_release_frame(NULL, frame) can tell a slot's frame (never bfree'd) from a heap one */
+		struct obs_source_frame heap;
+		memset(&heap, 0, sizeof(heap));
+		if (!async_slot_frame_known(&s->frame) || async_slot_frame_known(&heap))
+			return 16;
 	}
 
 	/* cache_video takes the slot; with every slot out the next take asks for one more */
-	struct async_slot *a = async_slots_take(&pool, VIDEO_FORMAT_I422, W, H);
+	struct async_slot *a = async_slots_take(&pool, I422, W, H);
 	if (!a || !a->out)
 		return 20;
 	write_frame(a, 1);
-	if (async_slots_take(&pool, VIDEO_FORMAT_I422, W, H) || !pool.want || pool.misses != 1)
+	if (async_slots_take(&pool, I422, W, H) || !pool.want || pool.misses != 1)
 		return 21;
 	/* another layout never gets a slot of this one */
-	if (async_slots_take(&pool, VIDEO_FORMAT_I420, W, H) || async_slots_take(&pool, VIDEO_FORMAT_I422, W, H + 2))
+	if (async_slots_take(&pool, I420, W, H) || async_slots_take(&pool, I422, W, H + 2))
 		return 22;
-	graphics_update(&pool, VIDEO_FORMAT_I422, W, H, &ev);
+	ev = graphics_tick(&pool, I422, W, H, now);
 	if (ev != ASYNC_SLOTS_GREW || pool.live != 2 || pool.want)
 		return 23;
-	struct async_slot *b = async_slots_take(&pool, VIDEO_FORMAT_I422, W, H);
+	struct async_slot *b = async_slots_take(&pool, I422, W, H);
 	if (!b || b == a)
 		return 24;
 	write_frame(b, 2);
 
 	/* the graphics thread uploads slot a from its pixel buffer and fences it */
-	if (!graphics_upload(a, tex) || uploads != 3 || os_atomic_load_bool(&a->gpu_done))
+	if (!graphics_upload(&pool, a, tex) || uploads != 3 || os_atomic_load_bool(&a->gpu_done))
 		return 30;
-	/* the renderer drops the frame: the slot is unreferenced, but its upload is on the GPU */
-	async_slot_return(a);
+	/* a was the deinterlacer's previous frame; the renderer drops it: the slot is unreferenced, but
+	 * its upload is on the GPU */
+	a->frame.prev_frame = true;
+	async_slot_return(a, now);
 	if (a->out || async_slot_reusable(a))
 		return 31;
-	if (async_slots_take(&pool, VIDEO_FORMAT_I422, W, H) == a)
+	if (async_slots_take(&pool, I422, W, H) == a)
 		return 32;
 	/* a poll before the GPU is done changes nothing */
 	graphics_poll(&pool);
-	if (async_slot_reusable(a) || async_slots_take(&pool, VIDEO_FORMAT_I422, W, H) == a)
+	if (async_slot_reusable(a) || async_slots_take(&pool, I422, W, H) == a)
 		return 33;
 	/* the GPU read it: the next poll frees it, and only then cache_video gets it back */
 	a->buffer->signalled = true;
 	graphics_poll(&pool);
 	if (!async_slot_reusable(a))
 		return 34;
-	if (async_slots_take(&pool, VIDEO_FORMAT_I422, W, H) != a)
+	if (async_slots_take(&pool, I422, W, H) != a)
 		return 35;
+	/* the slot comes back clean: its last frame's previous-frame mark never reaches the next frame
+	 * (deinterlace_get_closest_frames would pair the wrong frames) */
+	if (a->frame.prev_frame)
+		return 36;
 	write_frame(a, 3);
 
 	/* a frame still referenced keeps its slot (the previous frame of a deinterlaced source), even
 	 * with its GPU work done */
 	graphics_poll(&pool);
-	if (!b->out || async_slots_take(&pool, VIDEO_FORMAT_I422, W, H) == b)
+	if (!b->out || async_slots_take(&pool, I422, W, H) == b)
 		return 40;
 
-	/* a plane a filter re-pointed is not the slot's: that plane takes the copy */
+	/* a plane a filter re-pointed is not the slot's: that plane takes the copy, and the buffer path
+	 * stays on */
 	{
 		uint8_t other[64];
 		uint8_t *keep = b->frame.data[1];
 		b->frame.data[1] = other;
 		in_graphics = true;
-		const bool p0 = async_slot_upload_plane(b, &tex[0], &b->frame, 0);
-		const bool p1 = async_slot_upload_plane(b, &tex[1], &b->frame, 1);
+		const bool p0 = async_slot_upload_plane(&pool, b, &tex[0], &b->frame, 0);
+		const bool p1 = async_slot_upload_plane(&pool, b, &tex[1], &b->frame, 1);
 		in_graphics = false;
 		b->frame.data[1] = keep;
-		if (!p0 || p1)
+		if (!p0 || p1 || pool.upload_failed)
 			return 41;
 	}
 
 	/* the cap: never more than ASYNC_SLOTS_MAX live slots; past it a frame takes the copy path */
 	for (int i = 0; i < 4 * ASYNC_SLOTS_MAX; i++) {
-		if (!async_slots_take(&pool, VIDEO_FORMAT_I422, W, H))
-			graphics_update(&pool, VIDEO_FORMAT_I422, W, H, &ev);
+		if (!async_slots_take(&pool, I422, W, H))
+			graphics_tick(&pool, I422, W, H, now);
 	}
 	if (pool.live != ASYNC_SLOTS_MAX)
 		return 50;
-	if (async_slots_take(&pool, VIDEO_FORMAT_I422, W, H) || pool.want ||
-	    async_slots_due(&pool, VIDEO_FORMAT_I422, W, H))
+	if (async_slots_take(&pool, I422, W, H) || pool.want || async_slots_due(&pool, I422, W, H, now))
 		return 51;
 
 	/* a new size retires every slot; one still referenced lives (and is still found) until it
 	 * comes back, then the graphics thread destroys it */
 	for (size_t i = 0; i < pool.num; i++)
 		if (pool.slots[i] != b)
-			async_slot_return(pool.slots[i]);
+			async_slot_return(pool.slots[i], now);
 	const int before = destroyed;
-	graphics_update(&pool, VIDEO_FORMAT_I422, W * 2, H * 2, &ev);
+	ev = graphics_tick(&pool, I422, W * 2, H * 2, now);
 	if (!(ev & ASYNC_SLOTS_RELAYOUT) || destroyed != before + ASYNC_SLOTS_MAX - 1)
 		return 60;
 	if (async_slot_of(&pool, &b->frame) != b || !b->retired)
 		return 61;
-	if (async_slot_reusable(b) || async_slots_take(&pool, VIDEO_FORMAT_I422, W, H))
+	if (async_slot_reusable(b) || async_slots_take(&pool, I422, W, H))
 		return 62;
-	async_slot_return(b);
-	if (!async_slots_due(&pool, VIDEO_FORMAT_I422, W * 2, H * 2))
+	async_slot_return(b, now);
+	if (!async_slots_due(&pool, I422, W * 2, H * 2, now))
 		return 63;
 	const uintptr_t gone = (uintptr_t)b;
-	graphics_update(&pool, VIDEO_FORMAT_I422, W * 2, H * 2, &ev);
+	ev = graphics_tick(&pool, I422, W * 2, H * 2, now);
 	if (!(ev & ASYNC_SLOTS_FREED) || destroyed != before + ASYNC_SLOTS_MAX)
 		return 64;
 	for (size_t i = 0; i < pool.num; i++)
 		if ((uintptr_t)pool.slots[i] == gone)
 			return 66;
-	struct async_slot *big = async_slots_take(&pool, VIDEO_FORMAT_I422, W * 2, H * 2);
+	struct async_slot *big = async_slots_take(&pool, I422, W * 2, H * 2);
 	if (!big || big->frame.width != W * 2)
 		return 65;
 
 	/* the source's destroy frees every slot, referenced or not */
-	in_graphics = true;
-	async_slots_free(&pool);
-	in_graphics = false;
+	graphics_free(&pool);
 	if (created != destroyed || pool.num || pool.live)
 		return 70;
 
@@ -388,23 +447,181 @@ int main(void)
 	d3d11 = true;
 	struct async_slot_pool dpool;
 	memset(&dpool, 0, sizeof(dpool));
-	graphics_update(&dpool, VIDEO_FORMAT_I422, W, H, &ev);
-	if (!(ev & ASYNC_SLOTS_DISABLED) || !dpool.disabled || dpool.num)
+	ev = graphics_tick(&dpool, I422, W, H, now);
+	if (!(ev & ASYNC_SLOTS_DISABLED) || (ev & ASYNC_SLOTS_UPLOAD_FAILED) || !dpool.disabled || dpool.num)
 		return 80;
 	for (int i = 0; i < 10; i++)
-		if (async_slots_take(&dpool, VIDEO_FORMAT_I422, W, H) || async_slots_due(&dpool, VIDEO_FORMAT_I422, W, H))
+		if (async_slots_take(&dpool, I422, W, H) || async_slots_due(&dpool, I422, W, H, now))
 			return 81;
-	if (async_slots_due(&dpool, VIDEO_FORMAT_I422, W * 2, H))
+	if (async_slots_due(&dpool, I422, W * 2, H, now))
 		return 82;
+	d3d11 = false;
+
+	/* The plan is made under async_mutex and the slot after it: a slot made for a layout the pool left
+	 * in between (the plan's generation) is destroyed, never inserted. */
+	{
+		struct async_slot_pool gp;
+		struct async_slots_plan p1, p2;
+		memset(&gp, 0, sizeof(gp));
+		const int c0 = created, d0 = destroyed;
+		graphics_plan(&gp, I422, W, H, now, &p1);
+		if (!p1.make || gp.num)
+			return 100;
+		graphics_plan(&gp, I420, W, H, now, &p2);
+		if (!(p2.events & ASYNC_SLOTS_RELAYOUT) || !p2.make)
+			return 101;
+		graphics_finish(&gp, &p1, now);
+		if (gp.num || created != c0 + 1 || destroyed != d0 + 1)
+			return 102;
+		graphics_finish(&gp, &p2, now);
+		if (gp.live != 1 || gp.slots[0]->frame.format != I420 || !(p2.events & ASYNC_SLOTS_GREW))
+			return 103;
+		/* a stale plan whose slot could not be made does not turn the pool off */
+		graphics_plan(&gp, I422, W, H, now, &p1);
+		graphics_plan(&gp, I420, W, H, now, &p2);
+		d3d11 = true;
+		graphics_finish(&gp, &p1, now);
+		d3d11 = false;
+		if (gp.disabled)
+			return 104;
+		graphics_finish(&gp, &p2, now);
+		if (gp.disabled || gp.live != 1 || gp.slots[0]->frame.format != I420)
+			return 105;
+		graphics_free(&gp);
+	}
+
+	/* The backend refuses an upload from a slot: the buffer path stops at the first refusal (one
+	 * error, not one per frame and plane), and the next tick turns the pool off and retires it. */
+	{
+		struct async_slot_pool up;
+		memset(&up, 0, sizeof(up));
+		graphics_tick(&up, I422, W, H, now);
+		struct async_slot *s = async_slots_take(&up, I422, W, H);
+		if (!s)
+			return 110;
+		refuse_uploads = true;
+		const int r0 = refused;
+		if (graphics_upload(&up, s, tex) || refused != r0 + 1 || !up.upload_failed)
+			return 111;
+		if (graphics_upload(&up, s, tex) || refused != r0 + 1)
+			return 112;
+		refuse_uploads = false;
+		if (!async_slots_due(&up, I422, W, H, now))
+			return 113;
+		ev = graphics_tick(&up, I422, W, H, now);
+		if (!(ev & ASYNC_SLOTS_DISABLED) || !(ev & ASYNC_SLOTS_UPLOAD_FAILED) || !up.disabled || up.live ||
+		    !s->retired)
+			return 114;
+		if (async_slots_take(&up, I422, W, H) || async_slots_due(&up, I422, W, H, now))
+			return 115;
+		/* the retired slot goes once its frame is back; then the pool is quiet */
+		async_slot_return(s, now);
+		ev = graphics_tick(&up, I422, W, H, now);
+		if (!(ev & ASYNC_SLOTS_FREED) || up.num)
+			return 116;
+		if (graphics_tick(&up, I422, W, H, now))
+			return 117;
+	}
+
+	/* A burst grows the pool; slots nobody took for ASYNC_SLOTS_IDLE_NS are freed again (the pool
+	 * shrinks like clean_cache). A slot still out, or taken again lately, stays. */
+	{
+		struct async_slot_pool ip;
+		struct async_slot *x[3];
+		memset(&ip, 0, sizeof(ip));
+		const uint64_t t = now;
+		graphics_tick(&ip, I422, W, H, t);
+		for (int i = 0; i < 3; i++) {
+			x[i] = async_slots_take(&ip, I422, W, H);
+			if (!x[i]) {
+				graphics_tick(&ip, I422, W, H, t);
+				x[i] = async_slots_take(&ip, I422, W, H);
+			}
+			if (!x[i])
+				return 120;
+		}
+		if (ip.live != 3)
+			return 121;
+		async_slot_return(x[1], t);
+		async_slot_return(x[2], t);
+		/* x[1] is taken again half way: it is in use */
+		if (async_slots_take(&ip, I422, W, H) != x[1])
+			return 122;
+		async_slot_return(x[1], t + ASYNC_SLOTS_IDLE_NS / 2);
+		if (async_slots_due(&ip, I422, W, H, t + ASYNC_SLOTS_IDLE_NS - 1) ||
+		    graphics_tick(&ip, I422, W, H, t + ASYNC_SLOTS_IDLE_NS - 1) || ip.live != 3)
+			return 123;
+		const uintptr_t idle = (uintptr_t)x[2];
+		ev = graphics_tick(&ip, I422, W, H, t + ASYNC_SLOTS_IDLE_NS);
+		if (!(ev & ASYNC_SLOTS_SHRANK) || ip.live != 2)
+			return 124;
+		for (size_t i = 0; i < ip.num; i++)
+			if ((uintptr_t)ip.slots[i] == idle)
+				return 127;
+		ev = graphics_tick(&ip, I422, W, H, t + ASYNC_SLOTS_IDLE_NS / 2 + ASYNC_SLOTS_IDLE_NS);
+		if (!(ev & ASYNC_SLOTS_SHRANK) || ip.live != 1 || ip.num != 1 || ip.slots[0] != x[0])
+			return 125;
+		/* the one on screen stays however long */
+		if (graphics_tick(&ip, I422, W, H, t + 100 * ASYNC_SLOTS_IDLE_NS) || ip.live != 1)
+			return 126;
+		graphics_free(&ip);
+	}
+
+	/* About every ASYNC_SLOTS_REPORT_NS a line with what changed: frames that found no slot and planes
+	 * copied. Nothing when only slot uploads changed, nothing for a disabled pool. */
+	{
+		struct async_slot_pool rp;
+		memset(&rp, 0, sizeof(rp));
+		const uint64_t t = now;
+		graphics_tick(&rp, I422, W, H, t);
+		if (last.report)
+			return 130;
+		if (!async_slots_take(&rp, I422, W, H) || async_slots_take(&rp, I422, W, H))
+			return 131;
+		rp.uploads_copy += 3;
+		rp.uploads_slot += 6;
+		graphics_tick(&rp, I422, W, H, t + ASYNC_SLOTS_REPORT_NS - 1);
+		if (last.report)
+			return 132;
+		graphics_tick(&rp, I422, W, H, t + ASYNC_SLOTS_REPORT_NS);
+		if (!last.report || last.report_misses != 1 || last.report_copy != 3 || last.report_slot != 6)
+			return 133;
+		graphics_tick(&rp, I422, W, H, t + 2 * ASYNC_SLOTS_REPORT_NS);
+		if (last.report)
+			return 134;
+		rp.uploads_slot += 6;
+		graphics_tick(&rp, I422, W, H, t + 3 * ASYNC_SLOTS_REPORT_NS);
+		if (last.report)
+			return 135;
+		rp.uploads_copy += 3;
+		graphics_tick(&rp, I422, W, H, t + 4 * ASYNC_SLOTS_REPORT_NS - 1);
+		if (last.report)
+			return 136;
+		graphics_tick(&rp, I422, W, H, t + 4 * ASYNC_SLOTS_REPORT_NS);
+		if (!last.report || last.report_copy != 3 || last.report_misses)
+			return 137;
+		rp.disabled = true;
+		rp.misses++;
+		graphics_tick(&rp, I422, W, H, t + 6 * ASYNC_SLOTS_REPORT_NS);
+		if (last.report)
+			return 138;
+		graphics_free(&rp);
+	}
+
+	/* every slot made was destroyed, and each left the registry */
+	if (created != destroyed || obs_async_slot_registry.first)
+		return 140;
 
 	if (errors)
 		return 90;
-	printf("ok created=%d uploads=%d polls=%d\n", created, uploads, fences_polled);
+	printf("ok created=%d uploads=%d refused=%d polls=%d\n", created, uploads, refused, fences_polled);
 	return 0;
 }
 "#;
 
-/// The pool: a slot before an allocation, reuse only after the fence, the cap, a new layout, D3D11.
+/// The pool: a slot before an allocation, reuse only after the fence, a slot comes back clean, the
+/// cap, a new layout, D3D11, a slot made for a layout the pool left, a refused upload, the idle
+/// shrink, the 10 s line and the registry of slot frames.
 #[test]
 fn a_slot_is_taken_first_and_reused_only_after_the_gpu_read_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -511,7 +728,7 @@ fn upload_raw_frame_uses_the_buffer_path_for_a_slot_frame() {
     );
     let buffer = at(
         &planes,
-        "if (slot && async_slot_upload_plane(slot, tex[c], frame, c))",
+        "if (slot && async_slot_upload_plane(&source->async_slots, slot, tex[c], frame, c))",
         "upload_frame_planes",
     );
     let copy = at(
@@ -558,10 +775,13 @@ fn upload_raw_frame_uses_the_buffer_path_for_a_slot_frame() {
     );
 }
 
-/// The pool is made, grown and remade in async_tick on the graphics thread, under async_mutex,
-/// inside the graphics context only when there is work.
+/// The pool's work is decided in async_tick under async_mutex, with no graphics call
+/// (async_slots_plan). Its GL work runs after the lock in async_slots_finish, inside the graphics
+/// context, and the new slot goes in under the lock again (graphics -> async_mutex, the render's
+/// order). A wait for the graphics lock (gpu-encode start/stop holds it ~30 ms, obs#103) then never
+/// holds async_mutex, so cache_video on the receive thread never waits behind it.
 #[test]
-fn the_graphics_thread_makes_the_pool_in_async_tick() {
+fn the_graphics_thread_makes_the_pool_outside_async_mutex() {
     let src = code(&read(OBS_SOURCE));
     let tick = squash(body(&src, "static void async_tick(obs_source_t *source)"));
     let lock = at(
@@ -569,33 +789,70 @@ fn the_graphics_thread_makes_the_pool_in_async_tick() {
         "pthread_mutex_lock(&source->async_mutex);",
         "async_tick",
     );
-    let due = at(
+    let plan = at(
         &tick,
-        "if (async_slots_due(&source->async_slots, source->async_cache_format, source->async_cache_width, source->async_cache_height)) {",
+        "async_slots_plan(&source->async_slots, source->async_cache_format, source->async_cache_width, source->async_cache_height, os_gettime_ns(), &slots_plan);",
         "async_tick",
     );
-    let enter = at(
-        &tick,
-        "gs_enter_context(obs->video.graphics);",
-        "async_tick",
-    );
-    let update = at(
-        &tick,
-        "async_slots_update(&source->async_slots,",
-        "async_tick",
-    );
-    let leave = at(&tick, "gs_leave_context();", "async_tick");
     let unlock = at(
         &tick,
         "pthread_mutex_unlock(&source->async_mutex);",
         "async_tick",
     );
-    assert!(lock < due && due < enter && enter < update && update < leave && leave < unlock);
-    let log = at(&tick, "async_slots_log(source,", "async_tick");
-    assert!(
-        unlock < log,
-        "obs#171: the pool's log line is written after async_mutex is released"
+    let finish = at(
+        &tick,
+        "async_slots_finish(source, &slots_plan);",
+        "async_tick",
     );
+    assert!(lock < plan && plan < unlock && unlock < finish);
+    assert_eq!(tick.matches("pthread_mutex_lock(").count(), 1);
+    for banned in [
+        "gs_enter_context",
+        "async_slot_make",
+        "async_slots_insert",
+        "async_slot_destroy",
+        "async_slots_due",
+        "blog(",
+    ] {
+        assert!(
+            !tick.contains(banned),
+            "obs#171: async_tick holds async_mutex; `{banned}` belongs in async_slots_finish"
+        );
+    }
+
+    let fin = squash(body(
+        &src,
+        "static void async_slots_finish(obs_source_t *source, struct async_slots_plan *plan)",
+    ));
+    let what = "async_slots_finish";
+    let enter = at(&fin, "gs_enter_context(obs->video.graphics);", what);
+    let drop = at(&fin, "async_slot_destroy(plan->drop[i]);", what);
+    let make = at(
+        &fin,
+        "struct async_slot *slot = plan->make ? async_slot_make(plan) : NULL;",
+        what,
+    );
+    let relock = at(&fin, "pthread_mutex_lock(&source->async_mutex);", what);
+    let reunlock = at(&fin, "pthread_mutex_unlock(&source->async_mutex);", what);
+    let reject = at(&fin, "if (slot && !kept) async_slot_destroy(slot);", what);
+    let leave = at(&fin, "gs_leave_context();", what);
+    let log = at(&fin, "async_slots_log(source, plan);", what);
+    assert!(
+        enter < drop
+            && drop < make
+            && make < relock
+            && relock < reunlock
+            && reunlock < reject
+            && reject < leave
+            && leave < log,
+        "obs#171: async_slots_finish: GL work in the context, the insert alone under the lock, the log last"
+    );
+    assert_eq!(
+        &fin[relock..reunlock],
+        "pthread_mutex_lock(&source->async_mutex); const bool kept = async_slots_insert(&source->async_slots, plan, slot, os_gettime_ns()); ",
+        "obs#171: only the insert runs under the re-taken lock"
+    );
+    assert_eq!(fin.matches("pthread_mutex_lock(").count(), 1);
 }
 
 /// A slot frame's memory is its slot's: no path that drops a cached frame bfree's it.
@@ -607,7 +864,7 @@ fn a_slot_frame_goes_back_to_its_pool_never_to_bfree() {
         "static void async_frame_destroy(struct obs_source *source, struct obs_source_frame *frame)",
     ));
     assert!(destroy.contains(
-        "struct async_slot *slot = async_slot_of(&source->async_slots, frame); if (slot) async_slot_return(slot); else obs_source_frame_destroy(frame);"
+        "struct async_slot *slot = async_slot_of(&source->async_slots, frame); if (slot) async_slot_return(slot, os_gettime_ns()); else obs_source_frame_destroy(frame);"
     ));
     for (head, what) in [
         ("static inline void obs_source_frame_decref(", "obs_source_frame_decref"),
@@ -630,6 +887,26 @@ fn a_slot_frame_goes_back_to_its_pool_never_to_bfree() {
             "if (os_atomic_dec_long(&frame->refs) == 0) async_frame_destroy(source, frame);"
         ),
         "obs#171: the last release of a source's frame goes through async_frame_destroy"
+    );
+    // without its source a slot frame cannot go back to its pool, and its memory is the slot's
+    // mapping: the registry of slot frames tells it from a heap frame, which is freed as before
+    let known = at(
+        &release,
+        "if (!source) { if (async_slot_frame_known(frame)) blog(LOG_WARNING,",
+        "obs_source_release_frame",
+    );
+    let heap = at(
+        &release,
+        "else obs_source_frame_destroy(frame); }",
+        "obs_source_release_frame",
+    );
+    assert!(known < heap);
+    assert_eq!(release.matches("obs_source_frame_destroy(").count(), 1);
+    assert!(
+        squash(&src).contains(
+            "struct async_slot_registry obs_async_slot_registry = {PTHREAD_MUTEX_INITIALIZER, NULL};"
+        ),
+        "obs#171: obs-source.c defines the registry of slot frames"
     );
     // the definition, not its forward declaration (`...source);`)
     let defer = squash(body(
@@ -662,6 +939,26 @@ fn a_slot_frame_goes_back_to_its_pool_never_to_bfree() {
         "void deinterlace_process_last_frame(obs_source_t *s, uint64_t sys_time)",
     ));
     assert!(last.contains("if (s->prev_async_frame) { remove_async_frame(s, s->prev_async_frame); s->prev_async_frame = NULL; }"));
+
+    // the previous frame's reference is taken before async_mutex is released: a free_async_cache in
+    // between (a format change on the source thread) would give its slot back while it is uploaded
+    let update = squash(body(
+        &deint,
+        "void deinterlace_update_async_video(obs_source_t *source)",
+    ));
+    let take = at(
+        &update,
+        "struct obs_source_frame *frame = source->prev_async_frame; source->prev_async_frame = NULL; if (frame) os_atomic_inc_long(&frame->refs); pthread_mutex_unlock(&source->async_mutex);",
+        "deinterlace_update_async_video",
+    );
+    assert!(
+        !update[take..]
+            .split_once("pthread_mutex_unlock(&source->async_mutex);")
+            .unwrap()
+            .1
+            .contains("os_atomic_inc_long"),
+        "obs#171: no reference is taken on the previous frame after the unlock"
+    );
 }
 
 /// GL: a persistently mapped, coherent buffer in client memory that the CPU may read; the upload
@@ -686,7 +983,7 @@ fn gl_uploads_from_a_persistent_buffer_and_fences_it() {
     }
     let set = squash(body(
         &src,
-        "bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)",
+        "bool device_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)",
     ));
     let bind = at(
         &set,
@@ -710,7 +1007,7 @@ fn gl_uploads_from_a_persistent_buffer_and_fences_it() {
     );
     let done = squash(body(
         &src,
-        "bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf)",
+        "bool device_upload_buffer_gpu_done(gs_upload_buffer_t *buf)",
     ));
     assert!(
         done.contains("glClientWaitSync(buf->fence, 0, 0)"),
@@ -735,7 +1032,7 @@ fn d3d11_has_no_upload_buffer_and_returns_false() {
     assert_eq!(create, "{ return nullptr; }");
     let set = squash(body(
         &src,
-        "bool gs_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)",
+        "bool device_texture_set_image_from_buffer(gs_texture_t *, gs_upload_buffer_t *, size_t, uint32_t)",
     ));
     assert_eq!(set, "{ return false; }");
     let map = squash(body(
@@ -748,23 +1045,39 @@ fn d3d11_has_no_upload_buffer_and_returns_false() {
     );
 }
 
-/// libobs loads the five calls as optional (Metal and older backends have none) and a missing
-/// one means no buffer / false, never a crash.
+/// libobs loads the five backend calls as optional (Metal and older backends have none) and a
+/// missing one means no buffer / false, never a crash. The backend's names are device_*: dlsym on
+/// the backend module also searches libobs, so an optional import named like libobs's own gs_*
+/// wrapper would resolve to the wrapper on a backend that lacks it, and the wrapper would call itself.
 #[test]
 fn the_graphics_api_is_optional_per_backend() {
     let imports = code(&read(
         "vendor/obs-studio/libobs/graphics/graphics-imports.c",
     ));
+    let exports = code(&read("vendor/obs-studio/libobs/graphics/device-exports.h"));
     for f in [
         "device_upload_buffer_create",
-        "gs_upload_buffer_destroy",
-        "gs_upload_buffer_get_ptr",
-        "gs_upload_buffer_gpu_done",
-        "gs_texture_set_image_from_buffer",
+        "device_upload_buffer_destroy",
+        "device_upload_buffer_get_ptr",
+        "device_upload_buffer_gpu_done",
+        "device_texture_set_image_from_buffer",
     ] {
         assert!(
             imports.contains(&format!("GRAPHICS_IMPORT_OPTIONAL({f});")),
             "obs#171: {f} must be an optional import"
+        );
+        assert!(
+            exports.contains(&format!(" {f}(")),
+            "obs#171: device-exports.h declares {f}"
+        );
+    }
+    for wrapper in [
+        "GRAPHICS_IMPORT_OPTIONAL(gs_upload_buffer",
+        "GRAPHICS_IMPORT_OPTIONAL(gs_texture_set_image_from_buffer)",
+    ] {
+        assert!(
+            !imports.contains(wrapper),
+            "obs#171: `{wrapper}` is libobs's own wrapper name"
         );
     }
     let g = code(&read("vendor/obs-studio/libobs/graphics/graphics.c"));
@@ -773,13 +1086,121 @@ fn the_graphics_api_is_optional_per_backend() {
         "gs_upload_buffer_t *gs_upload_buffer_create(size_t size)",
     ));
     assert!(create.contains("if (!graphics->exports.device_upload_buffer_create) return NULL;"));
+    for (head, call) in [
+        (
+            "void gs_upload_buffer_destroy(gs_upload_buffer_t *buf)",
+            "graphics->exports.device_upload_buffer_destroy(buf);",
+        ),
+        (
+            "uint8_t *gs_upload_buffer_get_ptr(gs_upload_buffer_t *buf)",
+            "return graphics->exports.device_upload_buffer_get_ptr(buf);",
+        ),
+        (
+            "bool gs_upload_buffer_gpu_done(gs_upload_buffer_t *buf)",
+            "return graphics->exports.device_upload_buffer_gpu_done(buf);",
+        ),
+        (
+            "bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)",
+            "return graphics->exports.device_texture_set_image_from_buffer(tex, buf, offset, linesize);",
+        ),
+    ] {
+        let b = squash(body(&g, head));
+        assert!(b.contains(call), "obs#171: {head} calls `{call}`");
+    }
     let set = squash(body(
         &g,
         "bool gs_texture_set_image_from_buffer(gs_texture_t *tex, gs_upload_buffer_t *buf, size_t offset, uint32_t linesize)",
     ));
-    assert!(set.contains("if (!graphics->exports.gs_texture_set_image_from_buffer) return false;"));
+    assert!(
+        set.contains("if (!graphics->exports.device_texture_set_image_from_buffer) return false;")
+    );
+    // no backend defines libobs's wrapper names
+    for (file, what) in [(GL_TEXTURE2D, "GL"), (D3D11, "D3D11")] {
+        let b = code(&read(file));
+        for name in [
+            "gs_upload_buffer_destroy(gs_upload_buffer_t",
+            "gs_upload_buffer_get_ptr(gs_upload_buffer_t",
+            "gs_upload_buffer_gpu_done(gs_upload_buffer_t",
+            "gs_texture_set_image_from_buffer(gs_texture_t",
+        ] {
+            assert!(!b.contains(name), "obs#171: {what} defines `{name}`");
+        }
+    }
+}
 
-    // the pool header compiles in libobs without the stubs
-    let h = read(SLOTS_H);
-    assert!(h.contains("#ifndef OBS_ASYNC_SLOTS_STUBS"));
+/// The pool header compiles in libobs, without the harness's stubs: obs-internal.h includes it,
+/// built here against a minimal obsconfig.h (the build generates the real one).
+#[test]
+fn the_pool_header_compiles_in_libobs_without_the_stubs() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("obsconfig.h"),
+        "#pragma once\n#define OBS_DATA_PATH \"share/obs\"\n#define OBS_PLUGIN_PATH \"lib\"\n\
+         #define OBS_PLUGIN_DESTINATION \"lib\"\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n",
+    )
+    .unwrap();
+    let src = dir.path().join("t.c");
+    fs::write(
+        &src,
+        "#include \"obs-internal.h\"\n#ifdef OBS_ASYNC_SLOTS_STUBS\n#error stubs\n#endif\n\
+         int main(void) { struct async_slot_pool p = {0}; return (int)p.num + (int)ASYNC_SLOTS_MAX; }\n",
+    )
+    .unwrap();
+    let vendor = root().join("vendor/obs-studio");
+    let out = Command::new("cc")
+        .args([
+            "-std=gnu11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsyntax-only",
+            "-I",
+        ])
+        .arg(dir.path())
+        .arg("-I")
+        .arg(vendor.join("libobs"))
+        .arg("-I")
+        .arg(vendor.join("deps/libcaption"))
+        .arg(&src)
+        .output()
+        .expect("obs#171: run cc");
+    assert!(
+        out.status.success(),
+        "obs#171: obs-async-slots.h does not compile in libobs:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// D3D11 and Metal have no upload buffer: that is one line per process, not one per async source,
+/// and a source whose pool never uploaded logs nothing at its destroy. A refused upload is a warning
+/// of its own source.
+#[test]
+fn a_backend_without_buffers_logs_once_per_process() {
+    let src = code(&read(OBS_SOURCE));
+    let log = squash(body(
+        &src,
+        "static void async_slots_log(obs_source_t *source, const struct async_slots_plan *plan)",
+    ));
+    let failed = at(
+        &log,
+        "if (plan->events & ASYNC_SLOTS_UPLOAD_FAILED) { blog(LOG_WARNING, \"async-slots '%s': the graphics backend refused an upload from a slot",
+        "async_slots_log",
+    );
+    let none = at(
+        &log,
+        "} else if (plan->events & ASYNC_SLOTS_DISABLED) { if (!os_atomic_set_bool(&async_slots_none_logged, true)) blog(LOG_INFO, \"async-slots: no persistent upload buffer on this graphics backend",
+        "async_slots_log",
+    );
+    let change = at(&log, "} else if (plan->events) {", "async_slots_log");
+    let report = at(&log, "if (plan->report) blog(LOG_INFO,", "async_slots_log");
+    assert!(failed < none && none < change && change < report);
+
+    let defer = squash(body(
+        &src,
+        "static void obs_source_destroy_defer(struct obs_source *source)\n{",
+    ));
+    assert!(
+        defer.contains("if (slots->num || slots->uploads_slot) blog(LOG_INFO,"),
+        "obs#171: the destroy line only for a pool that had slots"
+    );
 }
