@@ -22,6 +22,10 @@
  * lines must name a pool for each layout, no buffer upload may fail, and the destroy line must count
  * almost every plane as uploaded from a slot.
  *
+ * Then a second source sends UYVY frames 161 pixels wide. Its texture row (81 BGRA texels, 324 bytes)
+ * is longer than the frame's line (322 bytes), so no plane fits a slot: every plane is copied as
+ * before and counted as not fitting, and the pool must stay on (no "refused an upload" line).
+ *
  *   async-slots-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
  *
  * Exit 0 = every check held. */
@@ -39,6 +43,7 @@
 
 #define W 160
 #define H 90
+#define ODD_W 161 /* UYVY: a texture row of 81 BGRA texels (324 bytes) against a 322-byte line */
 
 static int failures;
 
@@ -446,6 +451,55 @@ int main(int argc, char **argv)
 	expect(from_slot >= 600, "planes uploaded from a slot (3 phases x ~150 ticks, 1-3 planes, prev frames too)");
 	expect(copied >= 0 && copied * 10 < from_slot,
 	       "under a tenth of the planes copied (the frames before each layout's first slot)");
+
+	/* odd-width UYVY: the slot's line is shorter than the texture row; copied, counted, the pool on */
+	obs_source_t *odd = obs_source_create("async_slots_test", "slots-odd", NULL, NULL);
+	expect(odd != NULL, "the odd-width source is created");
+	obs_set_output_source(0, odd);
+	static uint8_t uyvy[(ODD_W * 2) * H];
+	for (size_t i = 0; i < sizeof(uyvy); i += 2) {
+		uyvy[i] = 128;     /* U or V */
+		uyvy[i + 1] = 126; /* Y: mid grey */
+	}
+	for (int n = 0; n < 100; n++) {
+		struct obs_source_frame f = {0};
+		f.width = ODD_W;
+		f.height = H;
+		f.timestamp = os_gettime_ns();
+		f.data[0] = uyvy;
+		f.linesize[0] = ODD_W * 2;
+		f.format = VIDEO_FORMAT_UYVY;
+		f.full_range = false;
+		video_format_get_parameters_for_format(VIDEO_CS_709, VIDEO_RANGE_PARTIAL, VIDEO_FORMAT_UYVY,
+							f.color_matrix, f.color_range_min, f.color_range_max);
+		obs_source_output_video(odd, &f);
+		os_sleep_ms(20);
+	}
+	obs_set_output_source(0, NULL);
+	obs_source_release(odd);
+	for (int i = 0; i < 250 && !count_lines("async-slots 'slots-odd': destroyed", NULL); i++)
+		os_sleep_ms(20);
+
+	expect(count_lines("async-slots 'slots-odd': new layout", "UYVY 161x90") == 1, "a pool for the UYVY layout");
+	expect(count_lines("async-slots 'slots-odd':", "refused an upload") == 0,
+	       "a plane that does not fit a slot does not turn the pool off");
+	expect(count_lines("device_texture_set_image_from_buffer (GL) failed", NULL) == 0,
+	       "no buffer upload failed (odd width)");
+	last_line("async-slots 'slots-odd': destroyed", destroyed, sizeof(destroyed));
+	fprintf(stderr, "odd destroy line: %s\n", destroyed);
+	const char *odd_up = strstr(destroyed, "planes uploaded ");
+	const long odd_slot = odd_up ? atol(odd_up + strlen("planes uploaded ")) : -1;
+	const char *odd_cp = strstr(destroyed, "from a slot / ");
+	const long odd_copied = odd_cp ? atol(odd_cp + strlen("from a slot / ")) : -1;
+	const char *odd_ms = strstr(destroyed, "slot(s); ");
+	const long odd_misses = odd_ms ? atol(odd_ms + strlen("slot(s); ")) : -1;
+	const char *odd_un = strstr(destroyed, " copied (");
+	const long odd_unfit = odd_un ? atol(odd_un + strlen(" copied (")) : -1;
+	expect(odd_slot == 0, "no odd-width plane is uploaded from a slot");
+	/* the frames that found no slot (and the first, before the pool) are heap frames: copied, not
+	 * counted as not fitting */
+	expect(odd_misses >= 0 && odd_unfit >= 40 && odd_unfit <= odd_copied && odd_copied - odd_unfit <= odd_misses + 2,
+	       "the odd-width slot planes are copied and counted as not fitting a slot (>= 40 in 2 s)");
 
 	obs_shutdown();
 	if (failures)
