@@ -157,13 +157,13 @@ int main(void)
 			" jumbo_downs=18446744073709551615 jumbo_down=18446744073709551615 probes=18446744073709551615/18446744073709551615"
 			" rx_slices_lost=18446744073709551615 rx_bpp_cap=255 rx_late=18446744073709551615 encode_load=99.99"
 			" own_backlog_ms_max=922337203685477.6 own_backlogged=18446744073709551615"
-			" lateness_ms_avg=-9223372036854775.81 (issue 1387)";
+			" lateness_ms_avg=-9223372036854776.00 (issue 1387)";
 		CHECK(cb_jxs_out_resend_words(full, w, sizeof w) && strncmp(w, "slot_fills=18446744073709551615 ", 32) == 0 &&
 			      strstr(w, " slow_wait_ms=99999999.99 slow_coded_ms=99999999.99 slow_enc_cpu_ms=99999999.99 ") &&
 			      strstr(w, " probe_us_avg/max=99999999.9/99999999.9 resend_requests=") &&
 			      strstr(w, " encode_load=99.99 own_backlog_ms_max=922337203685477.6 own_backlogged=18446744073709551615"
-					" lateness_ms_avg=-9223372036854775.81") &&
-			      w[strlen(w) - 1] == '1' && !strstr(w, "(issue") &&
+					" lateness_ms_avg=-9223372036854776.00") &&
+			      w[strlen(w) - 1] == '0' && !strstr(w, "(issue") &&
 			      !strstr(w, "fec_repaired") && !strstr(w, "in_flight"),
 		      "v1.9.22's 30 words fit whole with their largest values, from slot_fills= to lateness_ms_avg= (obs#163)");
 		strcpy(w, "kept");

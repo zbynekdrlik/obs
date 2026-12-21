@@ -133,7 +133,8 @@ static inline int8_t cb_jxs_out_send_nice(long long v)
  * the whole OBS process's (UI, sources, NDI), never the encoder alone. False (out untouched) for a line without a whole resend_* run up to a non-empty
  * resend_fails value, a ` (issue` between the start and that value, or an out too small to hold the
  * words whole (v1.9.22's 30 words, slot_fills to lateness_ms_avg, take at most 1109 bytes of the 1280:
- * every field at its type's maximum as vstack formats it; then the words stay the last window's). */
+ * every integer at its type's maximum as vstack formats it, the f64 ms values at 8 integer digits; then
+ * the words stay the last window's). */
 #define CB_JXS_OUT_RESEND_WORDS_LEN 1280
 #define CB_JXS_OUT_RESEND_WORDS_NONE                                                                           \
 	"slot_fills=- enc_threads=- slow_wait_ms=- slow_coded_ms=- slow_enc_cpu_ms=-"                          \

@@ -59,4 +59,4 @@ paths:
 
   Live check: a stall shows `own_backlogged>0` for a window or two, then 0. A step line during it reads `held=own-backlog` with `fired=queue:…`, not a pace cut to the 1.1x floor. The step (`jxs send: path`) line also gets `fired=` / `own_backlog_ms_max=` / `held=`, and the `jxs send: pace` line `own_backlog_ms=` / `lateness_ms=`; both are forwarded whole (only `jxs send: fps=` is dropped).
 
-  They ride along on the `jxs-output` line, and `CB_JXS_OUT_RESEND_WORDS_NONE` lists them as `-`. `CB_JXS_OUT_RESEND_WORDS_LEN` grew to 1280 (the 30 words take at most 1109 bytes; the two new ms fields are i64-based, up to `922337203685477.6` and `-9223372036854775.81`). `the_pinned_sender_floors_its_pace_at_its_own_need` keeps a later pin from losing the floor.
+  They ride along on the `jxs-output` line, and `CB_JXS_OUT_RESEND_WORDS_NONE` lists them as `-`. `CB_JXS_OUT_RESEND_WORDS_LEN` grew to 1280 (the 30 words take at most 1109 bytes; the two new ms fields are i64-based, up to `922337203685477.6` and `-9223372036854776.00`). `the_pinned_sender_floors_its_pace_at_its_own_need` keeps a later pin from losing the floor.
