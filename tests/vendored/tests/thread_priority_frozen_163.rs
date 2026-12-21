@@ -31,6 +31,58 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The render tick's pin (issue 1357, in v0.4.90) is the one file that may switch a scheduler class.
+const RENDER_TICK_PIN: &str = "obs-genlock-render-tick-pin.h";
+
+/// Each call in `text` that changes a thread's nice or scheduling.
+fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
+    let mut hits: Vec<&'static str> = [
+        "setpriority(",
+        "SYS_setpriority",
+        "sched_setattr",
+        "pthread_setschedparam",
+        "SetThreadPriority",
+    ]
+    .into_iter()
+    .filter(|call| text.contains(call))
+    .collect();
+    if !is_render_tick_pin && text.contains("sched_setscheduler") {
+        hits.push("sched_setscheduler");
+    }
+    // `nice(` as a call of its own, not the end of a longer name like `send_nice(`
+    let bare_nice = text.match_indices("nice(").any(|(at, _)| {
+        text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+    });
+    if bare_nice {
+        hits.push("nice(");
+    }
+    hits
+}
+
+#[test]
+fn the_check_sees_each_way_of_setting_a_priority() {
+    for call in [
+        "setpriority(PRIO_PROCESS, 0, -5);",
+        "syscall(SYS_setpriority, 0, 0, -5);",
+        "sched_setattr(0, &attr, 0);",
+        "pthread_setschedparam(t, SCHED_FIFO, &p);",
+        "SetThreadPriority(h, THREAD_PRIORITY_HIGHEST);",
+        "sched_setscheduler(0, SCHED_FIFO, &p);",
+        "nice(-5);",
+        "libc::nice(-5);",
+    ] {
+        assert!(
+            !priority_calls(call, false).is_empty(),
+            "obs#163: the check misses {call}"
+        );
+    }
+    assert!(priority_calls("cfg.send_nice = o->send_nice; set_send_nice(s, 1);", false).is_empty());
+    assert!(priority_calls("sched_setscheduler(0, SCHED_FIFO, &p);", true).is_empty());
+}
+
 #[test]
 fn no_obs_thread_sets_a_nice() {
     let mut files = Vec::new();
@@ -48,15 +100,15 @@ fn no_obs_thread_sets_a_nice() {
     );
     let found: Vec<String> = files
         .iter()
-        .filter(|f| {
+        .filter_map(|f| {
             let text = String::from_utf8_lossy(&fs::read(f).expect("read a source")).into_owned();
-            text.contains("setpriority(")
+            let hits = priority_calls(&text, f.ends_with(RENDER_TICK_PIN));
+            (!hits.is_empty()).then(|| format!("{} ({})", f.display(), hits.join(", ")))
         })
-        .map(|f| f.display().to_string())
         .collect();
     assert!(
         found.is_empty(),
-        "obs#163: the thread priorities are frozen at v0.4.90's (owner, camera-box#1637), but these set a nice: {found:?}"
+        "obs#163: the thread priorities are frozen at v0.4.90's (owner, camera-box#1637), but these set a priority: {found:?}"
     );
 }
 

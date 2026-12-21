@@ -24,6 +24,7 @@ paths:
 - obs#130: at most ONE over-budget (floor-forced) render per tick across all displays (`obs_display_floor_defer`, token `obs->video.display_forced_tick_ns` = the tick's `graphics_frame_start_ns`). A floor render that would overrun the whole interval waits too. Both wait only below `obs_display_hard_max_skips` = 2 * max_skips + 1 (30 fps: >= 7.5 fps worst case). Without the token the floors of all displays fire on the same tick.
 - obs#130: a vsync display (the fullscreen program projector, imag's HDMI IMAG) is a program picture, never gated. Non-MV displays log `display-audit: id= ... rendered_fps= floor_fps= min_fps= ... deferred=` every ~5 s; `multiview-audit:` ends ` mv_deferred=%u`.
 
+- obs#163 (owner, 21.12.2026): thread priorities stay at v0.4.90's. No nice for the graphics thread or any other as a fix for a loss; that needs the owner's go and the box's `measure history` rows. Test: `thread_priority_frozen_163.rs`.
 - obs#163: a 35.3 ms program tick with `sleep` left is NOT a slow display. It is the genlock deadline walking (33.3 + the 2 ms slew cap). `genlock_next_deadline` aims at the grid point nearest the due slot; aiming at the next one after NOW walked a late tick forward across a whole slot, one skipped frame on every input at once. Read `sleep=` before blaming the Multiview. A late tick starts the next one at once and catches up. Test: `render_tick_late_163.rs`.
 - The stall probe's `displays=` also holds the aux senders' pass (obs#155), so it is larger than the slowest display's draw + swap.
 

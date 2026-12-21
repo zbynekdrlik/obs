@@ -444,6 +444,9 @@ jobs:
           components: rustfmt, clippy
       - name: Check out vstack at the pin
         uses: ./.github/actions/vstack-checkout
+      - name: Build the GL upload bench (obs#163)
+        # tests/gl-upload-bench is run by hand on a rig box; compiling it here keeps it from rotting.
+        run: cc -O2 -Wall -Wextra -Wpedantic -Werror -o "$RUNNER_TEMP/gl-upload-bench" tests/gl-upload-bench/gl_upload_bench.c -lpthread -ldl
       - name: Format
         working-directory: tests/vendored
         run: cargo fmt --check
