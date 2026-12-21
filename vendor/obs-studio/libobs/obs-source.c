@@ -760,6 +760,9 @@ void obs_source_frame_init(struct obs_source_frame *frame, enum video_format for
 	}
 }
 
+/* obs#171: every source's slot frames (obs-async-slots.h), for obs_source_release_frame(NULL, frame) */
+struct async_slot_registry obs_async_slot_registry = {PTHREAD_MUTEX_INITIALIZER, NULL};
+
 /* obs#171: a cached frame's end. A frame of an upload slot goes back to the source's pool (its memory
  * is the slot's mapping, never bfree'd); any other frame is freed as before. Under async_mutex, or in
  * the source's destroy. */
@@ -767,7 +770,7 @@ static void async_frame_destroy(struct obs_source *source, struct obs_source_fra
 {
 	struct async_slot *slot = async_slot_of(&source->async_slots, frame);
 	if (slot)
-		async_slot_return(slot);
+		async_slot_return(slot, os_gettime_ns());
 	else
 		obs_source_frame_destroy(frame);
 }
@@ -863,12 +866,13 @@ static void obs_source_destroy_defer(struct obs_source *source)
 	for (i = 0; i < source->async_cache.num; i++)
 		obs_source_frame_decref(source, source->async_cache.array[i].frame);
 
-	/* obs#171: the pool's totals, before its slots go */
+	/* obs#171: the pool's totals, before its slots go. A pool that never had a slot (D3D11, Metal, a
+	 * source that sent no frame) has nothing to say. */
 	const struct async_slot_pool *slots = &source->async_slots;
-	if (slots->num || slots->disabled || slots->uploads_slot)
+	if (slots->num || slots->uploads_slot)
 		blog(LOG_INFO,
-		     "async-slots '%s': destroyed with %zu slot(s); %" PRIu64 " frames found no slot, planes uploaded %" PRIu64
-		     " from a slot / %" PRIu64 " copied (obs#171)",
+		     "async-slots '%s': destroyed with %zu slot(s); %" PRIu64
+		     " frames found no slot, planes uploaded %" PRIu64 " from a slot / %" PRIu64 " copied (obs#171)",
 		     source->context.name ? source->context.name : "", slots->num, slots->misses, slots->uploads_slot,
 		     slots->uploads_copy);
 
@@ -1417,66 +1421,74 @@ void process_media_actions(obs_source_t *source)
 	}
 }
 
-/* obs#171: what async_tick's pool update did, copied under async_mutex and logged after it */
-struct async_slots_note {
-	uint32_t events;
-	enum video_format format;
-	uint32_t width;
-	uint32_t height;
-	size_t size;
-	size_t live;
-	size_t num;
-	uint64_t misses;
-	uint64_t uploads_slot;
-	uint64_t uploads_copy;
-	uint64_t took_ns;
-};
+/* obs#171: a backend without an upload buffer (D3D11, Metal) says so once per process */
+static volatile bool async_slots_none_logged;
 
-static void async_slots_note_take(struct async_slots_note *note, const struct async_slot_pool *pool, uint32_t events,
-				  uint64_t took_ns)
-{
-	note->events = events;
-	note->format = pool->format;
-	note->width = pool->width;
-	note->height = pool->height;
-	note->size = pool->size;
-	note->live = pool->live;
-	note->num = pool->num;
-	note->misses = pool->misses;
-	note->uploads_slot = pool->uploads_slot;
-	note->uploads_copy = pool->uploads_copy;
-	note->took_ns = took_ns;
-}
-
-/* A line per pool change: a new layout, a slot more (at most ASYNC_SLOTS_MAX per layout), retired
- * slots freed, or no upload buffer on this backend (once per source). */
-static void async_slots_log(obs_source_t *source, const struct async_slots_note *note)
+/* obs#171: a line per pool change (a new layout, a slot more, retired or idle slots freed, the pool
+ * turned off) and the 10 s line while frames find no slot or planes are copied. After async_mutex. */
+static void async_slots_log(obs_source_t *source, const struct async_slots_plan *plan)
 {
 	const char *name = obs_source_get_name(source);
+	if (!name)
+		name = "";
 
-	if (!note->events)
-		return;
-	if (note->events & ASYNC_SLOTS_DISABLED) {
+	if (plan->events & ASYNC_SLOTS_UPLOAD_FAILED) {
+		blog(LOG_WARNING,
+		     "async-slots '%s': the graphics backend refused an upload from a slot; the pool is off and every "
+		     "frame is copied as before (obs#171)",
+		     name);
+	} else if (plan->events & ASYNC_SLOTS_DISABLED) {
+		if (!os_atomic_set_bool(&async_slots_none_logged, true))
+			blog(LOG_INFO, "async-slots: no persistent upload buffer on this graphics backend; async "
+				       "frames are copied as before (obs#171)");
+	} else if (plan->events) {
 		blog(LOG_INFO,
-		     "async-slots '%s': no persistent upload buffer on this graphics backend; every frame is copied as "
-		     "before (obs#171)",
-		     name ? name : "");
-		return;
+		     "async-slots '%s':%s%s%s%s %s %ux%u, %zu of %d slot(s) of %zu KB, %zu retired held; %" PRIu64
+		     " frames found no slot, planes uploaded %" PRIu64 " from a slot / %" PRIu64
+		     " copied; %.2f ms (obs#171)",
+		     name, (plan->events & ASYNC_SLOTS_RELAYOUT) ? " new layout" : "",
+		     (plan->events & ASYNC_SLOTS_GREW) ? " one more slot" : "",
+		     (plan->events & ASYNC_SLOTS_FREED) ? " retired slots freed" : "",
+		     (plan->events & ASYNC_SLOTS_SHRANK) ? " idle slots freed" : "",
+		     get_video_format_name(plan->format), plan->width, plan->height, plan->live, ASYNC_SLOTS_MAX,
+		     plan->size / 1024, plan->num - plan->live, plan->misses, plan->uploads_slot, plan->uploads_copy,
+		     (double)plan->took_ns / 1e6);
 	}
-	blog(LOG_INFO,
-	     "async-slots '%s':%s%s%s %s %ux%u, %zu of %d slot(s) of %zu KB, %zu retired held; %" PRIu64
-	     " frames found no slot, planes uploaded %" PRIu64 " from a slot / %" PRIu64 " copied; %.2f ms (obs#171)",
-	     name ? name : "", (note->events & ASYNC_SLOTS_RELAYOUT) ? " new layout" : "",
-	     (note->events & ASYNC_SLOTS_GREW) ? " one more slot" : "",
-	     (note->events & ASYNC_SLOTS_FREED) ? " retired slots freed" : "", get_video_format_name(note->format),
-	     note->width, note->height, note->live, ASYNC_SLOTS_MAX, note->size / 1024, note->num - note->live,
-	     note->misses, note->uploads_slot, note->uploads_copy, (double)note->took_ns / 1e6);
+	if (plan->report)
+		blog(LOG_INFO,
+		     "async-slots '%s': last %.0f s: %" PRIu64 " frames found no slot, planes uploaded %" PRIu64
+		     " from a slot / %" PRIu64 " copied; %zu of %d slot(s) (obs#171)",
+		     name, (double)plan->report_window_ns / 1e9, plan->report_misses, plan->report_slot,
+		     plan->report_copy, plan->live, ASYNC_SLOTS_MAX);
+}
+
+/* obs#171: async_tick's pool plan, carried out after async_mutex: the slots taken out of the pool are
+ * destroyed and the new one made inside the graphics context, and only the insert takes async_mutex
+ * again (graphics -> async_mutex, the render's order). Waiting for the graphics lock here never holds
+ * async_mutex, so cache_video on the receive thread never waits behind it. */
+static void async_slots_finish(obs_source_t *source, struct async_slots_plan *plan)
+{
+	if (plan->num_drop || plan->make) {
+		const uint64_t t0 = os_gettime_ns();
+		gs_enter_context(obs->video.graphics);
+		for (size_t i = 0; i < plan->num_drop; i++)
+			async_slot_destroy(plan->drop[i]);
+		struct async_slot *slot = plan->make ? async_slot_make(plan) : NULL;
+		pthread_mutex_lock(&source->async_mutex);
+		const bool kept = async_slots_insert(&source->async_slots, plan, slot, os_gettime_ns());
+		pthread_mutex_unlock(&source->async_mutex);
+		if (slot && !kept)
+			async_slot_destroy(slot);
+		gs_leave_context();
+		plan->took_ns = os_gettime_ns() - t0;
+	}
+	async_slots_log(source, plan);
 }
 
 static void async_tick(obs_source_t *source)
 {
 	uint64_t sys_time = obs->video.video_time;
-	struct async_slots_note slots_note = {0};
+	struct async_slots_plan slots_plan;
 
 #if defined(__linux__)
 	/* obs#110: the async_mutex wait vs hold on the graphics thread (clock reads only). */
@@ -1513,18 +1525,11 @@ static void async_tick(obs_source_t *source)
 	if (source->cur_async_frame)
 		source->async_update_texture = set_async_texture_size(source, source->cur_async_frame);
 
-	/* obs#171: make, grow or remake the source's upload slots for the layout cache_video last saw, or free
-	 * the retired ones that are back. In the graphics context like set_async_texture_size above, and only
-	 * when there is work: at most one new slot per tick. */
-	if (async_slots_due(&source->async_slots, source->async_cache_format, source->async_cache_width,
-			    source->async_cache_height)) {
-		const uint64_t slots_t0 = os_gettime_ns();
-		gs_enter_context(obs->video.graphics);
-		const uint32_t events = async_slots_update(&source->async_slots, source->async_cache_format,
-							   source->async_cache_width, source->async_cache_height);
-		gs_leave_context();
-		async_slots_note_take(&slots_note, &source->async_slots, events, os_gettime_ns() - slots_t0);
-	}
+	/* obs#171: what the source's upload slots need for the layout cache_video last saw (a new layout, one
+	 * slot more, retired or idle slots to free, the 10 s line), decided under the lock with no graphics
+	 * call. async_slots_finish carries it out after the lock. */
+	async_slots_plan(&source->async_slots, source->async_cache_format, source->async_cache_width,
+			 source->async_cache_height, os_gettime_ns(), &slots_plan);
 
 	pthread_mutex_unlock(&source->async_mutex);
 
@@ -1543,7 +1548,7 @@ static void async_tick(obs_source_t *source)
 	}
 #endif
 
-	async_slots_log(source, &slots_note); /* obs#171: outside async_mutex */
+	async_slots_finish(source, &slots_plan); /* obs#171: outside async_mutex */
 }
 
 /* obs#30: whether this tick may run a new source's first deferred update: always outside
@@ -3773,7 +3778,7 @@ static void upload_frame_planes(struct obs_source *source, gs_texture_t *tex[MAX
 	for (size_t c = 0; c < MAX_AV_PLANES; c++) {
 		if (!tex[c])
 			continue;
-		if (slot && async_slot_upload_plane(slot, tex[c], frame, c)) {
+		if (slot && async_slot_upload_plane(&source->async_slots, slot, tex[c], frame, c)) {
 			source->async_slots.uploads_slot++;
 			continue;
 		}
@@ -9506,7 +9511,13 @@ void obs_source_release_frame(obs_source_t *source, struct obs_source_frame *fra
 		return;
 
 	if (!source) {
-		obs_source_frame_destroy(frame);
+		/* obs#171: a slot frame's memory is its slot's mapping, never bfree'd. Without its source it
+		 * cannot go back to its pool: the slot stays out until the source is destroyed. */
+		if (async_slot_frame_known(frame))
+			blog(LOG_WARNING, "obs_source_release_frame: a frame of an upload slot released without its "
+					  "source; the slot is kept until the source is destroyed (obs#171)");
+		else
+			obs_source_frame_destroy(frame);
 	} else {
 		pthread_mutex_lock(&source->async_mutex);
 
