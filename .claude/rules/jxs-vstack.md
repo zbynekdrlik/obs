@@ -60,3 +60,9 @@ paths:
   Live check: a stall shows `own_backlogged>0` for a window or two, then 0. A step line during it reads `held=own-backlog` with `fired=queue:…`, not a pace cut to the 1.1x floor. The step (`jxs send: path`) line also gets `fired=` / `own_backlog_ms_max=` / `held=`, and the `jxs send: pace` line `own_backlog_ms=` / `lateness_ms=`; both are forwarded whole (only `jxs send: fps=` is dropped).
 
   They ride along on the `jxs-output` line, and `CB_JXS_OUT_RESEND_WORDS_NONE` lists them as `-`. `CB_JXS_OUT_RESEND_WORDS_LEN` grew to 1280 (the 30 words take at most 1109 bytes; the two new ms fields are i64-based, up to `922337203685477.6` and `-9223372036854776.00`). `the_pinned_sender_floors_its_pace_at_its_own_need` keeps a later pin from losing the floor.
+- vstack v1.9.24 (obs#163, vstack#124, camera-box#1637): receiver ABI 10 adds `cbjxs_take_window_line`, the receiver's own line of each finished 5 s window. Of the code OBS links, only `jxs/recv-ffi` changed since v1.9.22. `jxs_log_window` logs it as `jxs-recv '<input>': jxs recv: fps=…`. How to read it:
+  - `first_arrival_ms_p50/max`: stamp to first datagram, so the camera's encode and send, the network and the two hosts' clock offset;
+  - `spread_ms_p50/max`: first to last datagram;
+  - `latency_ms_p50/p99/max`: stamp to decoded. It includes the wait until the `jxs-source` thread polls again, so this box's scheduling counts here.
+
+  The library keeps only the newest line: call it after every `cbjxs_next_frame`, never on the 5 s status clock. Keep the `jxs-recv` prefix: the line has `fps=` too, and camera-box's scripts read `jxs-source '<input>':` lines. `tests/vendored/tests/jxs_window_line_163.rs`.
