@@ -35,31 +35,27 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 /// The render tick's pin (issue 1357, in v0.4.90) is the one file that may switch a scheduler class.
 const RENDER_TICK_PIN: &str = "obs-genlock-render-tick-pin.h";
 
-/// `text` without its comments: `//` and `/* */` in a source, `#` in a Cargo.toml. A name in a
-/// comment (an issue note, a man page like `nice(2)`) sets nothing.
+/// `text` without its whole-line comments: `//`, a `/* ... */` alone on its line, the `*` lines of a
+/// block, and `#` in a Cargo.toml. A name in such a line (an issue note, a man page like `nice(2)`)
+/// sets nothing. Nothing else is parsed, so no code is ever hidden: a name in a comment after code
+/// still counts, and fails the test loudly instead of passing quietly.
 fn code_only(text: &str, is_cargo_toml: bool) -> String {
-    if is_cargo_toml {
-        return text
-            .lines()
-            .map(|line| line.split('#').next().unwrap_or(""))
-            .collect::<Vec<_>>()
-            .join("\n");
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("//") {
-            rest = after.find('\n').map_or("", |end| &after[end..]);
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.find("*/").map_or("", |end| &after[end + 2..]);
-            out.push(' ');
-        } else {
-            let c = rest.chars().next().expect("not empty");
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    out
+    text.lines()
+        .filter(|line| {
+            let l = line.trim_start();
+            let comment = if is_cargo_toml {
+                l.starts_with('#')
+            } else {
+                l.starts_with("//")
+                    || l == "*"
+                    || l.starts_with("* ")
+                    || l.starts_with("*/")
+                    || (l.starts_with("/*") && (!l.contains("*/") || l.trim_end().ends_with("*/")))
+            };
+            !comment
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Each call in a source's `text` that changes a thread's nice or scheduling.
@@ -100,11 +96,16 @@ fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
     hits
 }
 
-/// A Cargo.toml that depends on a thread-priority crate.
+/// A Cargo.toml that depends on a thread-priority crate: as a key (`thread-priority = ...`, quoted
+/// or not), as a table (`[dependencies.thread-priority]`), or renamed (`package = "thread-priority"`).
 fn priority_crate(cargo_toml: &str) -> bool {
     code_only(cargo_toml, true).lines().any(|line| {
-        let line = line.trim_start();
-        line.starts_with("thread-priority") || line.contains("package = \"thread-priority\"")
+        let l: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+        l.trim_start_matches(['"', '\''])
+            .starts_with("thread-priority")
+            || l.contains(".thread-priority]")
+            || l.contains("package=\"thread-priority\"")
+            || l.contains("package='thread-priority'")
     })
 }
 
@@ -127,6 +128,9 @@ fn the_check_sees_each_way_of_setting_a_priority() {
         "nice(2);",
         "libc::nice(-5);",
         "x = 1; /* a note */ nice(1);",
+        "p = \"/*.*\"; setpriority(PRIO_PROCESS, 0, -5);",
+        "u(\"http://x\"); nice(-5);",
+        "/* a note */ setpriority(PRIO_PROCESS, 0, -5);",
     ] {
         assert!(
             !priority_calls(call, false).is_empty(),
@@ -137,7 +141,8 @@ fn the_check_sees_each_way_of_setting_a_priority() {
         "cfg.send_nice = o->send_nice; set_send_nice(s, 1);",
         "o.nice(3); p->nice(3); fn nice(x: i32) {}",
         "// see nice(2) and setpriority(2); the thread-priority freeze\n",
-        "/* pthread_setschedparam(3), SetThreadPriority */ int x;",
+        "/* pthread_setschedparam(3), SetThreadPriority */",
+        "/*\n * sched_setattr and nice(2), the man pages\n */",
     ] {
         assert!(
             priority_calls(not_a_call, false).is_empty(),
@@ -148,6 +153,15 @@ fn the_check_sees_each_way_of_setting_a_priority() {
     assert!(priority_crate("[dependencies]\nthread-priority = \"1\"\n"));
     assert!(priority_crate(
         "[dependencies]\nprio = { package = \"thread-priority\", version = \"1\" }\n"
+    ));
+    assert!(priority_crate(
+        "[dependencies.thread-priority]\nversion = \"1\"\n"
+    ));
+    assert!(priority_crate(
+        "[dependencies]\n\"thread-priority\" = \"1\"\n"
+    ));
+    assert!(priority_crate(
+        "[dependencies]\nx = { git = \"https://e/x#r\", package=\"thread-priority\" }\n"
     ));
     assert!(!priority_crate(
         "[dependencies]\n# no thread-priority crate here\nlibc = \"0.2\"\n"
@@ -192,7 +206,7 @@ fn no_obs_thread_sets_a_nice() {
     )
     .expect("read the render tick's pin");
     assert_eq!(
-        pin.matches("sched_setscheduler(").count(),
+        code_only(&pin, false).matches("sched_setscheduler(").count(),
         3,
         "obs#163: the render tick's pin switches the scheduler class in its three v0.4.90 places only"
     );
