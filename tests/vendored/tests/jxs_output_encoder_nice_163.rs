@@ -155,8 +155,10 @@ fn the_opening_thread_and_its_children_take_the_nice_and_a_refusal_is_a_warning(
     let src = source();
     let take = function(&src, "static bool jxs_output_take_nice(");
     let restore = function(&src, "static void jxs_output_restore_nice(");
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("jxs_output_encoder_nice_163_{}", std::process::id()));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "jxs_output_encoder_nice_163_{}",
+        std::process::id()
+    ));
     fs::create_dir_all(&dir).expect("create the scratch dir");
     let harness = dir.join("harness.cpp");
     let bin = dir.join("harness.bin");
