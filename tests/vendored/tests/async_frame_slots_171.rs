@@ -110,7 +110,6 @@ fn at(hay: &str, needle: &str, what: &str) -> usize {
 }
 
 const OBS_SOURCE: &str = "vendor/obs-studio/libobs/obs-source.c";
-const SLOTS_H: &str = "vendor/obs-studio/libobs/obs-async-slots.h";
 const GL_TEXTURE2D: &str = "vendor/obs-studio/libobs-opengl/gl-texture2d.c";
 const D3D11: &str = "vendor/obs-studio/libobs-d3d11/d3d11-subsystem.cpp";
 
