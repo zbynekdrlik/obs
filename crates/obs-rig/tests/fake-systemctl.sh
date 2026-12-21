@@ -4,6 +4,7 @@ set -euo pipefail
 # Run through a link <dir>/systemctl (common::fake_systemctl, obs#173). <dir> holds: active (the
 # unit's word), calls (one line per call), fail-<verb> (that verb fails), hang-<verb> (that verb
 # hangs 30 s), late-<verb> (it changes the unit, then hangs 30 s), slow (start/stop sleep 1 s).
+[ "$(basename "$0")" = systemctl ] || { echo "fake: run me through a <dir>/systemctl link" >&2; exit 64; }
 dir="$(dirname "$0")"
 [ "$1" = "--user" ] || { echo "want --user" >&2; exit 64; }
 verb="$2"

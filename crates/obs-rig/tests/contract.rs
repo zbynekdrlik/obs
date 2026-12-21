@@ -485,7 +485,7 @@ async fn another_obs_rig_holding_the_state_lock_blocks_changes_and_reconcile() {
 }
 
 #[test]
-fn sq_survives_a_quote_in_the_path() {
+fn the_fake_survives_a_quote_in_its_path() {
     let base = tempfile::tempdir().unwrap();
     let dir = base.path().join("it's here");
     std::fs::create_dir(&dir).unwrap();
@@ -497,10 +497,10 @@ fn sq_survives_a_quote_in_the_path() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "active");
 }
 
-/// obs#173: every test writes its own fake `systemctl` while other tests' threads spawn
-/// processes. A child forked in between holds a copy of the fake's writable descriptor until it
-/// execs, and an exec of the fake in that window failed with "Text file busy" (ETXTBSY): about
-/// once in 100 runs of this suite, in a random test (v0.4.97's first tag run).
+/// obs#173: before the fix each test wrote its own fake `systemctl` while other tests' threads
+/// spawned processes. A child forked in between held a copy of the fake's writable descriptor
+/// until it exec'd, and an exec of the fake in that window failed with "Text file busy"
+/// (ETXTBSY): about once in 100 runs of this suite, in a random test (v0.4.97's first tag run).
 #[test]
 fn the_fake_systemctl_never_hits_a_busy_text_file() {
     let threads: Vec<_> = (0..8)
