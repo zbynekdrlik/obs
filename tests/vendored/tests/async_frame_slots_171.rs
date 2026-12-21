@@ -1067,7 +1067,7 @@ fn the_graphics_api_is_optional_per_backend() {
             "obs#171: {f} must be an optional import"
         );
         assert!(
-            exports.contains(&format!(" {f}(")),
+            exports.contains(&format!(" {f}(")) || exports.contains(&format!("*{f}(")),
             "obs#171: device-exports.h declares {f}"
         );
     }
