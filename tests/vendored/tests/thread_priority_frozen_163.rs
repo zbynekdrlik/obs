@@ -35,8 +35,36 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 /// The render tick's pin (issue 1357, in v0.4.90) is the one file that may switch a scheduler class.
 const RENDER_TICK_PIN: &str = "obs-genlock-render-tick-pin.h";
 
-/// Each call in `text` that changes a thread's nice or scheduling.
+/// `text` without its comments: `//` and `/* */` in a source, `#` in a Cargo.toml. A name in a
+/// comment (an issue note, a man page like `nice(2)`) sets nothing.
+fn code_only(text: &str, is_cargo_toml: bool) -> String {
+    if is_cargo_toml {
+        return text
+            .lines()
+            .map(|line| line.split('#').next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("//") {
+            rest = after.find('\n').map_or("", |end| &after[end..]);
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.find("*/").map_or("", |end| &after[end + 2..]);
+            out.push(' ');
+        } else {
+            let c = rest.chars().next().expect("not empty");
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// Each call in a source's `text` that changes a thread's nice or scheduling.
 fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
+    let code = code_only(text, false);
     let mut hits: Vec<&'static str> = [
         "setpriority(",
         "SYS_setpriority",
@@ -48,26 +76,23 @@ fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
         "pthread_attr_setschedparam",
         "pthread_attr_setschedpolicy",
         "SetThreadPriority",
-        "thread-priority",
         "thread_priority::",
     ]
     .into_iter()
-    .filter(|call| text.contains(call))
+    .filter(|call| code.contains(call))
     .collect();
-    if !is_render_tick_pin && text.contains("sched_setscheduler") {
+    if !is_render_tick_pin && code.contains("sched_setscheduler") {
         hits.push("sched_setscheduler");
     }
     // `nice(` as a call of libc's: not the end of a longer name (`send_nice(`), not a method
-    // (`.nice(`, `->nice(`), not a definition (`fn nice(`), not the man page `nice(2)`
-    let bare_nice = text.match_indices("nice(").any(|(at, _)| {
-        let before = &text[..at];
-        let after = &text[at + "nice(".len()..];
+    // (`.nice(`, `->nice(`), not a definition (`fn nice(`)
+    let bare_nice = code.match_indices("nice(").any(|(at, _)| {
+        let before = &code[..at];
         before
             .chars()
             .next_back()
             .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '>'))
             && !before.ends_with("fn ")
-            && !after.starts_with("2)")
     });
     if bare_nice {
         hits.push("nice(");
@@ -75,17 +100,33 @@ fn priority_calls(text: &str, is_render_tick_pin: bool) -> Vec<&'static str> {
     hits
 }
 
+/// A Cargo.toml that depends on a thread-priority crate.
+fn priority_crate(cargo_toml: &str) -> bool {
+    code_only(cargo_toml, true).lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("thread-priority") || line.contains("package = \"thread-priority\"")
+    })
+}
+
 #[test]
 fn the_check_sees_each_way_of_setting_a_priority() {
     for call in [
         "setpriority(PRIO_PROCESS, 0, -5);",
         "syscall(SYS_setpriority, 0, 0, -5);",
+        "syscall(__NR_setpriority, 0, 0, -5);",
         "sched_setattr(0, &attr, 0);",
+        "sched_setparam(0, &p);",
         "pthread_setschedparam(t, SCHED_FIFO, &p);",
+        "pthread_setschedprio(t, 5);",
+        "pthread_attr_setschedparam(&a, &p);",
+        "pthread_attr_setschedpolicy(&a, SCHED_RR);",
         "SetThreadPriority(h, THREAD_PRIORITY_HIGHEST);",
         "sched_setscheduler(0, SCHED_FIFO, &p);",
+        "thread_priority::set_current_thread_priority(p)",
         "nice(-5);",
+        "nice(2);",
         "libc::nice(-5);",
+        "x = 1; /* a note */ nice(1);",
     ] {
         assert!(
             !priority_calls(call, false).is_empty(),
@@ -95,28 +136,22 @@ fn the_check_sees_each_way_of_setting_a_priority() {
     for not_a_call in [
         "cfg.send_nice = o->send_nice; set_send_nice(s, 1);",
         "o.nice(3); p->nice(3); fn nice(x: i32) {}",
-        "// see nice(2) and setpriority's man page",
+        "// see nice(2) and setpriority(2); the thread-priority freeze\n",
+        "/* pthread_setschedparam(3), SetThreadPriority */ int x;",
     ] {
         assert!(
             priority_calls(not_a_call, false).is_empty(),
             "obs#163: the check reports {not_a_call}"
         );
     }
-    for call in [
-        "pthread_setschedprio(t, 5);",
-        "pthread_attr_setschedparam(&a, &p);",
-        "pthread_attr_setschedpolicy(&a, SCHED_RR);",
-        "sched_setparam(0, &p);",
-        "syscall(__NR_setpriority, 0, 0, -5);",
-        "thread-priority = \"1\"",
-        "thread_priority::set_current_thread_priority(p)",
-    ] {
-        assert!(
-            !priority_calls(call, false).is_empty(),
-            "obs#163: the check misses {call}"
-        );
-    }
     assert!(priority_calls("sched_setscheduler(0, SCHED_FIFO, &p);", true).is_empty());
+    assert!(priority_crate("[dependencies]\nthread-priority = \"1\"\n"));
+    assert!(priority_crate(
+        "[dependencies]\nprio = { package = \"thread-priority\", version = \"1\" }\n"
+    ));
+    assert!(!priority_crate(
+        "[dependencies]\n# no thread-priority crate here\nlibc = \"0.2\"\n"
+    ));
 }
 
 #[test]
@@ -138,7 +173,15 @@ fn no_obs_thread_sets_a_nice() {
         .iter()
         .filter_map(|f| {
             let text = String::from_utf8_lossy(&fs::read(f).expect("read a source")).into_owned();
-            let hits = priority_calls(&text, f.ends_with(RENDER_TICK_PIN));
+            let hits = if f.ends_with("Cargo.toml") {
+                if priority_crate(&text) {
+                    vec!["the thread-priority crate"]
+                } else {
+                    Vec::new()
+                }
+            } else {
+                priority_calls(&text, f.ends_with(RENDER_TICK_PIN))
+            };
             (!hits.is_empty()).then(|| format!("{} ({})", f.display(), hits.join(", ")))
         })
         .collect();
