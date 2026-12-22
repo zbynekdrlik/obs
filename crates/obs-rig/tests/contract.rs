@@ -47,6 +47,9 @@ impl Rig {
                 limit: std::time::Duration::from_secs(20),
             },
             token: None,
+            obs_websocket: "127.0.0.1:1".into(),
+            config_file: self.p("state/config.json"),
+            scenes_seed: self.p("strih-seed.json"),
         }
     }
 
