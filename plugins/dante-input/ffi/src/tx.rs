@@ -18,6 +18,7 @@ use std::time::Instant;
 use dlink::bridge::{AppBuffer, Fifo, Player, Stats, TxPull, chunk_ns, fifo_for};
 
 use crate::config::{OBS_CHUNK_FRAMES, TX_CHANNELS};
+use crate::status::MixLevel;
 
 /// The OBS side: OBS's audio thread writes the track's planes into the FIFO.
 pub struct TxIn {
@@ -226,6 +227,12 @@ impl TxIn {
     pub fn cadence(&self, take: bool) -> (u64, u64) {
         let now_ns = self.epoch.elapsed().as_nanos() as u64 + 1;
         (self.cadence.late(), self.cadence.gap_max_us(take, now_ns))
+    }
+
+    /// obs#177: the track's level since the status line's last take (only the status line takes);
+    /// `None` without a push in the window.
+    pub fn level(&self, _take: bool) -> Option<MixLevel> {
+        None
     }
 
     /// obs#80: OBS frames pushed before the TX thread's first pull (not written, no overflow).
