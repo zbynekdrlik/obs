@@ -3,7 +3,10 @@
 fixtures/soak_void/main: the main proof's attempt 1 (run 46280758432, job 141402533127), a host
 stall: underruns 0->47, own_skips 0->10, 795 witnessed stalls. fixtures/soak_void/tag: the tag
 run's attempt 1 (run 46280758086, job 141402600369), a peer stall: own_skips 0->1, our counters
-flat. The peer's status is trimmed to its engine's re-bootstrap fields, kept when they change.
+flat. fixtures/soak_void/second (obs#180): window 2 of the v0.4.101 tag run (run 51052591702,
+attempt 1), measured after window 1 was void: the peer hears OBS's restart as 2.5 s of silence
+before the module test's baseline. The peer's status is trimmed to its engine's re-bootstrap
+fields, kept when they change.
 """
 
 import os
@@ -16,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import soak_void as sv  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WINDOWS = {"main": (1795968509847, 1795969130338), "tag": (1795968246845, 1795968867331)}
+WINDOWS = {"main": (1795968509847, 1795969130338), "tag": (1795968246845, 1795968867331), "second": (1797942847900, 1797943468700)}
 
 
 def load(kind):
@@ -57,6 +60,7 @@ class Void(unittest.TestCase):
     def setUpClass(cls):
         cls.main = load("main")
         cls.tag = load("tag")
+        cls.second = load("second")
 
     def test_the_host_stall_window_is_void_with_every_re_bootstrap_explained(self):
         void, why = judge(self.main, "main")
@@ -70,6 +74,36 @@ class Void(unittest.TestCase):
         void, why = judge(self.tag, "tag")
         self.assertTrue(void, why)
         self.assertEqual(why, "VOID (own_skips 0->1): peer at 1795968589675: re-bootstrap in a witnessed host stall")
+
+    def test_the_restart_before_a_second_window_s_baseline_is_not_its_tone_break(self):
+        void, why = judge(self.second, "second")
+        self.assertFalse(void)
+        self.assertNotIn("2517.85 ms", why)
+        # what the window itself holds still stands
+        self.assertIn("a 1392 us block with no host stall witnessed that second", why)
+        self.assertIn("tone break at 1797942945992 (0.35 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    def test_a_second_window_with_runner_stalls_only_is_void(self):
+        # the same window without its unproven block and its unplaced breaks: one break stays, on
+        # both channels, beside our re-bootstrap of 12:35:50
+        unplaced = ("12:35:45.99", "12:37:57.66", "12:38:01.51", "12:39:21.27")
+        peer = [l for l in self.second["peer"] if not any(t in l for t in unplaced)]
+        soak = [l for l in self.second["soak"] if not ("engine pump lost or overran" in l and "T12:39:20.295" in l)]
+        soak = rise(soak, "tone_gaps", 2, 4)
+        void, why = judge(self.second, "second", soak=soak, peer=peer)
+        self.assertTrue(void, why)
+
+    def test_a_long_break_after_the_baseline_of_a_second_window_stands(self):
+        peer = self.second["peer"] + [self.brk("2026-12-22T12:36:00.000000", 2517.85)]
+        void, why = judge(self.second, "second", peer=peer)
+        self.assertFalse(void)
+        self.assertIn("2517.85 ms, longer than a re-bootstrap explains", why)
+
+    def test_a_window_without_a_baseline_line_starts_where_it_was_told(self):
+        soak = [l for l in self.second["soak"] if " s from here (skew" not in l]
+        void, why = judge(self.second, "second", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("2517.85 ms, longer than a re-bootstrap explains", why)
 
     def test_underruns_that_the_re_bootstraps_do_not_account_for_stand(self):
         soak = [l.replace("underruns= did not rise (0 then 47)", "underruns= did not rise (0 then 48)") for l in self.main["soak"]]
