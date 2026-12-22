@@ -28,7 +28,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
+#include <cstdio>
 #include <complex>
+#include <string>
 #include <vector>
 #include <deque>
 #include <utility>
@@ -547,6 +549,20 @@ static_assert(CB_DOCK_LOCK_DISPLAY_ADDITIVE_MS == 0.0,
 inline double cb_dock_lock_display_offset_ms(double dock_offset_ms)
 {
 	return -dock_offset_ms;
+}
+
+/* obs#184 -- the diag line's last tokens: the offset the dock measures now, in the sign of the
+ * SUGGESTED line and never held back by the corrector's band. `est` is the estimate last handed to
+ * the dock. `none` while the dock is not locked, was given no value yet, or is STALE (it then shows
+ * the last value frozen, which is no measurement). Harness: tests/av_sync_dock_diag_offset_184.rs. */
+inline std::string cb_dock_offset_text(bool locked, bool stale, const CbAvOffset &est)
+{
+	if (!locked || stale || !est.ok)
+		return "offset_ms=none matched=0 mad_ms=0.0";
+	char text[96];
+	std::snprintf(text, sizeof(text), "offset_ms=%.1f matched=%zu mad_ms=%.1f",
+		      cb_dock_lock_display_offset_ms(est.offset_ms), est.matched, est.mad_ms);
+	return text;
 }
 
 /* #999 -- which locale-key polarity label the dock's "Latency" QLabel should show. Maps 1:1 to
