@@ -646,6 +646,24 @@ async fn a_missing_program_audio_input_leaves_the_cameras_settable() {
     assert_eq!(done.code, StatusCode::OK, "{}", done.body);
 }
 
+/// The launch seeding renames the audio input aside for a moment, an operator may rename it: the
+/// offset that was set must still be in the next launch's seed.
+#[tokio::test]
+async fn a_change_without_the_audio_input_keeps_the_saved_offset() {
+    let rig = Rig::new(strih()).await;
+    let mut want = strih_config();
+    want["program_audio_offset_ms"] = json!(120);
+    assert_eq!(rig.put(&want, None).await.code, StatusCode::OK);
+    rig.obs.scene().audio.clear();
+    let mut without = rig.get("/api/config").await.body;
+    without["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+    let done = rig.put(&without, None).await;
+    assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body, without);
+    want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+    assert_eq!(rig.saved_json(), want);
+}
+
 /// The operator's Kamera pick puts two inputs on one port. The rest stays settable, the pick is
 /// saved, and the seed made of it is one the seeder takes: it keeps a pick by itself.
 #[tokio::test]
