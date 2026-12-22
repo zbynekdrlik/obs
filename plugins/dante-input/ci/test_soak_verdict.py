@@ -324,8 +324,26 @@ class PeerResends(unittest.TestCase):
 
     def test_a_late_wake_outside_that_minute_excuses_nothing(self):
         for at in ("21:08:59.999", "21:10:00.001"):
-            wake = f"[200] dante-input pump: a late wake at 2026-11-16T{at}Z behind 8604 us (within the margin) (obs#71)"
+            wake = f"[200] dante-input pump: a late wake at 2026-11-16T{at}Z behind 8604 us (re-bootstrapped: blocks lost) (obs#71)"
             self.assertEqual(self.judge([self.line()], [wake])[0], 2, at)
+
+    def test_a_wake_within_the_margin_lost_nothing_and_excuses_nothing(self):
+        wake = "[200] dante-input pump: a late wake at 2026-11-16T21:09:30.000Z behind 1604 us (within the margin) (obs#71)"
+        self.assertEqual(self.judge([self.line()], [wake])[0], 2)
+
+    def test_a_tx_schedule_restart_excuses_nothing(self):
+        # no counter of the module test rises with it, so an excuse would pass the loss
+        obs = "[200] 2026-11-16T21:09:30.000Z dante-input dlink:  WARN the TX schedule starts again lag_ms=11"
+        self.assertEqual(self.judge([self.line()], [obs])[0], 2)
+
+    def test_a_minute_that_began_before_the_module_test_s_baseline_is_not_judged(self):
+        obs = [
+            "[300] 2026-11-16T21:09:00.001Z dante-input status: clock=media",
+            "soak: 600 s from here (skew 6.0 ppm)",
+        ]
+        self.assertEqual(self.judge([self.line()], obs), (0, []))
+        obs[0] = obs[0].replace("00.001", "00.000")
+        self.assertEqual(self.judge([self.line()], obs)[0], 2)
 
     def test_a_minute_with_nothing_recovered_is_not_listed(self):
         self.assertEqual(self.judge([self.line(recovered=0)]), (0, []))
