@@ -21,9 +21,9 @@ const HARNESS_CPP: &str = r#"
 
 using namespace camerabox;
 
-static void show(const char *name, bool locked, bool stale, const CbAvOffset &est)
+static void show(const char *name, bool locked, bool stale, const CbAvOffset &est, uint64_t age_ns = 0)
 {
-	std::printf("%s [%s]\n", name, cb_dock_offset_text(locked, stale, est).c_str());
+	std::printf("%s [%s]\n", name, cb_dock_offset_text(locked, stale, est, age_ns).c_str());
 }
 
 int main()
@@ -38,6 +38,9 @@ int main()
 	show("STALE", true, true, late);
 	/* locked, but the dock was given no value yet (the program feed just switched) */
 	show("NOT_PUBLISHED", true, false, CbAvOffset{});
+	/* the marker went silent under a live QR: nothing unlocks the dock and its input reads LIVE */
+	show("AGED_IN", true, false, late, CB_DOCK_INPUT_STALE_NS);
+	show("AGED_OUT", true, false, late, CB_DOCK_INPUT_STALE_NS + 1);
 	return 0;
 }
 "#;
@@ -81,7 +84,9 @@ fn the_tokens_name_the_published_offset_or_none() {
          SMALL [offset_ms=1.4 matched=55 mad_ms=0.6]\n\
          UNLOCKED [offset_ms=none matched=0 mad_ms=0.0]\n\
          STALE [offset_ms=none matched=0 mad_ms=0.0]\n\
-         NOT_PUBLISHED [offset_ms=none matched=0 mad_ms=0.0]\n"
+         NOT_PUBLISHED [offset_ms=none matched=0 mad_ms=0.0]\n\
+         AGED_IN [offset_ms=-19.9 matched=41 mad_ms=3.2]\n\
+         AGED_OUT [offset_ms=none matched=0 mad_ms=0.0]\n"
     );
 }
 
@@ -90,7 +95,7 @@ fn the_diag_line_ends_with_the_offset_tokens() {
     let src = code();
     for need in [
         "audio_publish_max_us=%llu\" \" %s\",",
-        "camerabox::cb_dock_offset_text(st->cb_lock_state, input_stale, st->cb_published_offset);",
+        "camerabox::cb_dock_offset_text(st->cb_lock_state, input_stale, st->cb_published_offset, frames->timestamp - st->cb_published_ns);",
         "(unsigned long long)(st->cb_audio_publish_max_ns.exchange(0) / 1000), dock_offset.c_str());",
     ] {
         assert!(src.contains(need), "obs#184: the diag line lost `{need}`");
@@ -102,7 +107,7 @@ fn the_kept_offset_is_the_one_the_dock_gets() {
     let src = code();
     // Kept where the locked value goes to the dock, and only there.
     assert!(
-        src.contains("signal_sync_found(st->context, &si); st->cb_published_offset = est;"),
+        src.contains("signal_sync_found(st->context, &si); st->cb_published_offset = est; st->cb_published_ns = frames->timestamp;"),
         "obs#184: the kept offset must be the one signalled to the dock"
     );
     assert_eq!(src.matches("st->cb_published_offset = est;").count(), 1);
