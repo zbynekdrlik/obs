@@ -522,7 +522,8 @@ static void cb_audio_diag_tick(struct sync_test_output *st, const struct audio_d
 		 * and mad_ms (last) are the locked offset the dock shows now, `none` when it measures none. */
 		const std::string channel_clusters = camerabox::cb_channel_clusters_text(st->cb_audio_dec->clusters);
 		const std::string dock_offset =
-			camerabox::cb_dock_offset_text(st->cb_lock_state, input_stale, st->cb_published_offset);
+			camerabox::cb_dock_offset_text(st->cb_lock_state, input_stale, st->cb_published_offset,
+						       frames->timestamp - st->cb_published_ns);
 		blog(LOG_INFO,
 		     "av-sync-dock: diag video_frames=%llu video_decoded=%llu(%.1f%%) "
 		     "audio_samples=%llu preambles=%llu crc_ok=%llu crc_fail=%llu "
@@ -875,6 +876,7 @@ static void st_raw_audio_camera_box(struct sync_test_output *st, struct audio_da
 			si.gate_convention = true;
 			signal_sync_found(st->context, &si);
 			st->cb_published_offset = est;
+			st->cb_published_ns = frames->timestamp;
 		}
 
 		// Audio Index (audio_marker_found): only for a marker whose own offset agrees with the lock

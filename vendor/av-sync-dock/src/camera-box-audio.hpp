@@ -551,20 +551,6 @@ inline double cb_dock_lock_display_offset_ms(double dock_offset_ms)
 	return -dock_offset_ms;
 }
 
-/* obs#184 -- the diag line's last tokens: the offset the dock measures now, in the sign of the
- * SUGGESTED line and never held back by the corrector's band. `est` is the estimate last handed to
- * the dock. `none` while the dock is not locked, was given no value yet, or is STALE (it then shows
- * the last value frozen, which is no measurement). Harness: tests/av_sync_dock_diag_offset_184.rs. */
-inline std::string cb_dock_offset_text(bool locked, bool stale, const CbAvOffset &est)
-{
-	if (!locked || stale || !est.ok)
-		return "offset_ms=none matched=0 mad_ms=0.0";
-	char text[96];
-	std::snprintf(text, sizeof(text), "offset_ms=%.1f matched=%zu mad_ms=%.1f",
-		      cb_dock_lock_display_offset_ms(est.offset_ms), est.matched, est.mad_ms);
-	return text;
-}
-
 /* #999 -- which locale-key polarity label the dock's "Latency" QLabel should show. Maps 1:1 to
  * Display.Polarity.Positive ("Audio lagged") / Display.Polarity.Negative ("Audio early") in
  * vendor/av-sync-dock/data/locale/en-US.ini; None means the label is left UNTOUCHED (mirrors
@@ -753,6 +739,21 @@ private:
 	uint64_t last_crc_ok_;
 	uint64_t last_advance_ns_;
 };
+
+/* obs#184 -- the diag line's last tokens: the offset the dock measures now, in the sign of the
+ * SUGGESTED line and never held back by the corrector's band. `est` is the estimate last handed to
+ * the dock, `age_ns` ago. `none` while the dock is not locked, was given no value yet, or shows a
+ * frozen one: STALE, or not renewed for CB_DOCK_INPUT_STALE_NS (a marker gone silent under a live QR
+ * neither unlocks the dock nor makes it STALE). Harness: tests/av_sync_dock_diag_offset_184.rs. */
+inline std::string cb_dock_offset_text(bool locked, bool stale, const CbAvOffset &est, uint64_t age_ns)
+{
+	if (!locked || stale || !est.ok || age_ns > CB_DOCK_INPUT_STALE_NS)
+		return "offset_ms=none matched=0 mad_ms=0.0";
+	char text[96];
+	std::snprintf(text, sizeof(text), "offset_ms=%.1f matched=%zu mad_ms=%.1f",
+		      cb_dock_lock_display_offset_ms(est.offset_ms), est.matched, est.mad_ms);
+	return text;
+}
 
 /* #1153 -- how long (ns) the dock's marker<->QR PAIRING may stay dead (no meaningful ring-hit
  * advance, no genuine lock) while the measurement input itself keeps flowing, before the dock
