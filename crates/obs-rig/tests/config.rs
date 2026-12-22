@@ -588,14 +588,23 @@ async fn the_seed_holds_until_a_config_is_saved_and_then_carries_it() {
         json!({"mode": "update-only", "program_audio_input": "ASIO zvuk", "program_audio_sync_ms": 120})
     );
 
-    // a seed that gained an input on a saved port: its seeder would refuse the mix whole
+    // a seed that gained an input on a saved port: its seeder would refuse the mix whole, so the
+    // input with the saved port goes back to the seed's camera and keeps its pin and cap
     let mut clash = seed.clone();
     clash["inputs"][1]["settings"]["jxs_port"] = json!(7004);
     let clashing = rig.dir.path().join("clash.json");
     std::fs::write(&clashing, clash.to_string()).unwrap();
-    assert_eq!(print(&clashing), clash);
+    let mut mixed = clash.clone();
+    mixed["inputs"][0]["settings"]["genlock_latency_ms_src"] = json!(36);
+    mixed["inputs"][0]["settings"]["jxs_max_bpp"] = json!(4);
+    assert_eq!(print(&clashing), mixed);
     let out = seeded(&[&rig.saved(), &clashing]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("7004"));
+
+    // a seed that leaves the offset to OBS gets none
+    let bare = rig.dir.path().join("bare.json");
+    std::fs::write(&bare, r#"{"program_audio_input":"ASIO zvuk"}"#).unwrap();
+    assert_eq!(print(&bare), json!({"program_audio_input": "ASIO zvuk"}));
 
     // a broken saved file must not keep OBS from its seed
     std::fs::write(rig.saved(), "{").unwrap();
@@ -607,4 +616,139 @@ async fn the_seed_holds_until_a_config_is_saved_and_then_carries_it() {
     let out = seeded(&[&rig.saved(), &rig.dir.path().join("none.json")]);
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
+}
+
+/// libobs reads 7002.0 as 7002 (obs_data_get_int), and obs-websocket keeps a float a float.
+#[tokio::test]
+async fn a_float_in_obs_reads_as_the_number_the_input_runs_on() {
+    let mut s = strih();
+    let cam = s.jxs.get_mut("JXS cam2 src").unwrap();
+    cam.insert("jxs_port".into(), json!(7002.0));
+    cam.insert("genlock_latency_ms_src".into(), json!(70.0));
+    let rig = Rig::new(s).await;
+    assert_eq!(rig.get("/api/config").await.body, strih_config());
+}
+
+#[tokio::test]
+async fn a_missing_program_audio_input_leaves_the_cameras_settable() {
+    let mut s = strih();
+    s.audio.clear();
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want.as_object_mut()
+        .unwrap()
+        .remove("program_audio_offset_ms");
+    let got = rig.get("/api/config").await;
+    assert_eq!(got.code, StatusCode::OK, "{}", got.body);
+    assert_eq!(got.body, want);
+    want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+    let done = rig.put(&want, None).await;
+    assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+}
+
+/// The operator's Kamera pick puts two inputs on one port. The rest stays settable, the pick is
+/// saved, and the seed made of it is one the seeder takes: it keeps a pick by itself.
+#[tokio::test]
+async fn a_pick_that_shares_a_port_keeps_the_rest_settable() {
+    let mut s = strih();
+    let cam = s.jxs.get_mut("JXS cam2 src").unwrap();
+    cam.insert("jxs_port".into(), json!(7003));
+    cam.insert("jxs_camera".into(), json!(3));
+    cam.insert("jxs_sender".into(), json!("10.77.9.63"));
+    let rig = Rig::new(s).await;
+    let mut want = rig.get("/api/config").await.body;
+    want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(40);
+    want["program_audio_offset_ms"] = json!(35);
+    let done = rig.put(&want, None).await;
+    assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+
+    let file = rig.dir.path().join("jxs-seed.json");
+    let entry = |name: &str, port: i64, pin: i64| {
+        json!({"name": name, "settings": {"jxs_port": port, "jxs_camera": port - 7000,
+            "jxs_sender": format!("10.77.9.6{}", port - 7000), "genlock_latency_ms_src": pin,
+            "jxs_max_bpp": 0}})
+    };
+    let seed = |pin2| json!({"inputs": [entry("JXS cam2 src", 7002, pin2), entry("JXS cam3 src", 7003, 70)]});
+    std::fs::write(&file, seed(70).to_string()).unwrap();
+    let out = seeded(&[&rig.saved(), &file]);
+    assert!(out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        seed(40)
+    );
+}
+
+#[tokio::test]
+async fn an_obs_that_says_nothing_is_503_in_bounded_time() {
+    let mut s = strih();
+    s.silent = true;
+    let rig = Rig::new(s).await;
+    let r = tokio::time::timeout(obs_rig::obs::STEP_LIMIT * 2, rig.get("/api/config"))
+        .await
+        .expect("the read must end by itself");
+    assert_eq!(r.code, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// The client hangs up and systemd stops the service while a change runs: it is finished first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_is_finished_though_the_client_and_the_service_go() {
+    use tokio::io::AsyncWriteExt;
+    let mut s = strih();
+    s.delay = std::time::Duration::from_millis(100);
+    let rig = Rig::new(s).await;
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_obs-rig"))
+        .args(["serve", "--listen", &format!("127.0.0.1:{port}")])
+        .args(["--unit", "strih-obs.service", "--machine-name", "strih-snv"])
+        .args(["--machine-address", "10.77.9.22", "--obs-websocket"])
+        .arg(&rig.obs.addr)
+        .arg("--state-file")
+        .arg(&rig.svc.cfg.state_file)
+        .arg("--scenes-seed")
+        .arg(&rig.svc.cfg.scenes_seed)
+        .arg("--systemctl")
+        .arg(&rig.svc.cfg.unit.systemctl)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut want = strih_config();
+    want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+    want["inputs"]["JXS cam3 src"]["pin_ms"] = json!(36);
+    let body = want.to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    // again while it is not up yet, or its first reconcile holds the lock
+    while rig.obs.scene().writes.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no write reached OBS");
+        if let Ok(mut c) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+            let head = format!(
+                "PUT /api/config HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            c.write_all((head + &body).as_bytes()).await.unwrap();
+            let again = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while rig.obs.scene().writes.is_empty() && std::time::Instant::now() < again {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    // the connection is closed, the first of the two writes is on its way
+    let pid = server.id().unwrap().to_string();
+    assert!(std::process::Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .unwrap()
+        .success());
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(20), server.wait())
+        .await
+        .expect("the service must stop")
+        .unwrap();
+    assert!(ended.success(), "{ended}");
+    rig.obs.scene().delay = Default::default();
+    assert_eq!(rig.get("/api/config").await.body, want);
+    assert_eq!(rig.saved_json(), want);
 }

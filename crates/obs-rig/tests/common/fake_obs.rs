@@ -23,6 +23,10 @@ pub struct Scene {
     pub refuse_write: Option<String>,
     /// Accept writes to this input and keep nothing of them.
     pub ignore_write: Option<String>,
+    /// Take this long for every answer.
+    pub delay: std::time::Duration,
+    /// Take the connection and never say a word.
+    pub silent: bool,
     /// Every write request, in order.
     pub writes: Vec<(String, Value)>,
 }
@@ -56,6 +60,10 @@ async fn serve(tcp: tokio::net::TcpStream, scene: Arc<Mutex<Scene>>) {
     let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else {
         return;
     };
+    if scene.lock().unwrap().silent {
+        while ws.next().await.is_some() {}
+        return;
+    }
     let mut hello = json!({"op": 0, "d": {"obsStudioVersion": "32.2.0",
         "obsWebSocketVersion": "5.7.3", "rpcVersion": 1}});
     if scene.lock().unwrap().auth {
@@ -91,6 +99,8 @@ async fn serve(tcp: tokio::net::TcpStream, scene: Arc<Mutex<Scene>>) {
             }
             _ => continue,
         };
+        let delay = scene.lock().unwrap().delay;
+        tokio::time::sleep(delay).await;
         if ws.send(Message::text(answer.to_string())).await.is_err() {
             return;
         }
@@ -114,9 +124,16 @@ fn answer(s: &mut Scene, kind: &str, data: &Value) -> Result<Value, String> {
         "GetStreamStatus" => Ok(json!({"outputActive": s.streaming})),
         "GetRecordStatus" => Ok(json!({"outputActive": s.recording, "outputPaused": false})),
         "GetInputList" => {
-            assert_eq!(data["inputKind"], KIND);
-            Ok(json!({"inputs": s.jxs.keys()
-                .map(|n| json!({"inputKind": KIND, "inputName": n})).collect::<Vec<_>>()}))
+            let of = |kind: &'static str, names: Vec<&String>| -> Vec<Value> {
+                names
+                    .into_iter()
+                    .filter(|_| data["inputKind"].is_null() || data["inputKind"] == kind)
+                    .map(|n| json!({"inputKind": kind, "unversionedInputKind": kind, "inputName": n}))
+                    .collect()
+            };
+            let mut inputs = of(KIND, s.jxs.keys().collect());
+            inputs.extend(of("dante_input", s.audio.keys().collect()));
+            Ok(json!({ "inputs": inputs }))
         }
         "GetInputDefaultSettings" => Ok(json!({"defaultInputSettings": {
             "genlock_burn": false, "genlock_fifo": true, "genlock_grid": true,
