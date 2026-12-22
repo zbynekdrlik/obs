@@ -159,6 +159,22 @@ class Void(unittest.TestCase):
         self.assertFalse(void)
         self.assertIn("peer at 1795968528775: re-bootstrap (6500 us behind, oversleep 10 us) not the scheduler's", why)
 
+    def test_a_peer_skip_before_the_baseline_excuses_no_break(self):
+        skip = "2026-11-29T16:08:48.825000Z  WARN " + sv.sv.PUMP_WARNING + ' device="ci-peer" rebootstraps=1 missed=6'
+        self.assertEqual(sv.sv.peer_skips([skip]), [1795968528825])
+        peer = self.main["peer"] + [skip, self.brk("2026-11-29T16:08:48.915000", 0.02, kind="misplaced")]
+        soak = with_fails(self.main["soak"], ["FAIL: soak: the peer's tone_gaps did not rise (0 then 1)"])
+        void, why = judge(self.main, "main", soak=soak, peer=peer)
+        self.assertFalse(void)
+        self.assertIn("(0.02 ms, misplaced): no re-bootstrap or peer skip beside it", why)
+
+    def test_a_status_just_before_a_midnight_baseline_leads_the_window(self):
+        midnight = sv.day_of(1795968509847) + 86_400_000
+        st = '{"device":{"engine":{"rebootstraps":%d}}}'
+        lines = ["23:59:59.700000000 " + st % 0, "00:00:01.000000000 " + st % 1]
+        got = sv.peer_statuses(lines, midnight, midnight + 200, midnight + 5000)
+        self.assertEqual([at - midnight for at, _ in got], [-300, 1000])
+
     def test_the_window_never_starts_before_it_was_told(self):
         self.assertEqual(sv.baseline_ms(self.main["soak"], 1795968528875 + 5000), 1795968528875 + 5000)
         self.assertEqual(sv.baseline_ms(self.main["soak"], 0), 1795968528875)
