@@ -524,7 +524,7 @@ struct sp_window {
 	uint64_t count[SP_KINDS];
 	uint64_t worst_ns[SP_KINDS]; /* over all records of the kind */
 	uint64_t quiet_ns[SP_KINDS]; /* of quiet[], 0 = none */
-	struct sp_record quiet[SP_KINDS];
+	struct sp_record quiet[SP_KINDS]; /* the worst one that got no line of its own */
 };
 
 static inline void sp_window_reset(struct sp_window *w, uint64_t now_ns)
@@ -533,7 +533,7 @@ static inline void sp_window_reset(struct sp_window *w, uint64_t now_ns)
 	w->start_ns = now_ns;
 }
 
-static inline void sp_window_add(struct sp_window *w, const struct sp_record *r, bool loud)
+static inline void sp_window_add(struct sp_window *w, const struct sp_record *r, bool logged)
 {
 	if (r->kind == 0 || r->kind >= SP_KINDS)
 		return;
@@ -541,7 +541,7 @@ static inline void sp_window_add(struct sp_window *w, const struct sp_record *r,
 	w->count[r->kind]++;
 	if (stall > w->worst_ns[r->kind])
 		w->worst_ns[r->kind] = stall;
-	if (loud) {
+	if (logged) {
 		w->singles++;
 	} else if (stall > w->quiet_ns[r->kind]) {
 		w->quiet_ns[r->kind] = stall;

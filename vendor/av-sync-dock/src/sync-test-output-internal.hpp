@@ -285,6 +285,8 @@ struct sync_test_output
 	 * changing -- see camera-box-video.hpp's own doc comment on CbQrResizeCache for why this
 	 * matters. Touched only on the decode worker thread (same thread that owns cb_qr itself). */
 	camerabox::CbQrResizeCache cb_qr_resize_cache;
+	/* obs#163: this frame's downscaled top band, kept for the Otsu pass. Decode worker only. */
+	std::vector<uint8_t> cb_small;
 
 	/* #634: audit-log lock/unlock/offset-update transitions of the cluster above, so a live
 	 * desync (like the closed #529) can be diagnosed from the OBS log alone. Pure/tested in

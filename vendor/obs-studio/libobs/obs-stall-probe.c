@@ -8,7 +8,8 @@
  * 3. logs each loud record (sp_loud: a lagged tick, or a stall of twice the bar) with the box
  *    deltas over its window, at most SP_LINES_PER_SEC lines a second (the rest counted, never
  *    logged).
- * Every 5 s it logs how many records of each kind came, and the worst quiet one of each (obs#163).
+ * Every 5 s it logs how many records of each kind came, and the worst one of
+ * each kind that got no line of its own (obs#163).
  * Every 60 s it logs the drop / rate-limit counts when either grew. It is the only thread that
  * reads /proc, formats or writes the log for the probe.
  */
@@ -161,14 +162,15 @@ static void sp_log_line(const struct sp_record *r)
 	blog(LOG_INFO, "%s", line);
 }
 
-/* A loud record's own line, at most SP_LINES_PER_SEC. */
-static void sp_log_record(const struct sp_record *r, struct sp_rate *rate)
+/* A loud record's own line, at most SP_LINES_PER_SEC. false = over the cap, no line. */
+static bool sp_log_record(const struct sp_record *r, struct sp_rate *rate)
 {
 	if (!sp_rate_allow(rate, os_gettime_ns(), SP_LINES_PER_SEC)) {
 		sp_rate_limited++;
-		return;
+		return false;
 	}
 	sp_log_line(r);
+	return true;
 }
 
 /* obs#163: the window's counts, then the worst record of each kind that got no line of its own.
@@ -245,9 +247,8 @@ static void *sp_thread_main(void *arg)
 		sp_history_add(&sp_hist, &s);
 		for (size_t i = 0; i < got; i++) {
 			const bool loud = sp_loud(&batch[i], slow_ns);
-			sp_window_add(&window, &batch[i], loud);
-			if (loud)
-				sp_log_record(&batch[i], &rate);
+			const bool logged = loud && sp_log_record(&batch[i], &rate);
+			sp_window_add(&window, &batch[i], logged);
 		}
 
 		const uint64_t now = os_gettime_ns();

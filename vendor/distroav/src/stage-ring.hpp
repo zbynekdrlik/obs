@@ -16,8 +16,8 @@
 	  ring's worker thread.
 	- The worker hands the buffer on and marks the job done: to a cb_stage_sink (obs#163: a
 	  synchronous sender reads it straight from the mapped buffer), or as a copy into a
-	  video_output frame (video_output_lock_frame) for a sender that keeps the frame. A later begin() unmaps the slot (the GL unmap needs the graphics
-	  context) and frees it.
+	  video_output frame (video_output_lock_frame) for a sender that keeps the frame. A
+	  later begin() unmaps the slot (the GL unmap needs the graphics context) and frees it.
 	- No FREE slot (the worker is still copying or sending) = begin() returns false: the caller skips
 	  this tick's frame (render included) and the ring counts it. The graphics thread never
 	  waits for this branch (owner rule: a low-priority branch never locks the program).
@@ -144,7 +144,6 @@ private:
 	}
 
 public:
-
 	/* Graphics thread, after begin() returned true and the caller rendered `tex`. */
 	void stage(gs_texture_t *tex, uint64_t timestamp)
 	{
@@ -191,6 +190,13 @@ public:
 		destroy_slots();
 		width_ = height_ = 0;
 		slots_ok_ = false;
+	}
+
+	/* The worker holds a slot it has not copied or sent yet. */
+	bool worker_busy()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		return job_.pending;
 	}
 
 	slot_state state(int i) const { return slot_[i].state; }
