@@ -1059,7 +1059,7 @@ jobs:
           }
           . ./vendor/av-sync-dock/test/dock-output-source.ps1
           $output = Get-DockOutputSource
-          foreach ($need in @('#include "camera-box-audio-worker.hpp"', 'camerabox::CbAudioBlockFifo cb_audio_fifo;', 'std::atomic<bool> cb_measure_source_present{false};', 'channel_switches=%llu" " decode_ms_max=%.3f decode_ms_sum=%.1f audio_dropped=%llu decode_resets=%llu audio_publish_max_us=%llu"', '(unsigned long long)st->cb_switch_log.total, (double)st->cb_audio_fifo.take_process_max_ns() / 1e6, (double)st->cb_audio_fifo.take_process_sum_ns() / 1e6, (unsigned long long)st->cb_audio_fifo.dropped(), (unsigned long long)st->cb_audio_fifo.resets(), (unsigned long long)(st->cb_audio_publish_max_ns.exchange(0) / 1000));')) {
+          foreach ($need in @('#include "camera-box-audio-worker.hpp"', 'camerabox::CbAudioBlockFifo cb_audio_fifo;', 'std::atomic<bool> cb_measure_source_present{false};', 'channel_switches=%llu" " decode_ms_max=%.3f decode_ms_sum=%.1f audio_dropped=%llu decode_resets=%llu audio_publish_max_us=%llu"', '(unsigned long long)st->cb_switch_log.total, (double)st->cb_audio_fifo.take_process_max_ns() / 1e6, (double)st->cb_audio_fifo.take_process_sum_ns() / 1e6, (unsigned long long)st->cb_audio_fifo.dropped(), (unsigned long long)st->cb_audio_fifo.resets(), (unsigned long long)(st->cb_audio_publish_max_ns.exchange(0) / 1000), dock_offset.c_str());')) {
             if (-not $output.Contains($need)) {
               Write-Error "dock output sources: '$need' is gone -- the audio decode worker or its diag tokens regressed (issue 1381)"; exit 1
             }
