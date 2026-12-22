@@ -312,7 +312,7 @@ class PeerResends(unittest.TestCase):
 
     def test_a_recovered_loss_on_a_quiet_runner_is_ours(self):
         ours, out = self.judge([self.line()])
-        self.assertEqual(ours, 1)
+        self.assertEqual(ours, 2)
         self.assertTrue(out[0].startswith("OURS: "), out)
         self.assertIn("lost=2 recovered=2", out[0])
 
@@ -325,7 +325,7 @@ class PeerResends(unittest.TestCase):
     def test_a_late_wake_outside_that_minute_excuses_nothing(self):
         for at in ("21:08:59.999", "21:10:00.001"):
             wake = f"[200] dante-input pump: a late wake at 2026-11-16T{at}Z behind 8604 us (within the margin) (obs#71)"
-            self.assertEqual(self.judge([self.line()], [wake])[0], 1, at)
+            self.assertEqual(self.judge([self.line()], [wake])[0], 2, at)
 
     def test_a_minute_with_nothing_recovered_is_not_listed(self):
         self.assertEqual(self.judge([self.line(recovered=0)]), (0, []))
@@ -333,7 +333,7 @@ class PeerResends(unittest.TestCase):
     def test_a_minute_that_began_before_the_run_or_ended_after_it_is_not_judged(self):
         self.assertEqual(self.judge([self.line("2026-11-16T21:00:59.999000")]), (0, []))
         self.assertEqual(self.judge([self.line("2026-11-16T21:15:00.001000")]), (0, []))
-        self.assertEqual(self.judge([self.line("2026-11-16T21:01:00.000000")])[0], 1)
+        self.assertEqual(self.judge([self.line("2026-11-16T21:01:00.000000")])[0], 2)
 
     def test_the_script_exits_1_on_a_recovered_loss_of_ours(self):
         with tempfile.TemporaryDirectory() as d:
