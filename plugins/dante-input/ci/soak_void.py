@@ -52,6 +52,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import soak_verdict as sv  # noqa: E402
 
+# both scripts judge the run from the module test's baseline (obs#180)
+baseline_ms = sv.baseline_ms
+
 # dante-input's device and the test peer run at 96 kHz (the soak step); the watch line's margin
 # is in samples at that rate.
 RATE_HZ = 96000
@@ -77,8 +80,6 @@ SUMMARY = re.compile(r"^soak: (\d+) failure\(s\)")
 EXPLAINED = ("underruns", "own_skips", "tone_gaps")
 RISE = re.compile(r"^FAIL: soak: (?:the peer's )?([a-z_]+)=? did not rise \((\d+) then (\d+)")
 FAIL = re.compile(r"^FAIL: ")
-# The module test prints it right after it read its counters' baseline.
-BASELINE = re.compile(r"^soak: \d+ s from here \(skew ")
 PEER_STATUS = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\.(\d+) (\{.*\})\s*$")
 
 
@@ -105,18 +106,6 @@ def failures(obs_lines):
         else:
             other.append(line.strip())
     return risen, other
-
-
-def baseline_ms(obs_lines, from_ms):
-    """Where the module test took its counters' baseline: the time of the last stamped line before
-    its `soak: N s from here`, never before `from_ms`; `from_ms` when the log does not say."""
-    at = None
-    for line in obs_lines:
-        if BASELINE.match(line):
-            return from_ms if at is None else max(from_ms, at)
-        stamp = sv.line_ms(line)
-        at = at if stamp is None else stamp
-    return from_ms
 
 
 def witnessed(start_ms, end_ms, seen):

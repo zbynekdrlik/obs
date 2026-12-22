@@ -314,6 +314,8 @@ static void *tone_loop(void *param)
 static const char *const soak_counters[] = {
 	" tx_underruns=", " tx_recentres=", " tx_resyncs=",  " rx_holes=",    " rx_loss=",
 	" rx_gaps=",      " underruns=",    " play_at_steps=", " stamp_jumps=", " gaps_unfilled=",
+	/* obs#182: a packet its source sent again was lost on the wire, though rx_loss stays put. */
+	" rx_resend_recovered=",
 };
 #define SOAK_COUNTERS (sizeof(soak_counters) / sizeof(soak_counters[0]))
 

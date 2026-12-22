@@ -15,6 +15,9 @@
 //! in rx_holes. The wake and write delays' minute percentiles are not on the line: dlink logs them
 //! once a minute per flow (`RX flow timing in the last minute ...`, dstack #234), through our
 //! logger.
+//! Since dlink v0.6.313 (dstack #524) a receiver asks its dstack sources for a missing packet by
+//! itself, and one that comes back in time is no rx_loss: rx_resend_lost and rx_resend_recovered,
+//! the last tokens (obs#182), keep the network's loss visible.
 
 use std::fmt::Write as _;
 
@@ -120,6 +123,11 @@ pub struct Status {
     /// line, so a silent program is seen with no sampler running; `none` when OBS handed over no
     /// audio in the window or the device has no TX: unknown, not silence.
     pub mix_level: Option<MixLevel>,
+    /// obs#182 (dstack#524): packets still missing 1 ms after their hole was seen, the wire's
+    /// loss, whatever came back. rx_loss counts only the ones that never played.
+    pub rx_resend_lost: u64,
+    /// The packets among them that their source sent again in time.
+    pub rx_resend_recovered: u64,
 }
 
 /// The level of OBS's track over one window, both channels together, tenths of a dBFS (obs#177).
@@ -207,6 +215,11 @@ impl Status {
             ),
             None => write!(s, " mix_peak_dbfs=none mix_rms_dbfs=none"),
         };
+        let _ = write!(
+            s,
+            " rx_resend_lost={} rx_resend_recovered={}",
+            self.rx_resend_lost, self.rx_resend_recovered
+        );
         s
     }
 
@@ -248,6 +261,15 @@ impl Status {
                 wake_delay_peak_us: l.wake_delay_peak_us,
             });
         }
+        if let Some(asking) = media.rx.asking() {
+            for slot in 0..32 {
+                let c = asking.counts(slot);
+                st.resend(Resend {
+                    lost: c.lost,
+                    recovered: c.recovered,
+                });
+            }
+        }
         if let Some(drops) = media.rx.socket_drops() {
             st.socket_drops = drops.iter().sum();
         }
@@ -282,6 +304,12 @@ impl Status {
         self.rx_gaps += l.gaps;
         self.rx_late += l.late;
         self.rx_reordered += l.reordered;
+    }
+
+    /// One flow slot's resends: they add up over the slots.
+    pub fn resend(&mut self, r: Resend) {
+        self.rx_resend_lost += r.lost;
+        self.rx_resend_recovered += r.recovered;
     }
 
     /// One channel ring's counts: they add up over the rings.
@@ -322,6 +350,15 @@ pub struct Lane {
     pub late: u64,
     /// Packets that filled a hole: reordered, not lost.
     pub reordered: u64,
+}
+
+/// One flow slot's resends (dstack's AskCounts, which dlink does not name; dstack#524).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Resend {
+    /// Packets still missing at their first ask.
+    pub lost: u64,
+    /// Resent packets that filled a hole in time.
+    pub recovered: u64,
 }
 
 /// One channel ring's counts (dstack's ring Counters, which dlink does not name).
@@ -542,6 +579,8 @@ mod tests {
                 peak_tenths: -123,
                 rms_tenths: SILENCE_TENTHS,
             }),
+            rx_resend_lost: 31,
+            rx_resend_recovered: 32,
         };
         assert_eq!(
             st.line(),
@@ -554,7 +593,8 @@ mod tests {
              tx_ppm=-12.5 tx_priming=0 rx_reordered=20 start_holes=21 tx_resyncs=0 \
              play_at_steps=22 play_at_max_dev_us=23 stamp_jumps=24 gaps_unfilled=25 \
              tx_late_pushes=26 tx_push_gap_max_us=27 min_lead_us=-28 late_to_mix=29 mixed_late=30 \
-             mix_peak_dbfs=-12.3 mix_rms_dbfs=-200.0"
+             mix_peak_dbfs=-12.3 mix_rms_dbfs=-200.0 \
+             rx_resend_lost=31 rx_resend_recovered=32"
         );
     }
 
@@ -582,7 +622,7 @@ mod tests {
             st.line().ends_with(
                 " max_obs_us=0 wire_late=7 wake_delay_us=900 wake_delay_peak_us=4000 \
                  tx_track=0 tx_played=0 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 \
-                 rx_reordered=0 start_holes=0 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none"
+                 rx_reordered=0 start_holes=0 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0"
             ),
             "{}",
             st.line()
@@ -671,8 +711,32 @@ mod tests {
         let line = st.line();
         assert!(line.contains(" rx_loss=16 rx_gaps=1 rx_late=3 "), "{line}");
         assert!(
-            line.ends_with(" rx_reordered=10 start_holes=0 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none"),
+            line.ends_with(" rx_reordered=10 start_holes=0 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0"),
             "{line}"
+        );
+    }
+
+    /// obs#182 (dstack#524): a packet a source sent again fills its hole before rx_loss counts it,
+    /// so the slots' first asks and recovered packets add up on tokens of their own.
+    #[test]
+    fn the_slots_resends_add_up_apart_from_the_loss() {
+        let mut st = Status::default();
+        st.resend(Resend {
+            lost: 5,
+            recovered: 4,
+        });
+        st.resend(Resend::default());
+        st.resend(Resend {
+            lost: 2,
+            recovered: 2,
+        });
+        assert_eq!((st.rx_resend_lost, st.rx_resend_recovered), (7, 6));
+        assert_eq!((st.rx_loss, st.rx_gaps), (0, 0));
+        assert!(
+            st.line()
+                .ends_with(" rx_resend_lost=7 rx_resend_recovered=6"),
+            "{}",
+            st.line()
         );
     }
 
@@ -699,7 +763,7 @@ mod tests {
         let line = st.line();
         assert!(line.contains(" rx_holes=12 rx_written_late=4 "), "{line}");
         assert!(
-            line.ends_with(" rx_reordered=0 start_holes=3424 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none"),
+            line.ends_with(" rx_reordered=0 start_holes=3424 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0"),
             "{line}"
         );
     }
@@ -710,7 +774,7 @@ mod tests {
         let mut st = Status::default();
         assert!(st.line().ends_with(
             "tx_track=0 tx_played=0 tx_underruns=0 tx_recentres=0 tx_overflows=0 tx_ppm=0.0 tx_priming=0 \
-             rx_reordered=0 start_holes=0 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none"
+             rx_reordered=0 start_holes=0 tx_resyncs=0 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0"
         ));
         st.tx(crate::tx::TxCounts {
             track: 1,
@@ -725,7 +789,7 @@ mod tests {
         assert!(
             st.line().ends_with(
                 "tx_track=1 tx_played=4800 tx_underruns=2 tx_recentres=1 tx_overflows=3 tx_ppm=4.3 tx_priming=1 \
-                 rx_reordered=0 start_holes=0 tx_resyncs=2 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none"
+                 rx_reordered=0 start_holes=0 tx_resyncs=2 play_at_steps=0 play_at_max_dev_us=0 stamp_jumps=0 gaps_unfilled=0 tx_late_pushes=0 tx_push_gap_max_us=0 min_lead_us=none late_to_mix=0 mixed_late=0 mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0"
             ),
             "{}",
             st.line()

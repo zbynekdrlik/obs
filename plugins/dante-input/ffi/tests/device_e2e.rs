@@ -101,9 +101,11 @@ fn the_device_starts_on_its_ports_reports_status_and_frees_them_on_stop() {
     // obs#57 (dlink v0.6.137): the gate's counters, each a count; obs#56: the TX writer's
     // cadence after them, last (0 without TX).
     // obs#94: the hand-off lead, the mix's sat-out ticks and its MIXED_LATE re-anchors.
-    // obs#177: the program's level goes last; none on a device without TX.
+    // obs#177: the program's level; none on a device without TX. obs#182: the resends go last.
     let line = line
-        .strip_suffix(" mix_peak_dbfs=none mix_rms_dbfs=none")
+        .strip_suffix(
+            " mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0",
+        )
         .unwrap_or_else(|| panic!("the level of no TX missing at the end: {line}"));
     let (line_head, mixed) = line
         .rsplit_once(" mixed_late=")
@@ -259,12 +261,16 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
     for _ in 0..5 {
         d.tx_push(&[&left, &right], 1024);
         line = d.status().expect("a running device has a status").line();
-        if !line.ends_with(" mix_peak_dbfs=none mix_rms_dbfs=none") {
+        if !line.ends_with(
+            " mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0",
+        ) {
             break;
         }
     }
     assert!(
-        line.ends_with(" mix_peak_dbfs=-12.0 mix_rms_dbfs=-12.0"),
+        line.ends_with(
+            " mix_peak_dbfs=-12.0 mix_rms_dbfs=-12.0 rx_resend_lost=0 rx_resend_recovered=0"
+        ),
         "{line}"
     );
     // dlink's view of the TX pull (dstack#363): the TX thread filled the blocks itself.
