@@ -15,6 +15,9 @@
 //! in rx_holes. The wake and write delays' minute percentiles are not on the line: dlink logs them
 //! once a minute per flow (`RX flow timing in the last minute ...`, dstack #234), through our
 //! logger.
+//! Since dlink v0.6.313 (dstack #524) a receiver asks its dstack sources for a missing packet by
+//! itself, and one that comes back in time is no rx_loss: rx_resend_lost and rx_resend_recovered,
+//! the last tokens (obs#182), keep the network's loss visible.
 
 use std::fmt::Write as _;
 
@@ -120,6 +123,11 @@ pub struct Status {
     /// line, so a silent program is seen with no sampler running; `none` when OBS handed over no
     /// audio in the window or the device has no TX: unknown, not silence.
     pub mix_level: Option<MixLevel>,
+    /// obs#182 (dstack#524): packets still missing 1 ms after their hole was seen, the wire's
+    /// loss, whatever came back. rx_loss counts only the ones that never played.
+    pub rx_resend_lost: u64,
+    /// The packets among them that their source sent again in time.
+    pub rx_resend_recovered: u64,
 }
 
 /// The level of OBS's track over one window, both channels together, tenths of a dBFS (obs#177).
@@ -207,6 +215,11 @@ impl Status {
             ),
             None => write!(s, " mix_peak_dbfs=none mix_rms_dbfs=none"),
         };
+        let _ = write!(
+            s,
+            " rx_resend_lost={} rx_resend_recovered={}",
+            self.rx_resend_lost, self.rx_resend_recovered
+        );
         s
     }
 
@@ -248,6 +261,15 @@ impl Status {
                 wake_delay_peak_us: l.wake_delay_peak_us,
             });
         }
+        if let Some(asking) = media.rx.asking() {
+            for slot in 0..32 {
+                let c = asking.counts(slot);
+                st.resend(Resend {
+                    lost: c.lost,
+                    recovered: c.recovered,
+                });
+            }
+        }
         if let Some(drops) = media.rx.socket_drops() {
             st.socket_drops = drops.iter().sum();
         }
@@ -282,6 +304,12 @@ impl Status {
         self.rx_gaps += l.gaps;
         self.rx_late += l.late;
         self.rx_reordered += l.reordered;
+    }
+
+    /// One flow slot's resends: they add up over the slots.
+    pub fn resend(&mut self, r: Resend) {
+        self.rx_resend_lost += r.lost;
+        self.rx_resend_recovered += r.recovered;
     }
 
     /// One channel ring's counts: they add up over the rings.
@@ -322,6 +350,15 @@ pub struct Lane {
     pub late: u64,
     /// Packets that filled a hole: reordered, not lost.
     pub reordered: u64,
+}
+
+/// One flow slot's resends (dstack's AskCounts, which dlink does not name; dstack#524).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Resend {
+    /// Packets still missing at their first ask.
+    pub lost: u64,
+    /// Resent packets that filled a hole in time.
+    pub recovered: u64,
 }
 
 /// One channel ring's counts (dstack's ring Counters, which dlink does not name).
