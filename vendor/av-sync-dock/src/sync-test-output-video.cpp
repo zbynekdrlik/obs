@@ -485,9 +485,17 @@ static bool st_raw_video_camera_box_decode(struct sync_test_output *st, const ui
 	for (int pass = 0; pass < 2 && !found_any; pass++) {
 		int w = 0, h = 0;
 		uint8_t *qbuf = quirc_begin(st->cb_qr, &w, &h);
-		camerabox::cb_box_downscale_luma(src, st->video_width, rows, qbuf, (uint32_t)w, (uint32_t)h);
-		if (pass == 1)
-			camerabox::cb_binarize_otsu(qbuf, (size_t)w * (size_t)h);
+		const size_t small = (size_t)w * (size_t)h;
+		// obs#163: with no QR in the picture both passes run on every frame, so the second one
+		// takes the first one's downscaled band instead of downscaling again. It is a copy:
+		// quirc may write its own labels into the buffer quirc_begin returns.
+		if (pass == 0) {
+			camerabox::cb_box_downscale_luma(src, st->video_width, rows, qbuf, (uint32_t)w, (uint32_t)h);
+			st->cb_small.assign(qbuf, qbuf + small);
+		} else {
+			memcpy(qbuf, st->cb_small.data(), small);
+			camerabox::cb_binarize_otsu(qbuf, small);
+		}
 		quirc_end(st->cb_qr);
 
 		int num_codes = quirc_count(st->cb_qr);

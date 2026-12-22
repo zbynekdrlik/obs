@@ -62,11 +62,10 @@ typedef struct {
 	obs_weak_source_t *weak_parent;
 
 	gs_texrender_t *texrender;
-	// obs#122 (camera-box#1569): the GPU -> CPU readback ring + copy worker, so the
-	// graphics thread never waits for the readback or does the frame memcpy.
+	// obs#122 (camera-box#1569): the GPU -> CPU readback ring + its worker, which
+	// sends each frame (obs#163), so the graphics thread never waits for the readback.
 	cb_stage_ring *ring;
 
-	video_t *video_output;
 	bool is_audioonly;
 
 	uint8_t *audio_conv_buffer;
@@ -197,6 +196,8 @@ void ndi_filter_getdefaults(obs_data_t *defaults)
 	obs_log(LOG_DEBUG, "-ndi_filter_getdefaults(...)");
 }
 
+// Called on the ring's worker thread for each frame (ndi_filter_sink), and with a null frame from
+// the pass when the filter turns invalid.
 void ndi_filter_raw_video(void *data, video_data *frame)
 {
 	auto f = (ndi_filter_t *)data;
@@ -304,6 +305,23 @@ void ndi_filter_raw_video(void *data, video_data *frame)
 	pthread_mutex_unlock(&f->ndi_sender_video_mutex);
 }
 
+// obs#163: the ring's worker sends each frame straight from the mapped readback buffer.
+// send_send_video_v2 is synchronous: it has read the frame when it returns, so the ring may unmap
+// the buffer then. A copy into a video_output frame here cost 8.3 MB per frame and a thread.
+static cb_stage_sink ndi_filter_sink(ndi_filter_t *f)
+{
+	cb_stage_sink sink;
+	sink.param = f;
+	sink.send = [](void *param, const uint8_t *data, uint32_t linesize, uint64_t timestamp) {
+		video_data frame = {};
+		frame.data[0] = const_cast<uint8_t *>(data);
+		frame.linesize[0] = linesize;
+		frame.timestamp = timestamp;
+		ndi_filter_raw_video(param, &frame);
+	};
+	return sink;
+}
+
 // obs#155: a display that draws the scene (the Multiview cell) only gets the picture passed
 // through. The sender renders and sends from its own pass (ndi_filter_aux_render), so its rate no
 // longer follows that display.
@@ -351,35 +369,20 @@ static void ndi_filter_aux_render_held(ndi_filter_t *f, obs_source_t *target, ob
 	const uint64_t render_begin_879 = os_gettime_ns();
 
 	if (f->known_width != width || f->known_height != height) {
-		// obs#122: resize drains the ring (its worker copies into f->video_output) before
-		// the video_output below is closed.
+		// obs#122: resize drains the ring, so no send still reads the old size below.
 		f->ring->set_name(obs_source_get_name(f->obs_source));
 		if (!f->ring->resize(width, height, TEXFORMAT))
 			obs_log(LOG_WARNING, "ndi_filter '%s': no %ux%u stagesurfaces (obs#122)",
 				obs_source_get_name(f->obs_source), width, height);
 
-		video_output_info vi = {0};
-		vi.format = VIDEO_FORMAT_BGRA;
-		vi.width = width;
-		vi.height = height;
-		vi.fps_den = f->ovi.fps_den;
-		vi.fps_num = f->ovi.fps_num;
-		vi.cache_size = 16;
-		vi.colorspace = VIDEO_CS_DEFAULT;
-		vi.range = VIDEO_RANGE_DEFAULT;
-		vi.name = obs_source_get_name(f->obs_source);
-
-		video_output_close(f->video_output);
-		video_output_open(&f->video_output, &vi);
-		video_output_connect(f->video_output, nullptr, ndi_filter_raw_video, f);
-
 		f->known_width = width;
 		f->known_height = height;
 	}
 
-	// obs#122: hand an older staged frame to the copy worker; no free slot = the worker is
-	// still copying, so this tick's frame is skipped (render included), never waited for.
-	if (!f->ring->begin(f->video_output)) {
+	// obs#122: hand an older staged frame to the worker, which sends it (obs#163); no free slot =
+	// the worker is still sending, so this tick's frame is skipped (render included), never
+	// waited for.
+	if (!f->ring->begin(ndi_filter_sink(f))) {
 		return;
 	}
 
@@ -680,15 +683,13 @@ void ndi_filter_destroy(void *data)
 	// obs#155: ndi_filter_remove normally detached it already; detach is idempotent.
 	ndi_filter_detach(f);
 
-	// obs#122: stop the ring's worker (it copies into f->video_output) and free its
-	// stagesurfaces before the video_output closes.
+	// obs#122: stop the ring's worker (it sends on f->ndi_sender) and free its stagesurfaces
+	// before the sender goes away.
 	obs_enter_graphics();
 	f->ring->destroy();
 	obs_leave_graphics();
 	delete f->ring;
 	f->ring = nullptr;
-
-	video_output_close(f->video_output);
 
 	ndi_sender_destroy(f);
 

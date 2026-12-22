@@ -14,15 +14,17 @@
 	- begin() maps only a slot staged at least CB_STAGE_RING_MIN_AGE ticks earlier (its
 	  GPU copy is done, like libobs's own output ring), and hands the mapped buffer to the
 	  ring's worker thread.
-	- The worker copies the buffer into a video_output frame (video_output_lock_frame) and
-	  marks the job done. A later begin() unmaps the slot (the GL unmap needs the graphics
-	  context) and frees it.
-	- No FREE slot (the worker is still copying) = begin() returns false: the caller skips
+	- The worker hands the buffer on and marks the job done: to a cb_stage_sink (obs#163: a
+	  synchronous sender reads it straight from the mapped buffer), or as a copy into a
+	  video_output frame (video_output_lock_frame) for a sender that keeps the frame. A
+	  later begin() unmaps the slot (the GL unmap needs the graphics context) and frees it.
+	- No FREE slot (the worker is still copying or sending) = begin() returns false: the caller skips
 	  this tick's frame (render included) and the ring counts it. The graphics thread never
 	  waits for this branch (owner rule: a low-priority branch never locks the program).
 
 	Threads: begin / stage / drain / destroy run on the graphics thread (inside the
-	graphics context). The worker only touches the job, the video_output and the counters.
+	graphics context). The worker only touches the job, the video_output or the sink, and the
+	counters.
 
 	Include it after <obs.h> (graphics, video-io) and plugin-support.h (obs_log).
 	The test harness (tests/vendored/tests/ndi_stage_ring_122.rs) defines
@@ -42,6 +44,7 @@
 
 #ifndef CB_STAGE_RING_STUBS
 #include <util/platform.h>
+#include <util/threading.h>
 #include <media-io/video-frame.h>
 #endif
 
@@ -62,6 +65,13 @@ static inline void cb_stage_ring_copy(uint8_t *dst, uint32_t dst_linesize, const
 	for (uint32_t i = 0; i < height; i++)
 		memcpy(dst + (size_t)dst_linesize * i, src + (size_t)src_linesize * i, row);
 }
+
+/* obs#163: a sender that has read the frame when `send` returns. It runs on the ring's worker
+   thread with the mapped buffer (BGRA rows of `linesize` bytes); the slot is unmapped after it. */
+struct cb_stage_sink {
+	void (*send)(void *param, const uint8_t *data, uint32_t linesize, uint64_t timestamp) = nullptr;
+	void *param = nullptr;
+};
 
 class cb_stage_ring {
 public:
@@ -108,15 +118,21 @@ public:
 	}
 
 	/* Graphics thread, once per tick before the caller renders. Unmaps a slot the worker
-	   has finished, maps the oldest slot old enough and hands it to the worker (into `out`),
-	   and logs the window line. Returns whether a FREE slot can take this tick's frame;
-	   false = skip this tick (counted). */
-	bool begin(video_t *out)
+	   has finished, maps the oldest slot old enough and hands it to the worker (a copy into
+	   `out`), and logs the window line. Returns whether a FREE slot can take this tick's
+	   frame; false = skip this tick (counted). */
+	bool begin(video_t *out) { return begin_job(out, cb_stage_sink()); }
+
+	/* obs#163: the same, but the worker calls `sink` with the mapped buffer: no copy. */
+	bool begin(const cb_stage_sink &sink) { return begin_job(nullptr, sink); }
+
+private:
+	bool begin_job(video_t *out, const cb_stage_sink &sink)
 	{
 		tick_++;
 		reap();
-		if (slots_ok_ && out && !job_busy())
-			map_oldest(out);
+		if (slots_ok_ && (out || sink.send) && !job_busy())
+			map_oldest(out, sink);
 		log_window();
 		if (!slots_ok_)
 			return false;
@@ -127,6 +143,7 @@ public:
 		return false;
 	}
 
+public:
 	/* Graphics thread, after begin() returned true and the caller rendered `tex`. */
 	void stage(gs_texture_t *tex, uint64_t timestamp)
 	{
@@ -142,8 +159,8 @@ public:
 		}
 	}
 
-	/* Graphics thread. Waits for the worker's current copy, unmaps it, drops every staged
-	   frame. Call it before the video_output the jobs copy into is closed. */
+	/* Graphics thread. Waits for the worker's current copy or send, unmaps it, drops every
+	   staged frame. Call it before the video_output or the sink's sender goes away. */
 	void drain()
 	{
 		{
@@ -175,6 +192,13 @@ public:
 		slots_ok_ = false;
 	}
 
+	/* The worker holds a slot it has not copied or sent yet. */
+	bool worker_busy()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		return job_.pending;
+	}
+
 	slot_state state(int i) const { return slot_[i].state; }
 	uint64_t staged() const { return staged_; }
 	uint64_t sent() const { return sent_.load(); }
@@ -190,14 +214,15 @@ private:
 		uint64_t timestamp = 0;
 	};
 	struct job {
-		bool pending = false; /* handed to the worker, not yet copied */
-		bool done = false;    /* copied; begin() unmaps the slot */
+		bool pending = false; /* handed to the worker, not yet copied or sent */
+		bool done = false;    /* copied or sent; begin() unmaps the slot */
 		int slot = -1;
 		const uint8_t *data = nullptr;
 		uint32_t linesize = 0;
 		uint32_t height = 0;
 		uint64_t timestamp = 0;
 		video_t *out = nullptr;
+		cb_stage_sink sink; /* set = send from the mapped buffer, no copy into `out` */
 	};
 
 	bool job_busy()
@@ -223,7 +248,7 @@ private:
 		}
 	}
 
-	void map_oldest(video_t *out)
+	void map_oldest(video_t *out, const cb_stage_sink &sink)
 	{
 		int oldest = -1;
 		for (int i = 0; i < CB_STAGE_RING_SLOTS; i++) {
@@ -259,6 +284,7 @@ private:
 			job_.height = height_;
 			job_.timestamp = s.timestamp;
 			job_.out = out;
+			job_.sink = sink;
 		}
 		work_cv_.notify_one();
 	}
@@ -285,6 +311,10 @@ private:
 
 	void worker_loop()
 	{
+#ifndef CB_STAGE_RING_STUBS
+		/* else it keeps the graphics thread's name, and a profile counts it there */
+		os_set_thread_name("ndi-readback");
+#endif
 		std::unique_lock<std::mutex> lock(mutex_);
 		for (;;) {
 			work_cv_.wait(lock, [this] { return quit_ || job_.pending; });
@@ -293,7 +323,10 @@ private:
 				lock.unlock();
 				const uint64_t t0 = os_gettime_ns();
 				struct video_frame frame;
-				if (video_output_lock_frame(j.out, &frame, 1, j.timestamp)) {
+				if (j.sink.send) {
+					j.sink.send(j.sink.param, j.data, j.linesize, j.timestamp);
+					sent_++;
+				} else if (video_output_lock_frame(j.out, &frame, 1, j.timestamp)) {
 					cb_stage_ring_copy(frame.data[0], frame.linesize[0], j.data, j.linesize,
 							   j.height);
 					video_output_unlock_frame(j.out);
@@ -326,7 +359,8 @@ private:
 		}
 	}
 
-	/* One line per CB_STAGE_RING_LOG_SECONDS: this window's counts and maxima. */
+	/* One line per CB_STAGE_RING_LOG_SECONDS: this window's counts and maxima. With a sink
+	   copy_us_max is the longest send. */
 	void log_window()
 	{
 		const auto now = std::chrono::steady_clock::now();

@@ -490,3 +490,91 @@ static inline bool sp_rate_allow(struct sp_rate *rl, uint64_t now_ns, uint32_t p
 	rl->in_window++;
 	return true;
 }
+
+/* ---------------------------------------------------------------------------------------------- */
+/* obs#163: which records get their own line, and the summary of the rest. On a loaded box every
+ * graphics iteration is over the bar: at 20 lines/s the log grew by about 19 lines a second and
+ * the cap hid the rare records the probe is for. */
+
+#define SP_KINDS 5       /* SP_KIND_* + 1 */
+#define SP_LOUD_FACTOR 2 /* a stall of this many bars gets its own line */
+
+/* How long the record's thread was held up: the wall, but a graphics iteration's planned sleep is
+ * not a stall, and a late wake is one. */
+static inline uint64_t sp_stall_ns(const struct sp_record *r)
+{
+	const uint64_t wall = sp_delta(r->start_ns, r->end_ns);
+	if (r->kind != SP_KIND_GRAPHICS)
+		return wall;
+	const uint64_t work = sp_delta(r->phase_ns[SP_GR_SLEEP], wall);
+	const uint64_t late = r->phase_ns[SP_GR_WAKE_LATE];
+	return work > late ? work : late;
+}
+
+static inline bool sp_loud(const struct sp_record *r, uint64_t bar_ns)
+{
+	if (r->kind == SP_KIND_GRAPHICS && r->value[0])
+		return true;
+	return sp_stall_ns(r) >= SP_LOUD_FACTOR * bar_ns;
+}
+
+struct sp_window {
+	uint64_t start_ns;
+	uint64_t singles; /* records that got their own line */
+	uint64_t count[SP_KINDS];
+	uint64_t worst_ns[SP_KINDS]; /* over all records of the kind */
+	uint64_t quiet_ns[SP_KINDS]; /* of quiet[], 0 = none */
+	struct sp_record quiet[SP_KINDS]; /* the worst one that got no line of its own */
+};
+
+static inline void sp_window_reset(struct sp_window *w, uint64_t now_ns)
+{
+	memset(w, 0, sizeof(*w));
+	w->start_ns = now_ns;
+}
+
+static inline void sp_window_add(struct sp_window *w, const struct sp_record *r, bool logged)
+{
+	if (r->kind == 0 || r->kind >= SP_KINDS)
+		return;
+	const uint64_t stall = sp_stall_ns(r);
+	w->count[r->kind]++;
+	if (stall > w->worst_ns[r->kind])
+		w->worst_ns[r->kind] = stall;
+	if (logged) {
+		w->singles++;
+	} else if (stall > w->quiet_ns[r->kind]) {
+		w->quiet_ns[r->kind] = stall;
+		w->quiet[r->kind] = *r;
+	}
+}
+
+/* The worst record of `kind` that has no line of its own yet; NULL = none. */
+static inline const struct sp_record *sp_window_worst_quiet(const struct sp_window *w, uint32_t kind)
+{
+	return kind < SP_KINDS && w->quiet_ns[kind] ? &w->quiet[kind] : NULL;
+}
+
+/* The window's summary line; 0 and an empty buffer when no record came. */
+static inline size_t sp_window_format(char *buf, size_t n, const struct sp_window *w, uint64_t now_ns,
+				      uint64_t bar_ns)
+{
+	static const char *const names[SP_KINDS] = {"", "output_video", "async_tick", "graphics loop",
+						    "video output thread"};
+	size_t len = 0;
+	buf[0] = 0;
+	for (uint32_t k = 1; k < SP_KINDS; k++) {
+		if (!w->count[k])
+			continue;
+		if (!len)
+			sp_cat(buf, n, &len, "stall-probe: last %.1f s, over %.1f ms: ",
+			       (double)sp_delta(w->start_ns, now_ns) / 1e9, sp_ms(bar_ns));
+		else
+			sp_cat(buf, n, &len, ", ");
+		sp_cat(buf, n, &len, "%s %llu (worst %.2fms)", names[k], (unsigned long long)w->count[k],
+		       sp_ms(w->worst_ns[k]));
+	}
+	if (len)
+		sp_cat(buf, n, &len, "; %llu logged singly", (unsigned long long)w->singles);
+	return len;
+}

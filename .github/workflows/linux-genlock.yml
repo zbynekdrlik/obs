@@ -434,10 +434,12 @@ jobs:
         # job range of this file never names it.)
         # libvlc-dev + vlc-plugin-base: vlc_audio_through_amem_80 plays a WAV through real libvlc 3
         # (adummy, amem, wav, araw) to prove VLC's audio reaches OBS's callbacks (obs#80).
+        # uthash-dev: the_pool_header_compiles_in_libobs_without_the_stubs compiles obs-internal.h,
+        # whose util/uthash.h includes the system <uthash.h> (obs#171).
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential libjansson-dev libsimde-dev libvlc-dev vlc-plugin-base
+          sudo apt-get install -y --no-install-recommends build-essential libjansson-dev libsimde-dev libvlc-dev vlc-plugin-base uthash-dev
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -1090,6 +1092,22 @@ jobs:
           cmake --build build
           export LD_LIBRARY_PATH="$(dirname "$libobs")"
           xvfb-run -a build/stall-probe-test "$data/"
+
+      # obs#171 (part of #163): an async source's frames live in persistent upload slots, so the
+      # graphics thread uploads them with glTexSubImage2D from the slot instead of copying them. I422,
+      # BGRA and deinterlaced frames must reach the program as pushed, almost all from a slot.
+      - name: Test async frames reach the program from persistent upload slots (obs#171)
+        working-directory: tests/async-slots
+        run: |
+          set -euo pipefail
+          libobs="$(find "$GITHUB_WORKSPACE/obs-sdk" -name 'libobs.so*' -type f -print -quit)"
+          if [ -z "$libobs" ]; then echo "ERROR: no libobs.so in obs-sdk"; exit 1; fi
+          data="$GITHUB_WORKSPACE/obs-sdk/share/obs/libobs"
+          if [ ! -f "$data/default.effect" ]; then echo "ERROR: no libobs effects in $data"; exit 1; fi
+          cmake -B build -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/obs-sdk" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build
+          export LD_LIBRARY_PATH="$(dirname "$libobs")"
+          xvfb-run -a build/async-slots-test "$data/"
 
       # obs#103 (stream-snv 7.12.2026): one dante-input tx_underrun at each stream start and stop. A
       # GPU-encode start/stop holds the graphics lock ~30-35 ms; the graphics thread must not wait for

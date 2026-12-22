@@ -41,6 +41,7 @@
 #include "media-io/audio-io.h"
 
 #include "obs.h"
+#include "obs-async-slots.h" /* obs#171: async frames in persistent upload slots */
 
 #include <obsversion.h>
 #include <caption/caption.h>
@@ -936,6 +937,7 @@ extern void obs_canvas_rename_source(obs_source_t *source, const char *name);
 
 struct async_frame {
 	struct obs_source_frame *frame;
+	struct async_slot *slot; /* obs#171: the frame is this slot's (never bfree'd), or NULL */
 	long unused_count;
 	bool used;
 };
@@ -1336,6 +1338,7 @@ struct obs_source {
 	DARRAY(struct async_frame) async_cache;
 	DARRAY(struct obs_source_frame *) async_frames;
 	pthread_mutex_t async_mutex;
+	struct async_slot_pool async_slots; /* obs#171: the cache's upload slots (obs-async-slots.h) */
 	uint32_t async_width;
 	uint32_t async_height;
 	uint32_t async_cache_width;

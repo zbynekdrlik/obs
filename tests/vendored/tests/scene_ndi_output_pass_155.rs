@@ -306,7 +306,7 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
     let aux = body(&filter, "static void ndi_filter_aux_render_held(");
     for needle in [
         "obs_aux_render_should_skip(f->render_divisor, f->render_frame_counter, f->render_ewma_ns,",
-        "f->ring->begin(f->video_output)",
+        "f->ring->begin(ndi_filter_sink(f))",
         "f->ring->stage(",
         "gs_texrender_begin(f->texrender",
         // An async input below the filter gets this tick's frame with no display drawing it.
@@ -332,7 +332,7 @@ fn the_ndi_filter_sends_from_the_aux_pass_not_from_a_display() {
             "obs#155: the pass reads `{raw}`: another thread may free what it points to"
         );
     }
-    let begin = aux.find("f->ring->begin(f->video_output)").unwrap();
+    let begin = aux.find("f->ring->begin(ndi_filter_sink(f))").unwrap();
     let prepare = aux.find("obs_source_prepare_async_video(parent);").unwrap();
     let draw = aux.find("gs_texrender_begin(f->texrender").unwrap();
     assert!(

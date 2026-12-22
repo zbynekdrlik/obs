@@ -135,6 +135,13 @@ bool load_graphics_imports(struct gs_exports *exports, void *module, const char 
 	GRAPHICS_IMPORT_OPTIONAL(gs_texture_is_rect);
 	GRAPHICS_IMPORT(gs_texture_get_obj);
 
+	/* obs#171: the GL backend has them; D3D11 has only the two that say no; Metal none */
+	GRAPHICS_IMPORT_OPTIONAL(device_upload_buffer_create);
+	GRAPHICS_IMPORT_OPTIONAL(device_upload_buffer_destroy);
+	GRAPHICS_IMPORT_OPTIONAL(device_upload_buffer_get_ptr);
+	GRAPHICS_IMPORT_OPTIONAL(device_upload_buffer_gpu_done);
+	GRAPHICS_IMPORT_OPTIONAL(device_texture_set_image_from_buffer);
+
 	GRAPHICS_IMPORT(gs_cubetexture_destroy);
 	GRAPHICS_IMPORT(gs_cubetexture_get_size);
 	GRAPHICS_IMPORT(gs_cubetexture_get_color_format);

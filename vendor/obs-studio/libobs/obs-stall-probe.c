@@ -5,8 +5,11 @@
  * 1. drains the ring (every record drained was pushed before step 2, so its end is before the
  *    sample taken there);
  * 2. samples /proc/pressure/{memory,cpu,io} and /proc/vmstat into the history;
- * 3. logs each drained record with the box deltas over its window, at most SP_LINES_PER_SEC
- *    lines a second (the rest counted, never logged).
+ * 3. logs each loud record (sp_loud: a lagged tick, or a stall of twice the bar) with the box
+ *    deltas over its window, at most SP_LINES_PER_SEC lines a second (the rest counted, never
+ *    logged).
+ * Every 5 s it logs how many records of each kind came, and the worst one of
+ * each kind that got no line of its own (obs#163).
  * Every 60 s it logs the drop / rate-limit counts when either grew. It is the only thread that
  * reads /proc, formats or writes the log for the probe.
  */
@@ -28,6 +31,7 @@
 #define SP_LINES_PER_SEC 20
 #define SP_DEFAULT_SLOW_MS 20
 #define SP_SUMMARY_NS (60ULL * 1000000000ULL)
+#define SP_WINDOW_NS (5ULL * 1000000000ULL)
 #define SP_COST_CALLS 2000
 
 _Atomic uint64_t obs_stall_probe_slow_ns = UINT64_MAX;
@@ -136,12 +140,8 @@ static void sp_clock_str(uint64_t mono_ns, char *out, size_t n)
 	snprintf(out, n, "%02d:%02d:%02d.%03d", tm.tm_hour, tm.tm_min, tm.tm_sec, ms);
 }
 
-static void sp_log_record(const struct sp_record *r, struct sp_rate *rate)
+static void sp_log_line(const struct sp_record *r)
 {
-	if (!sp_rate_allow(rate, os_gettime_ns(), SP_LINES_PER_SEC)) {
-		sp_rate_limited++;
-		return;
-	}
 	char clock[32];
 	sp_clock_str(r->start_ns, clock, sizeof(clock));
 	char fn[256] = "";
@@ -160,6 +160,32 @@ static void sp_log_record(const struct sp_record *r, struct sp_rate *rate)
 	char line[1024];
 	sp_format(line, sizeof(line), r, clock, fn, a, b);
 	blog(LOG_INFO, "%s", line);
+}
+
+/* A loud record's own line, at most SP_LINES_PER_SEC. false = over the cap, no line. */
+static bool sp_log_record(const struct sp_record *r, struct sp_rate *rate)
+{
+	if (!sp_rate_allow(rate, os_gettime_ns(), SP_LINES_PER_SEC)) {
+		sp_rate_limited++;
+		return false;
+	}
+	sp_log_line(r);
+	return true;
+}
+
+/* obs#163: the window's counts, then the worst record of each kind that got no line of its own.
+ * The box history holds more than a window, so that record's box deltas are still there. */
+static void sp_log_window(const struct sp_window *w, uint64_t now, uint64_t slow_ns)
+{
+	char line[512];
+	if (!sp_window_format(line, sizeof(line), w, now, slow_ns))
+		return;
+	blog(LOG_INFO, "%s", line);
+	for (uint32_t kind = 1; kind < SP_KINDS; kind++) {
+		const struct sp_record *worst = sp_window_worst_quiet(w, kind);
+		if (worst)
+			sp_log_line(worst);
+	}
 }
 
 static int cmp_u64(const void *x, const void *y)
@@ -208,6 +234,8 @@ static void *sp_thread_main(void *arg)
 	uint64_t last_summary = os_gettime_ns();
 	uint64_t summary_dropped = 0, summary_limited = 0;
 	static struct sp_record batch[SP_RING_CAP];
+	static struct sp_window window;
+	sp_window_reset(&window, last_summary);
 
 	for (;;) {
 		const bool stop = os_event_timedwait(sp_stop_event, SP_PERIOD_MS) == 0;
@@ -217,10 +245,17 @@ static void *sp_thread_main(void *arg)
 			got++;
 		sp_take_sample(&s);
 		sp_history_add(&sp_hist, &s);
-		for (size_t i = 0; i < got; i++)
-			sp_log_record(&batch[i], &rate);
+		for (size_t i = 0; i < got; i++) {
+			const bool loud = sp_loud(&batch[i], slow_ns);
+			const bool logged = loud && sp_log_record(&batch[i], &rate);
+			sp_window_add(&window, &batch[i], logged);
+		}
 
 		const uint64_t now = os_gettime_ns();
+		if (now - window.start_ns >= SP_WINDOW_NS || stop) {
+			sp_log_window(&window, now, slow_ns);
+			sp_window_reset(&window, now);
+		}
 		if (now - last_summary >= SP_SUMMARY_NS || stop) {
 			uint64_t pushed, dropped;
 			obs_stall_probe_counts(&pushed, &dropped);

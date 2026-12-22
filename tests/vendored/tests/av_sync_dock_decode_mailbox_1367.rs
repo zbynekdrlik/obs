@@ -380,3 +380,31 @@ fn diag_line_reports_dropped_decodes() {
         "issue 1367: decode_dropped must be the mailbox's own dropped-frame counter"
     );
 }
+
+/// obs#163: with no QR in the picture both passes run on every frame. The second one binarizes the
+/// band the first one downscaled; it does not downscale the full-size band again (the largest part
+/// of the decode worker's CPU on strih-snv, 22.12.2026).
+#[test]
+fn the_otsu_pass_reuses_the_downscaled_band_163() {
+    let src = code();
+    let decoder = unique_body_of(
+        &src,
+        "static bool st_raw_video_camera_box_decode(struct sync_test_output *st, \
+         const uint8_t *src, uint64_t timestamp)",
+    );
+    assert_eq!(decoder.matches("cb_box_downscale_luma(").count(), 1);
+    let first = decoder
+        .find("if (pass == 0) { camerabox::cb_box_downscale_luma(")
+        .expect("obs#163: only the first pass downscales");
+    let keep = decoder
+        .find("st->cb_small.assign(qbuf, qbuf + small);")
+        .expect("obs#163: the first pass keeps its downscaled band");
+    let reuse = decoder
+        .find("memcpy(qbuf, st->cb_small.data(), small);")
+        .expect("obs#163: the second pass takes it back");
+    let otsu = decoder
+        .find("camerabox::cb_binarize_otsu(qbuf, small);")
+        .expect("obs#163: and binarizes it");
+    let end = decoder.find("quirc_end(st->cb_qr);").expect("quirc_end");
+    assert!(first < keep && keep < reuse && reuse < otsu && otsu < end);
+}
