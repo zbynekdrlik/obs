@@ -11,8 +11,8 @@
 //! 22.667 ms on a 96 kHz device) by moving its ratio a few ppm. OBS's mix reaches the wire that
 //! buffer plus dlink's TX path later; the device logs every term at its start.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use dlink::bridge::{AppBuffer, Fifo, Player, Stats, TxPull, chunk_ns, fifo_for};
@@ -95,18 +95,21 @@ impl Cadence {
     }
 }
 
-/// obs#177: the level of the track OBS hands over, one window at a time. One writer (`note`, OBS's
-/// audio thread: no lock, no allocation), one taker (the status thread). `samples` is written last
-/// and read first, so a chunk that lands during a take is at worst split over the two windows,
-/// never counted without its sound.
+/// obs#177: the level of the track OBS hands over, one window at a time. The three figures move
+/// together under one lock, so a window never counts samples without their sound (a false silence).
+/// OBS's audio thread only tries the lock: a chunk that meets the status thread's read (a few ns,
+/// once a line) is left out of the level, never waited for.
 #[derive(Debug, Default)]
-struct Level {
-    /// The largest |sample|, an f32's bits (their order is the values' for finite ones >= 0).
-    peak_bits: AtomicU32,
-    /// The sum of the samples' squares, an f64's bits.
-    sum_bits: AtomicU64,
+struct Level(Mutex<Window>);
+
+#[derive(Debug, Default, Clone, Copy)]
+struct Window {
+    /// The largest |sample|.
+    peak: f32,
+    /// The sum of the samples' squares.
+    sum: f64,
     /// Both channels' samples.
-    samples: AtomicU64,
+    samples: u64,
 }
 
 impl Level {
@@ -119,39 +122,22 @@ impl Level {
             peak = peak.max(a);
             sum += f64::from(a) * f64::from(a);
         }
-        self.peak_bits.fetch_max(peak.to_bits(), Ordering::Relaxed);
-        // Only a take races this add; then it runs once more on the taken window's 0.
-        let mut old = self.sum_bits.load(Ordering::Relaxed);
-        while let Err(now) = self.sum_bits.compare_exchange_weak(
-            old,
-            (f64::from_bits(old) + sum).to_bits(),
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        ) {
-            old = now;
+        if let Ok(mut w) = self.0.try_lock() {
+            w.peak = w.peak.max(peak);
+            w.sum += sum;
+            w.samples += (left.len() + right.len()) as u64;
         }
-        self.samples
-            .fetch_add((left.len() + right.len()) as u64, Ordering::Release);
     }
 
     /// The window's level, `None` without a sample; `take` starts the next window.
     fn read(&self, take: bool) -> Option<MixLevel> {
-        let (samples, sum, peak) = if take {
-            (
-                self.samples.swap(0, Ordering::Acquire),
-                self.sum_bits.swap(0, Ordering::Relaxed),
-                self.peak_bits.swap(0, Ordering::Relaxed),
-            )
-        } else {
-            (
-                self.samples.load(Ordering::Acquire),
-                self.sum_bits.load(Ordering::Relaxed),
-                self.peak_bits.load(Ordering::Relaxed),
-            )
+        let w = {
+            let mut w = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if take { std::mem::take(&mut *w) } else { *w }
         };
-        (samples > 0).then(|| MixLevel {
-            peak_tenths: dbfs_tenths(f64::from(f32::from_bits(peak))),
-            rms_tenths: dbfs_tenths((f64::from_bits(sum) / samples as f64).sqrt()),
+        (w.samples > 0).then(|| MixLevel {
+            peak_tenths: dbfs_tenths(f64::from(w.peak)),
+            rms_tenths: dbfs_tenths((w.sum / w.samples as f64).sqrt()),
         })
     }
 }
