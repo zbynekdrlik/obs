@@ -32,6 +32,8 @@ A window whose checks failed is VOID only when ALL of these hold:
    rules); `tone_gaps` rose by at most the breaks the peer logged, and each break starts beside a
    re-bootstrap (ours or the peer's, -50..+250 ms) or, a 2-sample `misplaced` one, the peer's own
    pump skip. A late wake within the margin is no evidence for a break.
+The window starts at the module test's baseline (obs#180), not where OBS was started: a window
+after a void one begins with the silence of OBS's own restart, which the counters do not hold.
 Any doubt is "the rise stands" (exit 1). The window's evidence is kept either way.
 
 Usage: soak_void.py --obs-log soak-N.log --peer-log peer.log --peer-status peer-status.log
@@ -75,6 +77,8 @@ SUMMARY = re.compile(r"^soak: (\d+) failure\(s\)")
 EXPLAINED = ("underruns", "own_skips", "tone_gaps")
 RISE = re.compile(r"^FAIL: soak: (?:the peer's )?([a-z_]+)=? did not rise \((\d+) then (\d+)")
 FAIL = re.compile(r"^FAIL: ")
+# The module test prints it right after it read its counters' baseline.
+BASELINE = re.compile(r"^soak: \d+ s from here \(skew ")
 PEER_STATUS = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\.(\d+) (\{.*\})\s*$")
 
 
@@ -101,6 +105,18 @@ def failures(obs_lines):
         else:
             other.append(line.strip())
     return risen, other
+
+
+def baseline_ms(obs_lines, from_ms):
+    """Where the module test took its counters' baseline: the time of the last stamped line before
+    its `soak: N s from here`, never before `from_ms`; `from_ms` when the log does not say."""
+    at = None
+    for line in obs_lines:
+        if BASELINE.match(line):
+            return from_ms if at is None else max(from_ms, at)
+        stamp = sv.line_ms(line)
+        at = at if stamp is None else stamp
+    return from_ms
 
 
 def witnessed(start_ms, end_ms, seen):
@@ -302,6 +318,7 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
         return False, "a failure that is not a counter rise: " + " | ".join(other[:3])
     if not risen:
         return False, "nothing rose: not a failed window"
+    from_ms = baseline_ms(obs_lines, from_ms)
     day = day_of(from_ms)
     seen = stall_intervals(stall_lines, day, from_ms)
     ours = our_watch(obs_lines, from_ms, to_ms)
