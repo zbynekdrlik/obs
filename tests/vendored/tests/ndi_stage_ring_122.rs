@@ -348,7 +348,7 @@ fn the_preview_output_and_the_ndi_filter_use_the_ring() {
         ),
         (
             "vendor/distroav/src/ndi-filter.cpp",
-            "if (!f->ring->begin(f->video_output))",
+            "if (!f->ring->begin(ndi_filter_sink(f)))",
             "gs_texrender_begin(f->texrender",
         ),
     ] {
@@ -395,17 +395,19 @@ fn the_preview_output_and_the_ndi_filter_use_the_ring() {
             "obs#122: {file} must ask the ring for a free slot before it renders (a skipped tick skips the render too)"
         );
     }
+    // obs#163: the filter's worker sends from the mapped buffer, so the ring is drained before
+    // the size its send reads changes, and destroyed before the sender it calls.
     let filter = repo("vendor/distroav/src/ndi-filter.cpp");
-    for (func, ring_call, what) in [
+    for (func, ring_call, after) in [
         (
             "void ndi_filter_destroy(void *data)",
             "f->ring->destroy();",
-            "destroy the ring",
+            "ndi_sender_destroy(f);",
         ),
         (
             "static void ndi_filter_aux_render_held(",
             "f->ring->resize(",
-            "resize (drain) the ring",
+            "f->known_width = width;",
         ),
     ] {
         let body = &filter[filter
@@ -415,12 +417,12 @@ fn the_preview_output_and_the_ndi_filter_use_the_ring() {
         let ring_at = body
             .find(ring_call)
             .unwrap_or_else(|| panic!("obs#122: `{func}` never calls `{ring_call}`"));
-        let close = body
-            .find("video_output_close(f->video_output)")
-            .unwrap_or_else(|| panic!("obs#122: `{func}` never closes f->video_output"));
+        let after_at = body
+            .find(after)
+            .unwrap_or_else(|| panic!("obs#122: `{func}` has no `{after}`"));
         assert!(
-            ring_at < close,
-            "obs#122: `{func}` must {what} before it closes f->video_output (the worker copies into it)"
+            ring_at < after_at,
+            "obs#122: `{func}` must call `{ring_call}` before `{after}` (the worker sends with it)"
         );
     }
     let preview = repo("vendor/distroav/src/preview-output.cpp");
