@@ -164,9 +164,9 @@ class Void(unittest.TestCase):
         )
 
     def test_a_tone_break_beside_a_late_wake_within_the_margin_stands(self):
-        # 16:08:42.499: our pump woke 1625 us late and lost nothing; a 50 ms silence starting
+        # 16:09:00.581: our pump woke 2906 us late and lost nothing; a 50 ms silence starting
         # 151 ms after it is no runner evidence
-        peer = self.main["peer"] + [self.brk("2026-11-29T16:08:42.700000", 50.0)]
+        peer = self.main["peer"] + [self.brk("2026-11-29T16:09:00.782000", 50.0)]
         void, why = judge(self.main, "main", peer=peer, soak=rise(with_fails(self.main["soak"], ["FAIL: soak: the peer's tone_gaps did not rise (0 then 1)"]), "tone_gaps", 0, 1))
         self.assertFalse(void)
         self.assertIn("no re-bootstrap or peer skip beside it", why)
