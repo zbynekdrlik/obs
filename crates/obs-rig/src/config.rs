@@ -41,7 +41,7 @@ pub struct Input {
 pub struct Settings {
     pub version: i64,
     pub inputs: BTreeMap<String, Input>,
-    /// `None` = this box names no program audio input.
+    /// `None` = the scenes seed names no program audio input, or OBS has none of that name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub program_audio_offset_ms: Option<i64>,
 }
@@ -111,7 +111,12 @@ impl Input {
     /// What the input runs on: OBS's settings, bounded as the input itself bounds them
     /// (`cb_jxs_port` and its neighbours in jxs-source-decide.h).
     fn from_obs(settings: &Map<String, Value>) -> Input {
-        let number = |key: &str| settings.get(key).and_then(Value::as_i64).unwrap_or(0);
+        // as obs_data_get_int: a float loses its fraction, anything but a number is 0
+        let number = |key: &str| {
+            let v = settings.get(key);
+            v.and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+                .unwrap_or(0)
+        };
         let or = |v: i64, (min, max): (i64, i64), other| {
             if (min..=max).contains(&v) {
                 v
@@ -158,18 +163,9 @@ impl Settings {
         )?;
         int(&o["version"], "version", (CONFIG_VERSION, CONFIG_VERSION))?;
         let mut inputs = BTreeMap::new();
-        let mut ports: BTreeMap<i64, &str> = BTreeMap::new();
         for (name, v) in object(&o["inputs"], "inputs")? {
             let at = named("inputs", name);
-            let input = Input::parse(v, &at)?;
-            // The second input could not listen, and the launch seeding refuses such a seed whole.
-            if let Some(other) = ports.insert(input.port, name) {
-                return Err(format!(
-                    "{at}.port {} is the port of {other} already: one port, one input",
-                    input.port
-                ));
-            }
-            inputs.insert(name.clone(), input);
+            inputs.insert(name.clone(), Input::parse(v, &at)?);
         }
         Ok(Settings {
             version: CONFIG_VERSION,
@@ -209,10 +205,28 @@ impl Settings {
         match (self.program_audio_offset_ms, want.program_audio_offset_ms) {
             (Some(_), None) => Err(format!("{OFFSET_KEY} is missing")),
             (None, Some(_)) => Err(format!(
-                "{OFFSET_KEY} is not a setting here: this box names no program audio input"
+                "{OFFSET_KEY} is not a setting here: OBS has no program audio input"
             )),
             _ => Ok(()),
         }
+    }
+
+    /// One port, one input: a second one could not listen. Only a port this change sets counts; an
+    /// operator's Kamera pick puts two inputs on one, and that must not block every other setting.
+    fn ports_free(&self, want: &Settings) -> Result<(), String> {
+        for (name, input) in &want.inputs {
+            let port = input.port;
+            if self.inputs.get(name).is_some_and(|i| i.port == port) {
+                continue;
+            }
+            let mut others = want.inputs.iter().filter(|(n, _)| *n != name);
+            if let Some((other, _)) = others.find(|(_, i)| i.port == port) {
+                return Err(format!(
+                    "inputs.{name}.port {port} is the port of {other} already: one port, one input"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -348,21 +362,18 @@ impl Live {
 
     /// What OBS runs on now.
     pub async fn read(&mut self) -> Result<Settings, String> {
-        let kind = json!({"inputKind": JXS_KIND});
-        let list = self.session.request("GetInputList", kind.clone()).await?;
+        let list = self.session.request("GetInputList", json!({})).await?;
         let list = list["inputs"]
             .as_array()
             .ok_or("GetInputList: no list of inputs")?;
+        let name = |entry: &Value| entry["inputName"].as_str().unwrap_or("").to_string();
         let defaults = self
             .session
-            .request("GetInputDefaultSettings", kind)
+            .request("GetInputDefaultSettings", json!({"inputKind": JXS_KIND}))
             .await?;
         let defaults = object(&defaults["defaultInputSettings"], "defaultInputSettings")?;
         let mut inputs = BTreeMap::new();
-        for entry in list {
-            let name = entry["inputName"]
-                .as_str()
-                .ok_or("GetInputList: an input without a name")?;
+        for name in list.iter().filter(|i| i["inputKind"] == JXS_KIND).map(name) {
             let got = self
                 .session
                 .request("GetInputSettings", json!({"inputName": name}))
@@ -370,9 +381,14 @@ impl Live {
             // OBS gives only what was set: the rest runs on the defaults
             let mut settings = defaults.clone();
             settings.extend(object(&got["inputSettings"], "inputSettings")?.clone());
-            inputs.insert(name.to_string(), Input::from_obs(&settings));
+            inputs.insert(name, Input::from_obs(&settings));
         }
-        let program_audio_offset_ms = match &self.audio {
+        // Renamed or not made yet: the cameras stay readable and settable without it.
+        let audio = self
+            .audio
+            .as_ref()
+            .filter(|a| list.iter().any(|i| &name(i) == *a));
+        let program_audio_offset_ms = match audio {
             None => None,
             Some(name) => {
                 let got = self
@@ -490,7 +506,10 @@ pub async fn apply(
             "the config changed since it was read (If-Match {tag}, now {now})"
         )));
     }
-    before.same_shape(want).map_err(Refusal::Refused)?;
+    before
+        .same_shape(want)
+        .and_then(|()| before.ports_free(want))
+        .map_err(Refusal::Refused)?;
     let old_file = match std::fs::read(file) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -555,31 +574,61 @@ pub fn saved(file: &Path) -> Result<Option<Settings>, String> {
 /// A launch seed of camera-box with the saved values laid over what it declares: the inputs of its
 /// JPEG XS manifest by name (`inputs[].settings`), or the program audio offset of its scenes seed.
 /// Nothing is added that the seed does not declare: OBS's scene collection keeps those.
-pub fn seeded(seed: &Value, saved: &Settings) -> Result<Value, String> {
+///
+/// camera-box's seeder refuses a manifest whole when two inputs share a port, so inputs that would
+/// share one go back to the seed's camera; the second value says which. That also suits an
+/// operator's Kamera pick, the usual cause: OBS still holds it, and the seeder keeps a pick itself.
+pub fn seeded(seed: &Value, saved: &Settings) -> (Value, Vec<String>) {
     let mut out = seed.clone();
-    let mut ports = BTreeMap::new();
-    let declared = out.get_mut("inputs").and_then(Value::as_array_mut);
-    for entry in declared.into_iter().flatten() {
-        let name = entry.get("name").and_then(Value::as_str);
-        let name = name.unwrap_or("").to_string();
-        let Some(settings) = entry.get_mut("settings").and_then(Value::as_object_mut) else {
-            continue;
-        };
-        if let Some(input) = saved.inputs.get(&name) {
-            for (k, v) in input.obs_settings() {
-                settings.insert(k.into(), v);
-            }
+    let mut notes = Vec::new();
+    if let Some(entries) = out.get_mut("inputs").and_then(Value::as_array_mut) {
+        let declared = entries.clone();
+        for entry in entries.iter_mut() {
+            overlay(entry, saved, |_| true);
         }
-        if let Some(port) = settings.get("jxs_port").and_then(Value::as_i64) {
-            if let Some(other) = ports.insert(port, name.clone()) {
-                return Err(format!(
-                    "{name} and {other} would both listen on port {port}"
+        // Going back can take a port another input was given: again until nothing is shared, at
+        // most once per input.
+        let mut back = vec![false; entries.len()];
+        while let Some(i) = (0..entries.len()).find(|&i| {
+            let port = port_of(&entries[i]);
+            !back[i]
+                && port.is_some()
+                && (0..entries.len()).any(|j| j != i && port_of(&entries[j]) == port)
+        }) {
+            back[i] = true;
+            let port = port_of(&entries[i]);
+            entries[i] = declared[i].clone();
+            overlay(&mut entries[i], saved, |key| {
+                matches!(key, "genlock_latency_ms_src" | "jxs_max_bpp")
+            });
+            if port_of(&entries[i]) != port {
+                notes.push(format!(
+                    "{} goes back to the seed's camera: port {} is another input's too",
+                    declared[i]["name"],
+                    port.unwrap_or(0)
                 ));
             }
         }
     }
-    if let (true, Some(ms)) = (seed[AUDIO_INPUT].is_string(), saved.program_audio_offset_ms) {
-        out[AUDIO_SYNC] = json!(ms);
+    if let (Some(offset), Some(ms)) = (out.get_mut(AUDIO_SYNC), saved.program_audio_offset_ms) {
+        *offset = json!(ms);
     }
-    Ok(out)
+    (out, notes)
+}
+
+fn port_of(entry: &Value) -> Option<i64> {
+    entry.get("settings")?.get("jxs_port")?.as_i64()
+}
+
+/// Lay the saved values of this seed entry's input over its settings, the keys `take` names.
+fn overlay(entry: &mut Value, saved: &Settings, take: impl Fn(&str) -> bool) {
+    let name = entry.get("name").and_then(Value::as_str);
+    let Some(input) = name.and_then(|n| saved.inputs.get(n)) else {
+        return;
+    };
+    if let Some(settings) = entry.get_mut("settings").and_then(Value::as_object_mut) {
+        for (k, v) in input.obs_settings().into_iter().filter(|(k, _)| take(k)) {
+            settings.insert(k.into(), v);
+        }
+    }
 }

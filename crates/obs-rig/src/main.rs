@@ -73,20 +73,19 @@ enum Cmd {
     },
 }
 
-/// The seed for the launch. A saved config that is broken or does not fit leaves the seed as it is,
-/// with the reason to say: OBS must come up on something.
-fn seeded(config_file: &Path, seed: &Path) -> Result<(String, Option<String>), String> {
+/// The seed for the launch, and what to say about it. A broken saved config leaves the seed as it
+/// is: OBS must come up on something.
+fn seeded(config_file: &Path, seed: &Path) -> Result<(String, Vec<String>), String> {
     let read = |e: String| format!("seed {}: {e}", seed.display());
     let text = std::fs::read_to_string(seed).map_err(|e| read(e.to_string()))?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| read(e.to_string()))?;
-    let over = match config::saved(config_file) {
-        Ok(None) => return Ok((text, None)),
-        Ok(Some(saved)) => config::seeded(&v, &saved),
-        Err(e) => Err(e),
-    };
-    Ok(match over {
-        Ok(v) => (format!("{v}\n"), None),
-        Err(e) => (text, Some(format!("{e}; the seed is left as it is"))),
+    Ok(match config::saved(config_file) {
+        Ok(None) => (text, vec![]),
+        Ok(Some(saved)) => {
+            let (v, notes) = config::seeded(&v, &saved);
+            (format!("{v}\n"), notes)
+        }
+        Err(e) => (text, vec![format!("{e}; the seed is left as it is")]),
     })
 }
 
@@ -101,8 +100,8 @@ fn main() {
             std::process::exit(code);
         }
         Cmd::Seeded { config_file, seed } => match seeded(&config_file, &seed) {
-            Ok((text, warn)) => {
-                if let Some(w) = warn {
+            Ok((text, notes)) => {
+                for w in notes {
                     eprintln!("obs-rig seeded: {w}");
                 }
                 print!("{text}");
@@ -226,7 +225,8 @@ fn main() {
                         }
                     }
                 });
-                let app = obs_rig::router(svc).into_make_service_with_connect_info::<SocketAddr>();
+                let app = obs_rig::router(svc.clone())
+                    .into_make_service_with_connect_info::<SocketAddr>();
                 if let Err(e) = axum::serve(listener, app)
                     .with_graceful_shutdown(async {
                         // systemd stops the unit with SIGTERM; a change in flight finishes first.
@@ -242,6 +242,12 @@ fn main() {
                     .await
                 {
                     tracing::error!(error = %e, "server stopped");
+                    std::process::exit(1);
+                }
+                // The server waits for its connections only: a change whose client is gone still
+                // runs, and must not leave OBS half changed.
+                if !svc.settled(obs_rig::SETTLE_LIMIT).await {
+                    tracing::error!("stopped while a change still ran");
                     std::process::exit(1);
                 }
             });

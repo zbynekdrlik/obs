@@ -64,7 +64,17 @@ impl Service {
             change: Mutex::new(()),
         })
     }
+
+    /// Wait for the change in flight, if any; `false` = it still ran at `limit`.
+    pub async fn settled(&self, limit: std::time::Duration) -> bool {
+        tokio::time::timeout(limit, self.change.lock())
+            .await
+            .is_ok()
+    }
 }
+
+/// How long a stop waits for a change in flight. systemd kills a unit 90 s after its SIGTERM.
+pub const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Health from the state asked and the unit's activity (contract section 3: an off service that
 /// is fine is `ok`).
