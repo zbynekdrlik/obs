@@ -106,11 +106,10 @@ fn the_kept_offset_is_the_one_the_dock_gets() {
         "obs#184: the kept offset must be the one signalled to the dock"
     );
     assert_eq!(src.matches("st->cb_published_offset = est;").count(), 1);
-    // A switch of the program feed drops it with the cluster.
+    // A new lock source (the program switched feed) drops it, before the switch skips the marker.
     assert!(
         src.contains(
-            "if (switched) { st->cb_offset_cluster = camerabox::RollingOffsetCluster::dock(); \
-             st->cb_published_offset = camerabox::CbAvOffset(); continue; }"
+            "st->cb_last_seen_pin_ms = -1; st->cb_published_offset = camerabox::CbAvOffset();"
         ),
         "obs#184: an offset of the previous program feed must not be named for the new one"
     );
