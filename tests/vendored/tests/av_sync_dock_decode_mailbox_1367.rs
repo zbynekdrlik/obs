@@ -386,8 +386,9 @@ fn diag_line_reports_dropped_decodes() {
 /// of the decode worker's CPU on strih-snv, 22.12.2026).
 #[test]
 fn the_otsu_pass_reuses_the_downscaled_band_163() {
+    let src = code();
     let decoder = unique_body_of(
-        &code(),
+        &src,
         "static bool st_raw_video_camera_box_decode(struct sync_test_output *st, \
          const uint8_t *src, uint64_t timestamp)",
     );

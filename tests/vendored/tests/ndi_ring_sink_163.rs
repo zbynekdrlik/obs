@@ -32,6 +32,21 @@ fn stubs() -> String {
 }
 
 const MAIN: &str = r#"
+/* count the mapped surfaces: the worker reads the count, never the ring's slots */
+static std::atomic<int> mapped_now{0};
+static bool counted_map(gs_stagesurf_t *s, uint8_t **data, uint32_t *linesize)
+{
+	if (!gs_stagesurface_map(s, data, linesize)) return false;
+	mapped_now++;
+	return true;
+}
+static void counted_unmap(gs_stagesurf_t *s)
+{
+	mapped_now--;
+	gs_stagesurface_unmap(s);
+}
+#define gs_stagesurface_map counted_map
+#define gs_stagesurface_unmap counted_unmap
 #include "stage-ring.hpp"
 
 struct seen { const uint8_t *data; uint32_t linesize; uint64_t ts; uint8_t value; };
@@ -39,7 +54,6 @@ static std::vector<seen> got;
 static std::atomic<int> got_n{0};
 static std::atomic<bool> hold_send{false};
 static std::atomic<int> in_send{0};
-static cb_stage_ring *the_ring = nullptr;
 static int param_seen = 0;
 
 static void sink_send(void *param, const uint8_t *data, uint32_t linesize, uint64_t ts)
@@ -49,10 +63,7 @@ static void sink_send(void *param, const uint8_t *data, uint32_t linesize, uint6
 	in_send++;
 	while (hold_send.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	/* the buffer stays mapped for the whole send */
-	int mapped = 0;
-	for (int i = 0; i < CB_STAGE_RING_SLOTS; i++)
-		mapped += the_ring->state(i) == cb_stage_ring::SLOT_MAPPED;
-	if (mapped != 1) FAIL("%d mapped slots during the send", mapped);
+	if (mapped_now.load() != 1) FAIL("%d mapped slots during the send", mapped_now.load());
 	for (uint32_t y = 0; y < 4; y++)
 		for (uint32_t x = 0; x < 32; x++)
 			if (data[y * linesize + x] != data[0]) { FAIL("mixed pixels"); return; }
@@ -60,9 +71,10 @@ static void sink_send(void *param, const uint8_t *data, uint32_t linesize, uint6
 	in_send--;
 	got_n++;
 }
-static void wait_got(int n)
+/* until the worker handed the slot back, not only until the send ran */
+static void wait_got(cb_stage_ring &ring, int n)
 {
-	for (int i = 0; i < 2000 && got_n.load() < n; i++)
+	for (int i = 0; i < 2000 && (got_n.load() < n || ring.worker_busy()); i++)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
@@ -76,7 +88,6 @@ int main()
 	sink.param = &param;
 
 	cb_stage_ring ring;
-	the_ring = &ring;
 	ring.set_name("Grading");
 	if (!ring.resize(8, 4, GS_BGRA)) return 20;
 	gs_texture tex{0};
@@ -85,9 +96,9 @@ int main()
 		if (!ring.begin(sink)) return 22;
 		tex.value = (uint8_t)t;
 		ring.stage(&tex, (uint64_t)t * 100);
-		wait_got(t - 2);
+		wait_got(ring, t - 2);
 	}
-	wait_got(8);
+	wait_got(ring, 8);
 	/* every frame once, in order, with its own stamp, and straight from the mapped surface: the
 	   surface's padded stride, no copy into a video_output frame */
 	if (got.size() != 8) { fprintf(stderr, "got %zu\n", got.size()); return 23; }
@@ -132,13 +143,14 @@ int main()
 	/* no sink: nothing is mapped or sent */
 	cb_stage_ring idle;
 	if (!idle.resize(8, 4, GS_BGRA)) return 34;
-	const int before = got_n.load();
+	const int before = got_n.load(), copied = sent_count.load();
 	for (int t = 20; t < 23; t++) {
 		g_tick = (uint64_t)t;
 		if (idle.begin(cb_stage_sink())) idle.stage(&tex, 1);
+		if (mapped_now.load() != 0) return 35;
 	}
 	idle.destroy();
-	if (got_n.load() != before) return 35;
+	if (got_n.load() != before || sent_count.load() != copied) return 36;
 	if (errors.load()) return 40;
 	return 0;
 }

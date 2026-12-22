@@ -3,7 +3,8 @@
 //!
 //! Now a record gets its own line only when it is loud: a lagged graphics tick, or a stall of at
 //! least twice the bar. The rest is one summary per 5 s: the count of each kind, then the worst
-//! quiet record of each kind in the old line format.
+//! record of each kind that got no line of its own, in the old line format. A loud record the
+//! 20 lines/s cap dropped is one of those.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,8 +143,8 @@ fn the_helper_thread_summarises_every_five_seconds_163() {
     let flat = main.split_whitespace().collect::<Vec<_>>().join(" ");
     for needle in [
         "const bool loud = sp_loud(&batch[i], slow_ns);",
-        "sp_window_add(&window, &batch[i], loud);",
-        "if (loud) sp_log_record(&batch[i], &rate);",
+        "const bool logged = loud && sp_log_record(&batch[i], &rate);",
+        "sp_window_add(&window, &batch[i], logged);",
         "if (now - window.start_ns >= SP_WINDOW_NS || stop) {",
         "sp_log_window(&window, now, slow_ns);",
         "sp_window_reset(&window, now);",
