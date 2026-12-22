@@ -425,6 +425,9 @@ static void soak(double skew_ppm)
 	       "the status line carries the TX writer's cadence");
 	fprintf(stderr, "soak: TX writer: tx_late_pushes %llu then %llu, the largest push gap %llu us\n", late_before,
 		last_value(" tx_late_pushes="), max_logged(" tx_push_gap_max_us="));
+	/* obs#177: the program's level on the status line, through OBS's real mix: the tone at 0.25 is
+	 * -12.0 dBFS peak, -15.05 RMS (between two tenths). */
+	expect(logged_has(" mix_peak_dbfs=-12.0 mix_rms_dbfs=-15."), "the status line carries the program's level");
 	const unsigned long long dev = last_value(" play_at_max_dev_us=");
 	char what[160];
 	snprintf(what, sizeof(what), "soak: play_at_max_dev_us %llu under 1000", dev);

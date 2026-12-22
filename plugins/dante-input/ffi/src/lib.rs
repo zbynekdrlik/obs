@@ -1178,6 +1178,9 @@ fn status_of(
     tx: Option<&TxIn>,
     take: bool,
 ) -> Option<Status> {
+    // obs#177: before the device is asked: OBS hands over the mix while the keeper waits too, and
+    // the next device's first line must not show that wait's level.
+    let mix_level = tx.and_then(|t| t.level(take));
     let guard = link.lock().ok()?;
     let mut st = guard
         .as_ref()?
@@ -1198,6 +1201,7 @@ fn status_of(
         st.tx(t.counts());
         (st.tx_late_pushes, st.tx_push_gap_max_us) = t.cadence(take);
     }
+    st.mix_level = mix_level;
     Some(st)
 }
 
