@@ -32,6 +32,8 @@ A window whose checks failed is VOID only when ALL of these hold:
    rules); `tone_gaps` rose by at most the breaks the peer logged, and each break starts beside a
    re-bootstrap (ours or the peer's, -50..+250 ms) or, a 2-sample `misplaced` one, the peer's own
    pump skip. A late wake within the margin is no evidence for a break.
+The window starts at the module test's baseline (obs#180), not where OBS was started: a window
+after a void one begins with the silence of OBS's own restart, which the counters do not hold.
 Any doubt is "the rise stands" (exit 1). The window's evidence is kept either way.
 
 Usage: soak_void.py --obs-log soak-N.log --peer-log peer.log --peer-status peer-status.log
@@ -75,6 +77,8 @@ SUMMARY = re.compile(r"^soak: (\d+) failure\(s\)")
 EXPLAINED = ("underruns", "own_skips", "tone_gaps")
 RISE = re.compile(r"^FAIL: soak: (?:the peer's )?([a-z_]+)=? did not rise \((\d+) then (\d+)")
 FAIL = re.compile(r"^FAIL: ")
+# The module test prints it right after it read its counters' baseline.
+BASELINE = re.compile(r"^soak: \d+ s from here \(skew ")
 PEER_STATUS = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\.(\d+) (\{.*\})\s*$")
 
 
@@ -103,6 +107,18 @@ def failures(obs_lines):
     return risen, other
 
 
+def baseline_ms(obs_lines, from_ms):
+    """Where the module test took its counters' baseline: the time of the last stamped line before
+    its `soak: N s from here`, never before `from_ms`; `from_ms` when the log does not say."""
+    at = None
+    for line in obs_lines:
+        if BASELINE.match(line):
+            return from_ms if at is None else max(from_ms, at)
+        stamp = sv.line_ms(line)
+        at = at if stamp is None else stamp
+    return from_ms
+
+
 def witnessed(start_ms, end_ms, seen):
     """[start_ms, end_ms] overlaps a witness stall (start, end), within SLACK_MS."""
     return any(s - SLACK_MS <= end_ms and start_ms <= e + SLACK_MS for s, e in seen)
@@ -110,8 +126,10 @@ def witnessed(start_ms, end_ms, seen):
 
 def after_midnight(at_ms, from_ms):
     """A time-of-day read on the window's first day: past UTC midnight when it lands over 12 h
-    before the window."""
-    return at_ms + 86_400_000 if at_ms < from_ms - 43_200_000 else at_ms
+    before the window's start, before that midnight when over 12 h after it."""
+    if at_ms < from_ms - 43_200_000:
+        return at_ms + 86_400_000
+    return at_ms - 86_400_000 if at_ms > from_ms + 43_200_000 else at_ms
 
 
 def stall_intervals(stall_lines, day_ms, from_ms):
@@ -191,20 +209,26 @@ def judge_ours(watch, seen, wake_list=(), peer_held=()):
 
 
 def peer_statuses(status_lines, day_ms, from_ms, to_ms):
-    """The peer's status objects in the window, as (at_ms, status)."""
-    out = []
+    """The peer's status objects in the window, as (at_ms, status), led by the last one before it:
+    the window's rises count from there."""
+    out, before = [], None
     for line in status_lines:
         m = PEER_STATUS.match(line)
         if not m:
             continue
         h, mi, s = int(m.group(1)), int(m.group(2)), int(m.group(3))
         at = after_midnight(day_ms + ((h * 60 + mi) * 60 + s) * 1000 + int((m.group(4) + "000")[:3]), from_ms)
-        if from_ms <= at <= to_ms:
-            try:
-                out.append((at, json.loads(m.group(5))))
-            except json.JSONDecodeError:
-                continue
-    return out
+        if at > to_ms:
+            continue
+        try:
+            st = (at, json.loads(m.group(5)))
+        except json.JSONDecodeError:
+            continue
+        if at >= from_ms:
+            out.append(st)
+        elif before is None or at > before[0]:
+            before = st
+    return out if before is None else [before] + out
 
 
 def peer_watch(peer_lines):
@@ -302,6 +326,7 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
         return False, "a failure that is not a counter rise: " + " | ".join(other[:3])
     if not risen:
         return False, "nothing rose: not a failed window"
+    from_ms = baseline_ms(obs_lines, from_ms)
     day = day_of(from_ms)
     seen = stall_intervals(stall_lines, day, from_ms)
     ours = our_watch(obs_lines, from_ms, to_ms)
@@ -327,7 +352,8 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
             problems.append(f"pump second at {at}: {v}")
     # Tone breaks: soak_verdict calls a break RUNNER next to ANY late wake, also one within the
     # margin that lost nothing (17% of a noisy window). Here a break counts only beside a
-    # re-bootstrap (ours, or the peer's, each already required to have runner evidence) or, for a
+    # re-bootstrap inside the window (ours, or the peer's, each already required to have runner
+    # evidence; one before it is not judged and excuses nothing) or, for a
     # 2-sample `misplaced` one, the peer's own pump skip; and tone_gaps may rise by at most the
     # breaks the peer logged.
     # every channel's own break line (tone_gaps sums the peer's RX channels): judged one by one,
@@ -342,9 +368,9 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > lines_in:
         b, a = risen["tone_gaps"]
         problems.append(f"tone_gaps rose {a - b}, the peer logged {lines_in} channel tone break line(s)")
-    reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2]]
-    reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap")]
-    skips = sv.peer_skips(peer_lines)
+    reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2] and w[0] >= from_ms]
+    reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap") and w["unix_ms"] >= from_ms]
+    skips = [at for at in sv.peer_skips(peer_lines) if at >= from_ms]
     for at, ms, kind in brks:
         start = at - round(ms)
         if ms > RUNNER_BREAK_MAX_MS:
