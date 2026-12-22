@@ -126,8 +126,10 @@ def witnessed(start_ms, end_ms, seen):
 
 def after_midnight(at_ms, from_ms):
     """A time-of-day read on the window's first day: past UTC midnight when it lands over 12 h
-    before the window."""
-    return at_ms + 86_400_000 if at_ms < from_ms - 43_200_000 else at_ms
+    before the window's start, before that midnight when over 12 h after it."""
+    if at_ms < from_ms - 43_200_000:
+        return at_ms + 86_400_000
+    return at_ms - 86_400_000 if at_ms > from_ms + 43_200_000 else at_ms
 
 
 def stall_intervals(stall_lines, day_ms, from_ms):
@@ -368,7 +370,7 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
         problems.append(f"tone_gaps rose {a - b}, the peer logged {lines_in} channel tone break line(s)")
     reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2] and w[0] >= from_ms]
     reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap") and w["unix_ms"] >= from_ms]
-    skips = sv.peer_skips(peer_lines)
+    skips = [at for at in sv.peer_skips(peer_lines) if at >= from_ms]
     for at, ms, kind in brks:
         start = at - round(ms)
         if ms > RUNNER_BREAK_MAX_MS:
