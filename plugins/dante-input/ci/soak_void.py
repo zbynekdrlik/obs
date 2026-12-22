@@ -207,20 +207,26 @@ def judge_ours(watch, seen, wake_list=(), peer_held=()):
 
 
 def peer_statuses(status_lines, day_ms, from_ms, to_ms):
-    """The peer's status objects in the window, as (at_ms, status)."""
-    out = []
+    """The peer's status objects in the window, as (at_ms, status), led by the last one before it:
+    the window's rises count from there."""
+    out, before = [], None
     for line in status_lines:
         m = PEER_STATUS.match(line)
         if not m:
             continue
         h, mi, s = int(m.group(1)), int(m.group(2)), int(m.group(3))
         at = after_midnight(day_ms + ((h * 60 + mi) * 60 + s) * 1000 + int((m.group(4) + "000")[:3]), from_ms)
-        if from_ms <= at <= to_ms:
-            try:
-                out.append((at, json.loads(m.group(5))))
-            except json.JSONDecodeError:
-                continue
-    return out
+        if at > to_ms:
+            continue
+        try:
+            st = (at, json.loads(m.group(5)))
+        except json.JSONDecodeError:
+            continue
+        if at >= from_ms:
+            out.append(st)
+        elif before is None or at > before[0]:
+            before = st
+    return out if before is None else [before] + out
 
 
 def peer_watch(peer_lines):
@@ -344,7 +350,8 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
             problems.append(f"pump second at {at}: {v}")
     # Tone breaks: soak_verdict calls a break RUNNER next to ANY late wake, also one within the
     # margin that lost nothing (17% of a noisy window). Here a break counts only beside a
-    # re-bootstrap (ours, or the peer's, each already required to have runner evidence) or, for a
+    # re-bootstrap inside the window (ours, or the peer's, each already required to have runner
+    # evidence; one before it is not judged and excuses nothing) or, for a
     # 2-sample `misplaced` one, the peer's own pump skip; and tone_gaps may rise by at most the
     # breaks the peer logged.
     # every channel's own break line (tone_gaps sums the peer's RX channels): judged one by one,
@@ -359,8 +366,8 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > lines_in:
         b, a = risen["tone_gaps"]
         problems.append(f"tone_gaps rose {a - b}, the peer logged {lines_in} channel tone break line(s)")
-    reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2]]
-    reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap")]
+    reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2] and w[0] >= from_ms]
+    reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap") and w["unix_ms"] >= from_ms]
     skips = sv.peer_skips(peer_lines)
     for at, ms, kind in brks:
         start = at - round(ms)
