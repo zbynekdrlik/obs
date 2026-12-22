@@ -295,5 +295,60 @@ class SoakVerdict(unittest.TestCase):
         self.assertIn("RUNNER: the sleep returned late", r.stdout)
 
 
+class PeerResends(unittest.TestCase):
+    """obs#182 (dstack#524): the peer asks us again for a lost packet, so its tone has no break."""
+
+    AT = "2026-11-16T21:10:00.000000"
+
+    def line(self, at=AT, recovered=2):
+        return (
+            f"{at}Z  INFO dstack::resend::run: resend: a link's last minute (dstack #524) slot=1 "
+            f"source=Some(10.99.0.1:31848) state=Granted asked=3 lost=2 recovered={recovered} duplicated=0 "
+            "too_late=0 nacks=2 nack_errors=0 dropped=0 hellos=6 granted=6 refused=0 given_up=0"
+        )
+
+    def judge(self, peer, obs=()):
+        return sv.resend_verdict(peer, list(obs), FROM, TO)
+
+    def test_a_recovered_loss_on_a_quiet_runner_is_ours(self):
+        ours, out = self.judge([self.line()])
+        self.assertEqual(ours, 1)
+        self.assertTrue(out[0].startswith("OURS: "), out)
+        self.assertIn("lost=2 recovered=2", out[0])
+
+    def test_a_late_wake_in_that_minute_makes_it_runner(self):
+        wake = "[200] dante-input pump: a late wake at 2026-11-16T21:09:30.000Z behind 8604 us (re-bootstrapped: blocks lost) (obs#71)"
+        ours, out = self.judge([self.line()], [wake])
+        self.assertEqual(ours, 0)
+        self.assertTrue(out[0].startswith("RUNNER: "), out)
+
+    def test_a_late_wake_outside_that_minute_excuses_nothing(self):
+        for at in ("21:08:59.999", "21:10:00.001"):
+            wake = f"[200] dante-input pump: a late wake at 2026-11-16T{at}Z behind 8604 us (within the margin) (obs#71)"
+            self.assertEqual(self.judge([self.line()], [wake])[0], 1, at)
+
+    def test_a_minute_with_nothing_recovered_is_not_listed(self):
+        self.assertEqual(self.judge([self.line(recovered=0)]), (0, []))
+
+    def test_a_minute_that_began_before_the_run_or_ended_after_it_is_not_judged(self):
+        self.assertEqual(self.judge([self.line("2026-11-16T21:00:59.999000")]), (0, []))
+        self.assertEqual(self.judge([self.line("2026-11-16T21:15:00.001000")]), (0, []))
+        self.assertEqual(self.judge([self.line("2026-11-16T21:01:00.000000")])[0], 1)
+
+    def test_the_script_exits_1_on_a_recovered_loss_of_ours(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, lines in (("peer", [self.line()]), ("obs", [])):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines))
+            r = subprocess.run(
+                [sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "soak_verdict.py"),
+                 "--peer-log", os.path.join(d, "peer"), "--obs-log", os.path.join(d, "obs"),
+                 "--from-ms", str(FROM), "--to-ms", str(TO)],
+                capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("OURS: ", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
