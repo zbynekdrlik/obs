@@ -249,7 +249,7 @@ async fn a_stale_tag_is_412_and_changes_nothing() {
         .jxs
         .get_mut("JXS cam2 src")
         .unwrap()
-        .insert("jxs_port".into(), json!(7003));
+        .insert("jxs_port".into(), json!(7009));
     let r = rig.put(&strih_config(), Some(&tag)).await;
     assert_eq!(r.code, StatusCode::PRECONDITION_FAILED);
     assert!(!r.error().is_empty());
