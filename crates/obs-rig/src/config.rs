@@ -388,6 +388,9 @@ impl Live {
             .audio
             .as_ref()
             .filter(|a| list.iter().any(|i| &name(i) == *a));
+        if let (Some(name), None) = (&self.audio, audio) {
+            tracing::warn!(input = %name, "OBS has no program audio input of the seed's name");
+        }
         let program_audio_offset_ms = match audio {
             None => None,
             Some(name) => {
@@ -520,7 +523,16 @@ pub async fn apply(
             "{why}: its inputs do not change now"
         )));
     }
-    let failed = match crate::state::write_file(file, want.to_json().as_bytes()) {
+    // OBS lacks the audio input just now: the offset set earlier stays saved for the next launch.
+    let mut kept = want.clone();
+    if kept.program_audio_offset_ms.is_none() {
+        let old = old_file
+            .as_deref()
+            .and_then(|b| std::str::from_utf8(b).ok());
+        let old = old.and_then(|t| Settings::from_json(t).ok());
+        kept.program_audio_offset_ms = old.and_then(|o| o.program_audio_offset_ms);
+    }
+    let failed = match crate::state::write_file(file, kept.to_json().as_bytes()) {
         Err(e) => not_saved(file, &e),
         Ok(()) => match live.change(&before, want).await {
             Ok(()) => return Ok(before),

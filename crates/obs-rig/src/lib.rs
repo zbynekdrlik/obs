@@ -50,6 +50,8 @@ pub struct Service {
     pub run_id: String,
     /// Held for the whole of one change: a second `PUT` meanwhile gets 409, nothing queues.
     change: Mutex<()>,
+    /// Held while a config change runs: what a stop waits for.
+    config_change: Mutex<()>,
 }
 
 impl Service {
@@ -62,18 +64,19 @@ impl Service {
             cfg,
             run_id: format!("{:x}-{:x}", nanos, std::process::id()),
             change: Mutex::new(()),
+            config_change: Mutex::new(()),
         })
     }
 
-    /// Wait for the change in flight, if any; `false` = it still ran at `limit`.
+    /// Wait for the config change in flight, if any; `false` = it still ran at `limit`.
     pub async fn settled(&self, limit: std::time::Duration) -> bool {
-        tokio::time::timeout(limit, self.change.lock())
+        tokio::time::timeout(limit, self.config_change.lock())
             .await
             .is_ok()
     }
 }
 
-/// How long a stop waits for a change in flight. systemd kills a unit 90 s after its SIGTERM.
+/// How long a stop waits for a config change in flight. systemd kills a unit 90 s after its SIGTERM.
 pub const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Health from the state asked and the unit's activity (contract section 3: an off service that
@@ -379,6 +382,7 @@ async fn change_config(svc: &Service, headers: &HeaderMap, body: &str, caller: &
         Ok(l) => l,
         Err(answer) => return answer,
     };
+    let _running = svc.config_change.lock().await;
     let cfg = &svc.cfg;
     let done = config::apply(
         &cfg.obs_websocket,

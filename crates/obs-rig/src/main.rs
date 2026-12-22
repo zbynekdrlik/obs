@@ -247,7 +247,7 @@ fn main() {
                 // The server waits for its connections only: a change whose client is gone still
                 // runs, and must not leave OBS half changed.
                 if !svc.settled(obs_rig::SETTLE_LIMIT).await {
-                    tracing::error!("stopped while a change still ran");
+                    tracing::error!("stopped while a config change still ran");
                     std::process::exit(1);
                 }
             });
