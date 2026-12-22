@@ -100,7 +100,7 @@ fn the_device_starts_on_its_ports_reports_status_and_frees_them_on_stop() {
     // counts.
     // obs#57 (dlink v0.6.137): the gate's counters, each a count; obs#56: the TX writer's
     // cadence after them, last (0 without TX).
-    // obs#94: the hand-off lead, the mix's sat-out ticks and its MIXED_LATE re-anchors, last.
+    // obs#94: the hand-off lead, the mix's sat-out ticks and its MIXED_LATE re-anchors.
     // obs#177: the program's level goes last; none on a device without TX.
     let line = line
         .strip_suffix(" mix_peak_dbfs=none mix_rms_dbfs=none")
@@ -253,9 +253,16 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
     assert_eq!(st.tx_overflows, 0, "{line}");
     assert!(line.contains(" tx_track=1 tx_played="), "{line}");
     // obs#177: 0.25 on both channels is -12.0 dBFS, peak and RMS. The status thread takes the
-    // window, so the last line may be followed by a window still empty here: push once more.
-    d.tx_push(&[&left, &right], 1024);
-    let line = d.status().expect("a running device has a status").line();
+    // window once a second, maybe just before this read: push and read again then (`none`); any
+    // other level is wrong at once.
+    let mut line = String::new();
+    for _ in 0..5 {
+        d.tx_push(&[&left, &right], 1024);
+        line = d.status().expect("a running device has a status").line();
+        if !line.ends_with(" mix_peak_dbfs=none mix_rms_dbfs=none") {
+            break;
+        }
+    }
     assert!(
         line.ends_with(" mix_peak_dbfs=-12.0 mix_rms_dbfs=-12.0"),
         "{line}"
