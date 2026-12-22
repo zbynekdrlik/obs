@@ -46,30 +46,31 @@ pub fn beside(path: &Path, suffix: &str) -> std::path::PathBuf {
     s.into()
 }
 
-/// Write the state atomically (a temporary file renamed over the old one).
+/// Write the state ([`write_file`]).
 pub fn write(path: &Path, state: State) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        if !dir.as_os_str().is_empty() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("state dir {}: {e}", dir.display()))?;
-        }
-    }
-    let tmp = beside(path, "tmp");
     let text = serde_json::to_string(&StateFile { state }).expect("state serializes");
-    let err = |p: &Path, e: std::io::Error| format!("state file {}: {e}", p.display());
-    // Synced before and after the rename: a power cut right after `off` must not leave an empty
-    // file, which `allowed` would read as "let OBS start".
-    let mut f = std::fs::File::create(&tmp).map_err(|e| err(&tmp, e))?;
-    std::io::Write::write_all(&mut f, (text + "\n").as_bytes()).map_err(|e| err(&tmp, e))?;
-    f.sync_all().map_err(|e| err(&tmp, e))?;
-    std::fs::rename(&tmp, path).map_err(|e| err(path, e))?;
+    write_file(path, (text + "\n").as_bytes()).map_err(|e| format!("state file {e}"))
+}
+
+/// Write a file atomically (a temporary file renamed over the old one), its directory made when it
+/// is missing. An error names the path.
+pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = match path.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
     };
+    let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    std::fs::create_dir_all(dir).map_err(|e| err(dir, e))?;
+    let tmp = beside(path, "tmp");
+    // Synced before and after the rename: a power cut right after `off` must not leave an empty
+    // file, which `allowed` would read as "let OBS start".
+    let mut f = std::fs::File::create(&tmp).map_err(|e| err(&tmp, e))?;
+    std::io::Write::write_all(&mut f, bytes).map_err(|e| err(&tmp, e))?;
+    f.sync_all().map_err(|e| err(&tmp, e))?;
+    std::fs::rename(&tmp, path).map_err(|e| err(path, e))?;
     std::fs::File::open(dir)
         .and_then(|d| d.sync_all())
-        .map_err(|e| format!("state dir {}: {e}", dir.display()))
+        .map_err(|e| err(dir, e))
 }
 
 /// The lock that serialises a change and a reconcile across every obs-rig on the same state file:

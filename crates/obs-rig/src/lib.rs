@@ -4,9 +4,12 @@
 //! service runs next to camera-box's OBS unit (`strih-obs.service`) and:
 //! - reports the machine (section 2) from `/etc/mediabox/machine.json` or its own flags;
 //! - reports and sets OBS's on/off (section 3) by starting and stopping that unit, with the off kept
-//!   in a state file that `obs-rig allowed` reads as the unit's `ExecCondition=`.
+//!   in a state file that `obs-rig allowed` reads as the unit's `ExecCondition=`;
+//! - reports and sets OBS's JPEG XS inputs and program audio offset (section 1, [`config`]).
 
+pub mod config;
 pub mod machine;
+pub mod obs;
 pub mod state;
 pub mod unit;
 
@@ -19,7 +22,7 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 pub use state::State;
 
@@ -34,6 +37,12 @@ pub struct Config {
     pub unit: unit::Unit,
     /// The bearer token a `PUT` must carry, when set. Never logged.
     pub token: Option<String>,
+    /// Where OBS's websocket listens.
+    pub obs_websocket: String,
+    /// Where a config that was set is kept, for `obs-rig seeded`.
+    pub config_file: PathBuf,
+    /// camera-box's scenes seed: it names the program audio input.
+    pub scenes_seed: PathBuf,
 }
 
 pub struct Service {
@@ -107,6 +116,10 @@ pub async fn status(svc: &Service) -> Value {
     let (h, p) = judge(state, &activity);
     health = worse(health, h);
     problems.extend(p);
+    if let Err(e) = config::saved(&svc.cfg.config_file) {
+        health = worse(health, "warn");
+        problems.push(format!("{e}; the seeds hold at the next OBS start"));
+    }
     let mut out = json!({
         "app": APP,
         "version": VERSION,
@@ -212,17 +225,51 @@ async fn get_status(AxState(svc): AxState<Arc<Service>>) -> Json<Value> {
     Json(status(&svc).await)
 }
 
+/// Who asked, for the log.
+fn caller(peer: SocketAddr, headers: &HeaderMap) -> String {
+    let agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-");
+    format!("{peer} ({agent})")
+}
+
+/// The two locks every change holds until it is done: this process's and the one across
+/// processes. Nothing queues: a taken lock is the 409 answer.
+fn lock_change<'a>(
+    svc: &'a Service,
+    caller: &str,
+) -> Result<(MutexGuard<'a, ()>, state::StateLock), Response> {
+    let Ok(guard) = svc.change.try_lock() else {
+        tracing::warn!(caller, "change refused: another change runs");
+        return Err(error(StatusCode::CONFLICT, "another change runs"));
+    };
+    match state::try_lock(&svc.cfg.state_file) {
+        Ok(Some(l)) => Ok((guard, l)),
+        Ok(None) => {
+            tracing::warn!(
+                caller,
+                "change refused: another obs-rig holds the state lock"
+            );
+            Err(error(StatusCode::CONFLICT, "another obs-rig runs a change"))
+        }
+        Err(e) => {
+            tracing::error!(caller, error = %e, "change refused: no state lock");
+            Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the state lock cannot be taken (see the service log)",
+            ))
+        }
+    }
+}
+
 async fn put_state(
     AxState(svc): AxState<Arc<Service>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: String,
 ) -> Response {
-    let agent = headers
-        .get(axum::http::header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("-");
-    let caller = format!("{peer} ({agent})");
+    let caller = caller(peer, &headers);
     if !authorized(&svc, &headers) {
         tracing::warn!(caller, "state change refused: no valid bearer token");
         return error(StatusCode::UNAUTHORIZED, "a valid bearer token is required");
@@ -234,31 +281,9 @@ async fn put_state(
             return error(StatusCode::BAD_REQUEST, e);
         }
     };
-    let Ok(_guard) = svc.change.try_lock() else {
-        tracing::warn!(
-            caller,
-            asked = want.as_str(),
-            "state change refused: another change runs"
-        );
-        return error(StatusCode::CONFLICT, "another state change runs");
-    };
-    let _file_lock = match state::try_lock(&svc.cfg.state_file) {
-        Ok(Some(l)) => l,
-        Ok(None) => {
-            tracing::warn!(
-                caller,
-                asked = want.as_str(),
-                "state change refused: another obs-rig holds the state lock"
-            );
-            return error(StatusCode::CONFLICT, "another obs-rig changes the state");
-        }
-        Err(e) => {
-            tracing::error!(caller, error = %e, "state change refused: no state lock");
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "the state lock cannot be taken (see the service log)",
-            );
-        }
+    let _locks = match lock_change(&svc, &caller) {
+        Ok(l) => l,
+        Err(answer) => return answer,
     };
     match apply(&svc, want, &caller).await {
         Ok(()) => (StatusCode::ACCEPTED, Json(status(&svc).await)).into_response(),
@@ -266,10 +291,120 @@ async fn put_state(
     }
 }
 
+/// What OBS runs on now.
+async fn live_config(svc: &Service) -> Result<config::Settings, Response> {
+    let read = async {
+        config::Live::open(&svc.cfg.obs_websocket, &svc.cfg.scenes_seed)
+            .await?
+            .read()
+            .await
+    };
+    read.await.map_err(|e| {
+        tracing::warn!(error = %e, "config not read");
+        error(StatusCode::SERVICE_UNAVAILABLE, e)
+    })
+}
+
+fn config_answer(c: &config::Settings) -> Response {
+    ([(axum::http::header::ETAG, c.etag())], Json(json!(c))).into_response()
+}
+
+async fn get_config(AxState(svc): AxState<Arc<Service>>) -> Response {
+    live_config(&svc)
+        .await
+        .map_or_else(|e| e, |c| config_answer(&c))
+}
+
+async fn get_schema(AxState(svc): AxState<Arc<Service>>) -> Response {
+    live_config(&svc)
+        .await
+        .map_or_else(|e| e, |c| Json(config::schema(&c)).into_response())
+}
+
+async fn put_config(
+    AxState(svc): AxState<Arc<Service>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let caller = caller(peer, &headers);
+    // On its own task: a client that goes away must not leave OBS half changed.
+    tokio::spawn(async move { change_config(&svc, &headers, &body, &caller).await })
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(error = %e, "config change broke off");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the change broke off (see the service log)",
+            )
+        })
+}
+
+async fn change_config(svc: &Service, headers: &HeaderMap, body: &str, caller: &str) -> Response {
+    let refuse = |code: StatusCode, e: String| {
+        tracing::warn!(caller, code = code.as_u16(), error = %e, "config change refused");
+        error(code, e)
+    };
+    if !authorized(svc, headers) {
+        return refuse(
+            StatusCode::UNAUTHORIZED,
+            "a valid bearer token is required".into(),
+        );
+    }
+    let want = match config::Settings::from_json(body) {
+        Ok(w) => w,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, e),
+    };
+    let if_match = match headers
+        .get(axum::http::header::IF_MATCH)
+        .map(|v| v.to_str())
+    {
+        None => None,
+        Some(Ok(tag)) => Some(tag),
+        Some(Err(_)) => {
+            return refuse(StatusCode::BAD_REQUEST, "If-Match is not readable".into());
+        }
+    };
+    let _locks = match lock_change(svc, caller) {
+        Ok(l) => l,
+        Err(answer) => return answer,
+    };
+    let cfg = &svc.cfg;
+    let done = config::apply(
+        &cfg.obs_websocket,
+        &cfg.scenes_seed,
+        &cfg.config_file,
+        &want,
+        if_match,
+    )
+    .await;
+    use config::Refusal::*;
+    match done {
+        Ok(before) => {
+            tracing::info!(
+                caller,
+                before = before.to_json(),
+                after = want.to_json(),
+                "config change applied"
+            );
+            config_answer(&want)
+        }
+        Err(NoObs(e)) => refuse(StatusCode::SERVICE_UNAVAILABLE, e),
+        Err(Stale(e)) => refuse(StatusCode::PRECONDITION_FAILED, e),
+        Err(Refused(e)) => refuse(StatusCode::BAD_REQUEST, e),
+        Err(Failed(e)) => {
+            tracing::error!(caller, error = %e, asked = want.to_json(), "config change failed");
+            error(StatusCode::INTERNAL_SERVER_ERROR, e)
+        }
+    }
+}
+
 pub fn router(svc: Arc<Service>) -> Router {
     Router::new()
         .route("/api/status", get(get_status))
         .route("/api/state", axum::routing::put(put_state))
+        .route("/api/config", get(get_config).put(put_config))
+        .route("/api/schema", get(get_schema))
         .with_state(svc)
 }
 

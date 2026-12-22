@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
-use obs_rig::{machine, state, unit, Config, Service};
+use obs_rig::{config, machine, state, unit, Config, Service};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
@@ -14,9 +14,11 @@ struct Cli {
     cmd: Cmd,
 }
 
+// Parsed once at the start: its size does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Cmd {
-    /// Serve the contract's /api/status and /api/state.
+    /// Serve the contract's /api/status, /api/state, /api/config and /api/schema.
     Serve {
         /// Address and port to listen on, e.g. 0.0.0.0:8897.
         #[arg(long)]
@@ -46,12 +48,46 @@ enum Cmd {
         /// The systemctl to drive the unit with.
         #[arg(long, default_value = "systemctl")]
         systemctl: PathBuf,
+        /// Where OBS's websocket listens (no password).
+        #[arg(long, default_value = "127.0.0.1:4455")]
+        obs_websocket: String,
+        /// Where a config that was set is kept [default: config.json beside the state file].
+        #[arg(long)]
+        config_file: Option<PathBuf>,
+        /// camera-box's scenes seed, which names the program audio input.
+        #[arg(long, default_value = "/opt/camera-box/strih-seed.json")]
+        scenes_seed: PathBuf,
+    },
+    /// Print a launch seed of camera-box (its JPEG XS manifest or its scenes seed) with the config
+    /// set over /api/config laid over it; the seed as it is when nothing was set.
+    Seeded {
+        /// The saved config of `serve`.
+        #[arg(long)]
+        config_file: PathBuf,
+        seed: PathBuf,
     },
     /// Exit 0 when OBS is on and 1 when it is off: the OBS unit's ExecCondition=.
     Allowed {
         #[arg(long)]
         state_file: PathBuf,
     },
+}
+
+/// The seed for the launch. A saved config that is broken or does not fit leaves the seed as it is,
+/// with the reason to say: OBS must come up on something.
+fn seeded(config_file: &Path, seed: &Path) -> Result<(String, Option<String>), String> {
+    let read = |e: String| format!("seed {}: {e}", seed.display());
+    let text = std::fs::read_to_string(seed).map_err(|e| read(e.to_string()))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| read(e.to_string()))?;
+    let over = match config::saved(config_file) {
+        Ok(None) => return Ok((text, None)),
+        Ok(Some(saved)) => config::seeded(&v, &saved),
+        Err(e) => Err(e),
+    };
+    Ok(match over {
+        Ok(v) => (format!("{v}\n"), None),
+        Err(e) => (text, Some(format!("{e}; the seed is left as it is"))),
+    })
 }
 
 fn main() {
@@ -64,6 +100,18 @@ fn main() {
             }
             std::process::exit(code);
         }
+        Cmd::Seeded { config_file, seed } => match seeded(&config_file, &seed) {
+            Ok((text, warn)) => {
+                if let Some(w) = warn {
+                    eprintln!("obs-rig seeded: {w}");
+                }
+                print!("{text}");
+            }
+            Err(e) => {
+                eprintln!("obs-rig seeded: {e}");
+                std::process::exit(1);
+            }
+        },
         Cmd::Serve {
             listen,
             unit,
@@ -73,7 +121,19 @@ fn main() {
             machine_address,
             token_file,
             systemctl,
+            obs_websocket,
+            config_file,
+            scenes_seed,
         } => {
+            let config_file =
+                config_file.unwrap_or_else(|| state_file.with_file_name("config.json"));
+            if config_file == state_file {
+                eprintln!(
+                    "obs-rig: the config and the state cannot share {}",
+                    state_file.display()
+                );
+                std::process::exit(2);
+            }
             tracing_subscriber::fmt()
                 .with_env_filter(
                     tracing_subscriber::EnvFilter::try_from_default_env()
@@ -112,12 +172,18 @@ fn main() {
                     limit: unit::SYSTEMCTL_LIMIT,
                 },
                 token,
+                obs_websocket,
+                config_file,
+                scenes_seed,
             };
             tracing::info!(
                 version = obs_rig::VERSION,
                 %listen,
                 unit = %cfg.unit.name,
                 state_file = %cfg.state_file.display(),
+                obs_websocket = %cfg.obs_websocket,
+                config_file = %cfg.config_file.display(),
+                scenes_seed = %cfg.scenes_seed.display(),
                 machine = ?cfg.machine,
                 systemctl = %cfg.unit.systemctl.display(),
                 token = cfg.token.is_some(),
