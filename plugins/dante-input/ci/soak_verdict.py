@@ -10,8 +10,8 @@ Each break the peer heard is set beside, in this order:
   2-sample `kind=misplaced` break, dstack#358): PEER, the test peer's own fault;
 - else OURS.
 The run still fails on any of them (it tested nothing there); the verdict only says where to look.
-Its own exit code is 1 only for a packet the peer lost and got again from us with no late wake in
-that minute (obs#182): no counter of the module test shows that one.
+Its own exit code is 1 only for a packet the peer lost and got again from us with no pump
+re-bootstrap in that minute (obs#182): no counter of the module test shows that one.
 The OBS log's lines carry the module test's UTC time (`[level] <UTC>Z ...`, obs#71).
 
 Usage: soak_verdict.py --peer-log peer.log --obs-log soak.log --from-ms A --to-ms B
@@ -58,6 +58,8 @@ STALL = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\.(\d+) stall ([0-9.]+) ms")
 # after a re-bootstrap, a Rated restart and a TX resync). The runner (an Azure VM without paravirt
 # steal accounting) counts host steal as the thread's CPU, so cpu = wall proves nothing there.
 QUIET_BLOCK_MAX_US = 56
+# The module test prints it right after it read its counters' baseline.
+BASELINE = re.compile(r"^soak: \d+ s from here \(skew ")
 # the resend endpoint's line, once a minute for a link that counted anything (dstack v0.6.313+, #524)
 RESENDS = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+)Z .*resend: a link's last minute .*"
@@ -292,13 +294,28 @@ def verdict(brks, wks, restarts=(), skips=()):
     return out
 
 
+def baseline_ms(obs_lines, from_ms):
+    """Where the module test took its counters' baseline: the time of the last stamped line before
+    its `soak: N s from here`, never before `from_ms`; `from_ms` when the log does not say."""
+    at = None
+    for line in obs_lines:
+        if BASELINE.match(line):
+            return from_ms if at is None else max(from_ms, at)
+        stamp = line_ms(line)
+        at = at if stamp is None else stamp
+    return from_ms
+
+
 def resend_verdict(peer_lines, obs_lines, from_ms, to_ms):
     """(packets recovered with no runner evidence, one line per minute that recovered any), over the
     peer's whole minutes in the run (obs#182). The peer asks us again for a packet it missed
-    (dstack#524), so its tone has no break and no counter of the gate rises. RUNNER when our pump
-    woke late, our TX schedule started again or the peer's own pump skipped in that minute, else
-    OURS. Our own side is gated by the status line's rx_resend_recovered."""
-    held = [w[0] for w in wakes(obs_lines)] + [r[0] for r in tx_restarts(obs_lines)] + peer_skips(peer_lines)
+    (dstack#524), so its tone has no break and no counter of the gate rises. RUNNER only when our
+    pump re-bootstrapped or the peer's own pump skipped in that minute: the module test's
+    `underruns` or `own_skips` fails the window then, and soak_void.py judges it. Else OURS: a wake
+    within the margin loses nothing. The run starts at the module test's baseline (obs#180). Our
+    own side is gated by the status line's rx_resend_recovered."""
+    from_ms = baseline_ms(obs_lines, from_ms)
+    held = [w[0] for w in wakes(obs_lines) if "re-bootstrapped" in w[2]] + peer_skips(peer_lines)
     ours, out = 0, []
     for line in peer_lines:
         m = RESENDS.match(line)
