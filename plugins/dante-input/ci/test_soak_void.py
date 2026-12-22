@@ -9,6 +9,7 @@ before the module test's baseline. The peer's status is trimmed to its engine's 
 fields, kept when they change.
 """
 
+import json
 import os
 import re
 import sys
@@ -104,6 +105,63 @@ class Void(unittest.TestCase):
         void, why = judge(self.second, "second", soak=soak)
         self.assertFalse(void)
         self.assertIn("2517.85 ms, longer than a re-bootstrap explains", why)
+
+    def test_our_re_bootstrap_before_the_baseline_excuses_no_break(self):
+        # main's baseline is the status line of 16:08:48.875: a re-bootstrap 100 ms before it is not
+        # judged, so a 30 ms break right after it has no evidence
+        wake = "[200] 2026-11-29T16:08:48.876Z dante-input pump: a late wake at 2026-11-29T16:08:48.775Z behind 6500 us (re-bootstrapped: blocks lost) (obs#71)"
+        soak = with_fails([wake] + self.main["soak"], ["FAIL: soak: the peer's tone_gaps did not rise (0 then 1)"])
+        peer = self.main["peer"] + [self.brk("2026-11-29T16:08:48.895000", 30.0)]
+        void, why = judge(self.main, "main", soak=soak, peer=peer)
+        self.assertFalse(void)
+        self.assertIn("(30.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    @staticmethod
+    def early_peer_wake(status, rebootstraps_from):
+        """The peer re-bootstraps at 16:08:48.775 with no oversleep; every status from the clock
+        time `rebootstraps_from` on counts it."""
+        wake = {"behind_us": 6500, "oversleep_us": 10, "rebootstrap": 1, "unix_ms": 1795968528775}
+        out, last = [], None
+        for line in status:
+            at, _, text = line.partition(" ")
+            st = json.loads(text)
+            if at < rebootstraps_from:
+                last = st
+            else:
+                if last is not None:
+                    out.append(f"{rebootstraps_from} " + Void.counted(last, wake))
+                    last = None
+                line = f"{at} " + Void.counted(st, wake)
+            out.append(line)
+        return out
+
+    @staticmethod
+    def counted(status, wake):
+        e = status["device"]["engine"]
+        e = {
+            "rebootstraps": e["rebootstraps"] + 1,
+            "rebootstraps_late": e["rebootstraps_late"] + 1,
+            "late_wakes_recent": e["late_wakes_recent"] + [wake],
+        }
+        return json.dumps({"device": {"engine": e}})
+
+    def test_a_peer_re_bootstrap_before_the_baseline_excuses_no_break(self):
+        status = self.early_peer_wake(self.main["peer-status"], "16:08:48.800000000")
+        soak = with_fails(self.main["soak"], ["FAIL: soak: the peer's tone_gaps did not rise (0 then 1)"])
+        peer = self.main["peer"] + [self.brk("2026-11-29T16:08:48.895000", 30.0)]
+        void, why = judge(self.main, "main", soak=soak, peer=peer, **{"peer-status": status})
+        self.assertFalse(void)
+        self.assertIn("(30.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    def test_a_peer_re_bootstrap_first_read_after_the_baseline_is_judged(self):
+        status = self.early_peer_wake(self.main["peer-status"], "16:08:49.500000000")
+        void, why = judge(self.main, "main", **{"peer-status": status})
+        self.assertFalse(void)
+        self.assertIn("peer at 1795968528775: re-bootstrap (6500 us behind, oversleep 10 us) not the scheduler's", why)
+
+    def test_the_window_never_starts_before_it_was_told(self):
+        self.assertEqual(sv.baseline_ms(self.main["soak"], 1795968528875 + 5000), 1795968528875 + 5000)
+        self.assertEqual(sv.baseline_ms(self.main["soak"], 0), 1795968528875)
 
     def test_underruns_that_the_re_bootstraps_do_not_account_for_stand(self):
         soak = [l.replace("underruns= did not rise (0 then 47)", "underruns= did not rise (0 then 48)") for l in self.main["soak"]]
