@@ -1197,6 +1197,7 @@ fn status_of(
     if let Some(t) = tx {
         st.tx(t.counts());
         (st.tx_late_pushes, st.tx_push_gap_max_us) = t.cadence(take);
+        st.mix_level = t.level(take);
     }
     Some(st)
 }

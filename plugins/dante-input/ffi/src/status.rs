@@ -198,6 +198,15 @@ impl Status {
             self.late_to_mix,
             self.mixed_late,
         );
+        let _ = match self.mix_level {
+            Some(l) => write!(
+                s,
+                " mix_peak_dbfs={:.1} mix_rms_dbfs={:.1}",
+                f64::from(l.peak_tenths) / 10.0,
+                f64::from(l.rms_tenths) / 10.0
+            ),
+            None => write!(s, " mix_peak_dbfs=none mix_rms_dbfs=none"),
+        };
         s
     }
 

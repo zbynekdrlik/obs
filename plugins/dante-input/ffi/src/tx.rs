@@ -12,13 +12,13 @@
 //! buffer plus dlink's TX path later; the device logs every term at its start.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use dlink::bridge::{AppBuffer, Fifo, Player, Stats, TxPull, chunk_ns, fifo_for};
 
 use crate::config::{OBS_CHUNK_FRAMES, TX_CHANNELS};
-use crate::status::MixLevel;
+use crate::status::{MixLevel, SILENCE_TENTHS};
 
 /// The OBS side: OBS's audio thread writes the track's planes into the FIFO.
 pub struct TxIn {
@@ -30,6 +30,7 @@ pub struct TxIn {
     app_rate: u32,
     buffer: AppBuffer,
     cadence: Cadence,
+    level: Level,
     epoch: Instant,
     /// obs#80: OBS frames pushed before the TX thread's first pull (not written).
     unpulled: AtomicU64,
@@ -94,6 +95,73 @@ impl Cadence {
     }
 }
 
+/// obs#177: the level of the track OBS hands over, one window at a time. One writer (`note`, OBS's
+/// audio thread: no lock, no allocation), one taker (the status thread). `samples` is written last
+/// and read first, so a chunk that lands during a take is at worst split over the two windows,
+/// never counted without its sound.
+#[derive(Debug, Default)]
+struct Level {
+    /// The largest |sample|, an f32's bits (their order is the values' for finite ones >= 0).
+    peak_bits: AtomicU32,
+    /// The sum of the samples' squares, an f64's bits.
+    sum_bits: AtomicU64,
+    /// Both channels' samples.
+    samples: AtomicU64,
+}
+
+impl Level {
+    /// One chunk's channels, the same length. A sample that is not finite counts as silence.
+    fn note(&self, left: &[f32], right: &[f32]) {
+        let mut peak = 0.0f32;
+        let mut sum = 0.0f64;
+        for &x in left.iter().chain(right) {
+            let a = if x.is_finite() { x.abs() } else { 0.0 };
+            peak = peak.max(a);
+            sum += f64::from(a) * f64::from(a);
+        }
+        self.peak_bits.fetch_max(peak.to_bits(), Ordering::Relaxed);
+        // Only a take races this add; then it runs once more on the taken window's 0.
+        let mut old = self.sum_bits.load(Ordering::Relaxed);
+        while let Err(now) = self.sum_bits.compare_exchange_weak(
+            old,
+            (f64::from_bits(old) + sum).to_bits(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            old = now;
+        }
+        self.samples
+            .fetch_add((left.len() + right.len()) as u64, Ordering::Release);
+    }
+
+    /// The window's level, `None` without a sample; `take` starts the next window.
+    fn read(&self, take: bool) -> Option<MixLevel> {
+        let (samples, sum, peak) = if take {
+            (
+                self.samples.swap(0, Ordering::Acquire),
+                self.sum_bits.swap(0, Ordering::Relaxed),
+                self.peak_bits.swap(0, Ordering::Relaxed),
+            )
+        } else {
+            (
+                self.samples.load(Ordering::Acquire),
+                self.sum_bits.load(Ordering::Relaxed),
+                self.peak_bits.load(Ordering::Relaxed),
+            )
+        };
+        (samples > 0).then(|| MixLevel {
+            peak_tenths: dbfs_tenths(f64::from(f32::from_bits(peak))),
+            rms_tenths: dbfs_tenths((f64::from_bits(sum) / samples as f64).sqrt()),
+        })
+    }
+}
+
+/// A linear level (1.0 = full scale) in tenths of a dBFS, never under [`SILENCE_TENTHS`].
+fn dbfs_tenths(linear: f64) -> i32 {
+    // log10(0) is -inf; the cast saturates and the floor takes it.
+    ((200.0 * linear.log10()).round() as i32).max(SILENCE_TENTHS)
+}
+
 /// The TX's counts, for the status line (obs#41).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TxCounts {
@@ -154,6 +222,7 @@ fn tx_on(
         app_rate,
         buffer,
         cadence: Cadence::default(),
+        level: Level::default(),
         epoch: Instant::now(),
         unpulled: AtomicU64::new(0),
     };
@@ -213,6 +282,7 @@ impl TxIn {
         // + 1: a push in the epoch's first nanosecond is not "no push yet".
         let now_ns = self.epoch.elapsed().as_nanos() as u64 + 1;
         self.cadence.note(now_ns, frames, self.rate);
+        self.level.note(&left[..frames], &right[..frames]);
         if self.stats.played() == 0 {
             self.unpulled.fetch_add(frames as u64, Ordering::Relaxed);
             return;
@@ -231,8 +301,8 @@ impl TxIn {
 
     /// obs#177: the track's level since the status line's last take (only the status line takes);
     /// `None` without a push in the window.
-    pub fn level(&self, _take: bool) -> Option<MixLevel> {
-        None
+    pub fn level(&self, take: bool) -> Option<MixLevel> {
+        self.level.read(take)
     }
 
     /// obs#80: OBS frames pushed before the TX thread's first pull (not written, no overflow).
