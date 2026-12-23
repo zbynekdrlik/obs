@@ -1997,9 +1997,11 @@ static bool get_audio_and_video_packets(struct obs_output *output, struct encode
 
 /* obs#192: both first packets become 0 in this output, however far apart they were. An audio encoder
  * started while the video encoder already runs is not paired with it, so the sound moves against the
- * picture by up to half an audio packet, differently at each start. sound_shift_ms above 0: the sound
- * is later against the picture here than it was in OBS. It is not just the negated distance: priming
- * audio (dts at or below 0) keeps its time. Called with the new offsets set, before they are applied. */
+ * picture, differently at each start: usually by up to half an audio packet, but by up to a video frame
+ * plus the encoder's priming when the keyframe comes right after the start. sound_shift_ms above 0: the
+ * sound is later against the picture here than it was in OBS. It is not just the negated distance:
+ * priming audio (dts at or below 0) keeps its time. Called with the new offsets set, before they are
+ * applied. */
 static void log_start_offsets(struct obs_output *output, const struct encoder_packet *video,
 			      struct encoder_packet **audio)
 {
