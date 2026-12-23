@@ -3,12 +3,13 @@
  * encoder could not take is repeated in the stream and in the recording, and only OBS's closing
  * summary said so.
  *
- * Real libobs and libobs-opengl at 30 fps, with a raw video encoder that takes 0 or 100 ms a frame:
- *   1. fast, on the main mix: skipped=0
- *   2. held back on a GPU-rescale mix (as stream-snv's recording): skipped above 0, though the main
- *      mix's own counter stays 0
- *   3. nothing encodes: skipped=0 again
- *   4. held back on the main mix: skipped above 0
+ * Real libobs and libobs-opengl at 30 fps, with a raw and a texture (GPU) video encoder that take 0
+ * or 100 ms a frame, on the main mix and on a GPU-rescale mix (as stream-snv's recording), which has a
+ * skipped counter of its own:
+ *   - fast: skipped=0, also when the render stalls (that is lagged, and only lagged)
+ *   - held back: at 10 of 30 frames a second about 100 of a window's 150 are skipped, each counted
+ *     when it is missed
+ *   - nothing encodes: skipped=0
  *
  *   encoder-skipped-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
  *
@@ -34,8 +35,9 @@ static void expect(bool ok, const char *what)
 		failures++;
 }
 
-/* the audit lines seen, and the last one's skipped= (-1 = the token is not there) */
+/* the audit lines seen, and the last one's lagged= and skipped= (-1 = the token is not there) */
 static volatile long audit_lines;
+static volatile long audit_lagged = -1;
 static volatile long audit_skipped = -1;
 
 static void log_line(int level, const char *fmt, va_list args, void *param)
@@ -46,6 +48,8 @@ static void log_line(int level, const char *fmt, va_list args, void *param)
 	fprintf(stderr, "[%d] %s\n", level, line);
 	if (strncmp(line, "program-render-audit: ", 22) != 0)
 		return;
+	const char *lagged = strstr(line, " lagged=");
+	os_atomic_set_long(&audit_lagged, lagged ? atol(lagged + 8) : -1);
 	/* appended last: nothing follows the number */
 	const char *token = strstr(line, " skipped=");
 	char *end = NULL;
@@ -54,13 +58,24 @@ static void log_line(int level, const char *fmt, va_list args, void *param)
 	os_atomic_inc_long(&audit_lines);
 }
 
-/* skipped= of the second audit line from now: its whole 5 s window lies after this call */
-static long next_whole_window(void)
+static void next_audit_line(void)
 {
 	const long from = os_atomic_load_long(&audit_lines);
-	for (int i = 0; i < 1500 && os_atomic_load_long(&audit_lines) < from + 2; i++)
+	for (int i = 0; i < 1000 && os_atomic_load_long(&audit_lines) == from; i++)
 		os_sleep_ms(10);
-	expect(os_atomic_load_long(&audit_lines) >= from + 2, "the audit line keeps coming every 5 s");
+	expect(os_atomic_load_long(&audit_lines) > from, "the audit line keeps coming every 5 s");
+}
+
+/* skipped= of a 5 s window that lies wholly after this call; `stall`: the render waits 300 ms in it */
+static long next_whole_window(bool stall)
+{
+	next_audit_line();
+	if (stall) {
+		obs_enter_graphics();
+		os_sleep_ms(300);
+		obs_leave_graphics();
+	}
+	next_audit_line();
 	return os_atomic_load_long(&audit_skipped);
 }
 
@@ -95,6 +110,15 @@ static bool enc_encode(void *data, struct encoder_frame *frame, struct encoder_p
 	return true;
 }
 
+static bool enc_encode_texture(void *data, struct encoder_texture *texture, int64_t pts, uint64_t lock_key,
+			       uint64_t *next_key, struct encoder_packet *packet, bool *received)
+{
+	(void)texture;
+	(void)pts;
+	*next_key = lock_key;
+	return enc_encode(data, NULL, packet, received);
+}
+
 static void *out_create(obs_data_t *settings, obs_output_t *output)
 {
 	(void)settings;
@@ -120,13 +144,13 @@ static void out_packet(void *data, struct encoder_packet *packet)
 	(void)packet;
 }
 
-/* One session of the test encoder, `ms` a frame, on the main mix or on a GPU-rescale mix of its own.
+/* One session of the encoder `id`, `ms` a frame, on the main mix or on a GPU-rescale mix of its own.
  * Returns skipped= of a whole window inside it. */
-static long session(long ms, bool rescaled)
+static long session(const char *id, long ms, bool rescaled, bool stall)
 {
 	os_atomic_set_long(&encode_ms, ms);
 	os_atomic_set_long(&encoded, 0);
-	obs_encoder_t *enc = obs_video_encoder_create("test_188", "enc", NULL, NULL);
+	obs_encoder_t *enc = obs_video_encoder_create(id, "enc", NULL, NULL);
 	obs_output_t *out = obs_output_create("test_188", "out", NULL, NULL);
 	obs_encoder_set_video(enc, obs_get_video());
 	if (rescaled) {
@@ -135,11 +159,11 @@ static long session(long ms, bool rescaled)
 	}
 	obs_output_set_video_encoder(out, enc);
 	expect(obs_output_start(out), "the test output starts");
-	const long skipped = next_whole_window();
+	const long skipped = next_whole_window(stall);
+	expect(!stall || os_atomic_load_long(&audit_lagged) > 0, "the stalled render shows as lagged");
 	expect((obs_encoder_video(enc) != obs_get_video()) == rescaled, "the encoder runs on the mix the case names");
-	fprintf(stderr, "session %ld ms a frame, %s mix: encoded %ld, skipped=%ld, main mix's counter %u\n", ms,
-		rescaled ? "rescale" : "main", os_atomic_load_long(&encoded), skipped,
-		video_output_get_skipped_frames(obs_get_video()));
+	fprintf(stderr, "session %s %ld ms a frame, %s mix: encoded %ld, lagged=%ld skipped=%ld\n", id, ms,
+		rescaled ? "rescale" : "main", os_atomic_load_long(&encoded), os_atomic_load_long(&audit_lagged), skipped);
 	expect(os_atomic_load_long(&encoded) > 50, "the encoder got frames");
 	os_atomic_set_long(&encode_ms, 0); /* a held-back encoder keeps the lock the stop needs */
 	obs_output_force_stop(out);
@@ -189,13 +213,18 @@ int main(int argc, char **argv)
 	}
 
 	struct obs_encoder_info ei = {0};
-	ei.id = "test_188";
+	ei.id = "raw_188";
 	ei.type = OBS_ENCODER_VIDEO;
 	ei.codec = "h264";
 	ei.get_name = name;
 	ei.create = enc_create;
 	ei.destroy = ignore;
 	ei.encode = enc_encode;
+	obs_register_encoder(&ei);
+	ei.id = "texture_188";
+	ei.caps = OBS_ENCODER_CAP_PASS_TEXTURE;
+	ei.encode = NULL;
+	ei.encode_texture2 = enc_encode_texture;
 	obs_register_encoder(&ei);
 	struct obs_output_info oi = {0};
 	oi.id = "test_188";
@@ -209,11 +238,17 @@ int main(int argc, char **argv)
 	oi.encoded_packet = out_packet;
 	obs_register_output(&oi);
 
-	expect(session(0, false) == 0, "a fast encoder: skipped=0");
-	expect(session(100, true) > 0, "an encoder held back on a GPU-rescale mix: skipped above 0");
-	expect(video_output_get_skipped_frames(obs_get_video()) == 0, "the main mix's own counter does not know it");
-	expect(next_whole_window() == 0, "after it nothing encodes: skipped=0");
-	expect(session(100, false) > 0, "an encoder held back on the main mix: skipped above 0");
+	obs_enter_graphics();
+	expect(gs_nv12_available(), "the texture encoder gets textures");
+	obs_leave_graphics();
+
+	expect(session("raw_188", 0, false, true) == 0, "raw, fast, the render stalls: skipped=0");
+	expect(session("texture_188", 0, false, true) == 0, "texture, fast, the render stalls: skipped=0");
+	expect(session("raw_188", 100, true, false) > 75, "raw, held back on a GPU-rescale mix: most are skipped");
+	expect(session("texture_188", 100, true, false) > 75, "texture, held back on a GPU-rescale mix: most are skipped");
+	expect(session("raw_188", 100, false, false) > 75, "raw, held back on the main mix: most are skipped");
+	expect(session("texture_188", 100, false, false) > 75, "texture, held back on the main mix: most are skipped");
+	expect(next_whole_window(false) == 0, "after it nothing encodes: skipped=0");
 
 	obs_shutdown();
 
