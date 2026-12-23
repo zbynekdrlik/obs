@@ -5,7 +5,12 @@ stall: underruns 0->47, own_skips 0->10, 795 witnessed stalls. fixtures/soak_voi
 run's attempt 1 (run 46280758086, job 141402600369), a peer stall: own_skips 0->1, our counters
 flat. fixtures/soak_void/second (obs#180): window 2 of the v0.4.101 tag run (run 51052591702,
 attempt 1), measured after window 1 was void: the peer hears OBS's restart as 2.5 s of silence
-before the module test's baseline. The peer's status is trimmed to its engine's re-bootstrap
+before the module test's baseline. Three windows of 23.12.2026 (obs#199): fixtures/soak_void/resync
+(run 51284483623, attempt 1), one 23 ms stall that also restarted the TX schedule: tx_resyncs 0->1;
+fixtures/soak_void/pair (run 51284381628, attempt 1), two re-bootstraps in one second;
+fixtures/soak_void/short (run 51284483623, attempt 2, window 2), breaks of 0.35 to 1.02 ms after
+stalls under the margin. Their late-wake lines are older than its `oversleep_us` (`slept_late` adds
+it). The peer's status is trimmed to its engine's re-bootstrap
 fields, kept when they change.
 """
 
@@ -20,7 +25,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import soak_void as sv  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WINDOWS = {"main": (1795968509847, 1795969130338), "tag": (1795968246845, 1795968867331), "second": (1797942847900, 1797943468700)}
+WINDOWS = {
+    "main": (1795968509847, 1795969130338),
+    "tag": (1795968246845, 1795968867331),
+    "second": (1797942847900, 1797943468700),
+    "resync": (1798014505635, 1798015126098),
+    "pair": (1798014126693, 1798014747244),
+    "short": (1798016733889, 1798017354461),
+}
 
 
 def load(kind):
@@ -56,12 +68,28 @@ def rise(soak, name, before, after):
     ]
 
 
+def slept_late(soak, short_of_us=0):
+    """dante-input's late-wake lines with the field obs#199 added: the sleep returned as late as
+    the wake, less `short_of_us`."""
+    return [
+        re.sub(
+            r"(a late wake at \S+ behind )(\d+)( us \([^)]*\) \(obs#71\))$",
+            lambda m: f"{m.group(0)} oversleep_us={int(m.group(2)) - short_of_us}",
+            line,
+        )
+        for line in soak
+    ]
+
+
 class Void(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.main = load("main")
         cls.tag = load("tag")
         cls.second = load("second")
+        cls.resync = load("resync")
+        cls.pair = load("pair")
+        cls.short = load("short")
 
     def test_the_host_stall_window_is_void_with_every_re_bootstrap_explained(self):
         void, why = judge(self.main, "main")
@@ -365,6 +393,115 @@ class Void(unittest.TestCase):
         day = sv.day_of(1795968509847) + 86_400_000
         self.assertEqual(sv.after_midnight(day - 86_400_000 + 1000, day - 5000), day + 1000)
         self.assertEqual(sv.after_midnight(day - 3000, day - 5000), day - 3000)
+
+    # obs#199 A: a stall long enough to restart the TX schedule
+
+    def test_a_stall_that_restarted_the_tx_schedule_is_void(self):
+        void, why = judge(self.resync, "resync")
+        self.assertTrue(void, why)
+        self.assertIn("tx_resyncs 0->1", why)
+        self.assertIn("our TX schedule restart at 1798014813814: 2191 frames late, its sleep returned 23042 us late", why)
+
+    def test_a_tx_resync_without_a_schedule_restart_stands(self):
+        soak = [l for l in self.resync["soak"] if "the TX schedule starts again" not in l]
+        void, why = judge(self.resync, "resync", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("risen counters a re-bootstrap does not explain: tx_resyncs", why)
+
+    def test_more_tx_resyncs_than_schedule_restarts_stand(self):
+        void, why = judge(self.resync, "resync", soak=rise(self.resync["soak"], "tx_resyncs", 0, 2))
+        self.assertFalse(void)
+        self.assertIn("risen counters a re-bootstrap does not explain: tx_resyncs", why)
+
+    def test_a_schedule_restart_its_sleep_does_not_explain_stands(self):
+        # 2191 frames are 22823 us: a sleep 600 us short of that leaves time to our own work, and an
+        # unmeasured one proves nothing
+        for over in ("22200", "-"):
+            soak = [l.replace("oversleep_us=23042", f"oversleep_us={over}") for l in self.resync["soak"]]
+            void, why = judge(self.resync, "resync", soak=soak)
+            self.assertFalse(void)
+            self.assertIn("risen counters a re-bootstrap does not explain: tx_resyncs", why)
+
+    def test_a_schedule_restart_before_the_baseline_explains_nothing(self):
+        soak = [
+            l.replace("2026-12-23T08:33:33.814Z dante-input dlink:  WARN dstack::media::tx::schedule", "2026-12-23T08:28:30.000Z dante-input dlink:  WARN dstack::media::tx::schedule")
+            for l in self.resync["soak"]
+        ]
+        void, why = judge(self.resync, "resync", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("risen counters a re-bootstrap does not explain: tx_resyncs", why)
+
+    # obs#199 B: two re-bootstraps in one second
+
+    def test_two_re_bootstraps_in_a_second_each_with_its_own_late_sleep_are_void(self):
+        void, why = judge(self.pair, "pair", soak=slept_late(self.pair["soak"]))
+        self.assertTrue(void, why)
+        self.assertIn("ours at 1798014263988: 2 re-bootstrap(s), each wake's own sleep returned that late", why)
+
+    def test_two_re_bootstraps_without_their_own_sleep_stand(self):
+        # as recorded: the watch line has one oversleep for both; 600 us short: our work before it
+        for soak in (self.pair["soak"], slept_late(self.pair["soak"], 600)):
+            void, why = judge(self.pair, "pair", soak=soak)
+            self.assertFalse(void)
+            self.assertIn("ours at 1798014263988: 2 re-bootstrap(s)", why)
+
+    def test_two_re_bootstraps_with_one_wake_not_listed_stand(self):
+        soak = [l for l in slept_late(self.pair["soak"]) if "a late wake at 2026-12-23T08:24:23.809Z" not in l]
+        void, why = judge(self.pair, "pair", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("(1 of its wakes listed)", why)
+
+    # obs#199 C: a stall under the margin still makes packets late
+
+    def test_short_silences_right_after_a_stall_are_void(self):
+        void, why = judge(self.short, "short", soak=slept_late(self.short["soak"]))
+        self.assertTrue(void, why)
+        self.assertIn("tone break at 1798016981060: right after a 6.8 ms stall", why)
+
+    def test_a_late_wake_of_ours_without_its_own_sleep_explains_no_silence(self):
+        # as recorded, two breaks have only our wakes of 09:06:40.980 and 09:11:41.422 beside them
+        for soak in (self.short["soak"], slept_late(self.short["soak"], 600)):
+            void, why = judge(self.short, "short", soak=soak)
+            self.assertFalse(void)
+            self.assertEqual(
+                [p for p in why.replace("the rise stands: ", "").split("; ")],
+                [
+                    f"tone break at {at} ({ms} ms, silence): no re-bootstrap or peer skip beside it"
+                    for at, ms in ((1798016800982, "1.02"),) * 2 + ((1798017101424, "0.69"),) * 2
+                ],
+            )
+
+    def short_with(self, *breaks):
+        n = 22 + len(breaks)
+        soak = rise(slept_late(self.short["soak"]), "tone_gaps", 2, 2 + n)
+        return judge(self.short, "short", soak=soak, peer=self.short["peer"] + list(breaks))
+
+    def test_a_silence_longer_than_its_stall_stands(self):
+        # the witness's stall of 09:09:41.059 lasted 6.79 ms
+        void, why = self.short_with(self.brk("2026-12-23T09:09:41.067500", 7.0))
+        self.assertFalse(void)
+        self.assertIn("(7.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    def test_a_silence_a_little_after_a_stall_stands(self):
+        void, why = self.short_with(self.brk("2026-12-23T09:09:41.068000", 1.0))
+        self.assertFalse(void)
+        self.assertIn("(1.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    def test_a_silence_before_a_stall_ends_stands(self):
+        void, why = self.short_with(self.brk("2026-12-23T09:09:41.056000", 1.0))
+        self.assertFalse(void)
+        self.assertIn("(1.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    def test_a_silence_after_a_stall_too_short_to_lose_a_packet_stands(self):
+        # the witness's stall of 09:06:41.258 lasted 3.72 ms
+        void, why = self.short_with(self.brk("2026-12-23T09:06:41.260000", 1.0))
+        self.assertFalse(void)
+        self.assertIn("(1.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    def test_a_misplaced_break_after_a_stall_stands(self):
+        void, why = self.short_with(self.brk("2026-12-23T09:09:41.061000", 1.0, kind="misplaced"))
+        self.assertFalse(void)
+        self.assertIn("(1.00 ms, misplaced): no re-bootstrap or peer skip beside it", why)
 
     def test_nothing_rose_is_no_void(self):
         void, why = judge(self.tag, "tag", soak=with_fails(self.tag["soak"], drop_fails=True))
