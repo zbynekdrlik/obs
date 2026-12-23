@@ -448,6 +448,19 @@ class Void(unittest.TestCase):
         self.assertFalse(void)
         self.assertIn("risen counters a re-bootstrap does not explain: tx_resyncs", why)
 
+    def test_a_resync_the_baseline_line_already_shows_is_no_step_of_the_window(self):
+        base = sv.baseline_ms(self.resync["soak"], WINDOWS["resync"][0])
+        soak, shown = [], 0
+        for l in self.resync["soak"]:
+            m = sv.TX_RESYNCS.search(l)
+            if m and sv.sv.utc_ms(m.group(1)) >= base:
+                shown += sv.sv.utc_ms(m.group(1)) == base
+                l = l.replace(f"tx_resyncs={m.group(2)}", f"tx_resyncs={int(m.group(2)) + 1}")
+            soak.append(l)
+        self.assertEqual(shown, 1)
+        void, why = judge(self.resync, "resync", soak=rise(soak, "tx_resyncs", 1, 2))
+        self.assertTrue(void, why)
+
     # obs#199 B: two re-bootstraps in one second
 
     def test_two_re_bootstraps_in_a_second_each_with_its_own_late_sleep_are_void(self):
@@ -489,6 +502,29 @@ class Void(unittest.TestCase):
         void, why = judge(self.pair, "pair", soak=soak)
         self.assertFalse(void)
         self.assertIn("ours at 1798014263988: 2 re-bootstrap(s) (9000 us behind", why)
+
+    def test_a_wake_before_the_baseline_does_not_stand_in_for_one_of_a_pair(self):
+        # the baseline moved to 08:24:22.900, with a well explained wake just before it. An honest
+        # pair is void; one whose second wake is half our own work is not, though the wake before
+        # the baseline is explained
+        def pair_with(second):
+            soak = []
+            for l in slept_late(self.pair["soak"]):
+                if l.startswith("soak: 600 s from here"):
+                    soak.append("[300] 2026-12-23T08:24:22.900Z baseline")
+                if "a late wake at 2026-12-23T08:24:23.809Z" in l:
+                    soak.append(l.replace("08:24:23.809Z", "08:24:22.500Z").replace("6135", "6300"))
+                    l = l.replace("6135", "6739")
+                elif "a late wake at 2026-12-23T08:24:23.845Z" in l:
+                    l = l.replace("behind 6739", "behind 6200").replace("oversleep_us=6739", f"oversleep_us={second}")
+                soak.append(l)
+            return judge(self.pair, "pair", soak=rise(soak, "underruns", 0, 18), stall=[])
+
+        void, why = pair_with(6200)
+        self.assertTrue(void, why)
+        void, why = pair_with(3000)
+        self.assertFalse(void)
+        self.assertIn("ours at 1798014263988: 2 re-bootstrap(s)", why)
 
     # obs#199 C: a stall under the margin still makes packets late
 
