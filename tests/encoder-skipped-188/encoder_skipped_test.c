@@ -7,8 +7,8 @@
  * or 100 ms a frame, on the main mix and on a GPU-rescale mix (as stream-snv's recording), which has a
  * skipped counter of its own:
  *   - fast: skipped=0, also when the render stalls (that is lagged, and only lagged)
- *   - held back: at 10 of 30 frames a second about 100 of a window's 150 are skipped, each counted
- *     when it is missed
+ *   - held back: most of a window's 150 frames are skipped (the encoder's 10 frames a second are mostly
+ *     repeats), each counted when it is missed
  *   - nothing encodes: skipped=0
  *
  *   encoder-skipped-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
