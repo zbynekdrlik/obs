@@ -8,9 +8,8 @@
 //! says: the ingest maps the term, the previous term and the timecode ASRC's stamp through the HELD
 //! offset, a release that moves the placement by more than one packet places, the backstop places a
 //! jump the owed cap cannot hold, the ASRC is not fed while a hold runs, and the render thread leaves
-//! the shallow latch and both video-delay tracker calls alone meanwhile. (The Windows workflows
-//! that mirrored this list in pwsh were retired by issue 1505; the Windows boxes run the pinned obs
-//! release.)
+//! the shallow latch and both video-delay tracker calls alone meanwhile. (Both windows-genlock
+//! workflows mirror this list in pwsh: change them together.)
 //!
 //! Std-only on purpose: it runs under `cargo test` AND standalone
 //! (`CARGO_MANIFEST_DIR=<repo>/tests/vendored rustc --test --edition 2021 tests/genlock_audio_step_hold_wiring_1381.rs`).

@@ -13,25 +13,29 @@ A window whose checks failed is VOID only when ALL of these hold:
    its FAIL lines: a crash, a signal or a hang is never void;
 1. every failed check is a counter that did not stay flat (`FAIL: soak: ... did not rise (A then B)`);
    any other failure (a missing line, a dead device, a tone level) stands, and so does a risen
-   counter a re-bootstrap does not explain: only `underruns`, `own_skips` and `tone_gaps` may
-   rise (bounded in 5 and 6);
+   counter a re-bootstrap does not explain: only `underruns`, `own_skips`, `tone_gaps` and
+   `tx_resyncs` may rise (bounded in 5 and 6);
 2. at least one pump re-bootstrapped in the window, ours or the peer's;
 3. every re-bootstrap of ours (dlink's pump watch line in the soak log, once a second) was caused
    by a late wake and has runner evidence: the stall witness (a third process with no Dante code)
    saw a stall in that second, or the line counts that one re-bootstrap alone and its sleep
    returned past the margin and within 500 us of the wake's whole lateness (`oversleep_max_us`
-   vs `behind_max_us`: the thread was not run when its timer fired; dstack #339). Thread CPU
+   vs `behind_max_us`: the thread was not run when its timer fired; dstack #339). Several in one
+   second count when each one's own late-wake line says so (`oversleep_us`, obs#199). Thread CPU
    against wall is no evidence on these VMs (host steal counts as CPU, dstack#354);
 4. every re-bootstrap of the peer's (its status: `engine.rebootstraps`, `rebootstraps_late` and
    `late_wakes_recent` with each wake's own `oversleep_us`, unioned over the window's statuses)
    was a late wake whose own sleep returned at least half its lateness late (the peer runs dlink
    too: a witness overlap alone is a coincidence on a noisy runner), with the same evidence;
 5. `underruns` rose by exactly the blocks those re-bootstraps lost (the watch lines' `missed`),
-   and the peer's `own_skips` by at most its re-bootstraps;
+   the peer's `own_skips` by at most its re-bootstraps, and `tx_resyncs` by at most the restarts of
+   our TX schedule whose own sleep returned that late (obs#199);
 6. no pump second of ours is judged OURS, UNPROVEN, UNMEASURED or UNCLASSIFIED (soak_verdict.py's
    rules); `tone_gaps` rose by at most the breaks the peer logged, and each break starts beside a
-   re-bootstrap (ours or the peer's, -50..+250 ms) or, a 2-sample `misplaced` one, the peer's own
-   pump skip. A late wake within the margin is no evidence for a break.
+   re-bootstrap (ours or the peer's, -50..+250 ms), or, a 2-sample `misplaced` one, the peer's own
+   pump skip, or, a silence right at the end of a stall of 4 ms or more (-2..+5 ms, obs#199): a
+   packet has about 4 ms left on its way to the peer, less than the margin, so the silence is at
+   most the stall less those 4 ms. Any other late wake within the margin is no evidence for a break.
 The window starts at the module test's baseline (obs#180), not where OBS was started: a window
 after a void one begins with the silence of OBS's own restart, which the counters do not hold.
 Any doubt is "the rise stands" (exit 1). The window's evidence is kept either way.
@@ -72,11 +76,25 @@ SLACK_MS = 2
 # 128 frames / 96 kHz) and the peer hears up to one OBS audio tick of silence around it (~24 ms,
 # obs#56); a longer break is a dropout of its own.
 RUNNER_BREAK_MAX_MS = 100
+# obs#199: the shortest stall that can make a packet miss its play time at the peer, ms (the Dante
+# latency of 8.36 ms less the 4.3 ms a packet takes on a quiet run), and where, from the stall's
+# end, the silence of those packets starts. Narrow on purpose: chance must not fill it.
+LATE_PACKET_STALL_MS = 4.0
+SILENCE_BEFORE_MS = 2
+SILENCE_AFTER_MS = 5
+# our TX thread's schedule restart (dlink): frames late, its limit, its own sleep's lateness
+TX_RESTART = re.compile(
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})Z .*the TX schedule starts again .*?"
+    r"\blag=(\d+) max_lag=(\d+) oversleep_us=(\d+)"
+)
+TX_RESTART_APART_MS = 1000
+TX_RESYNCS = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})Z dante-input status: .*?\btx_resyncs=(\d+)")
 
 SUMMARY = re.compile(r"^soak: (\d+) failure\(s\)")
 # The counters a runner re-bootstrap may raise, each bounded below in judge(): our pump's lost
-# blocks, the peer's own skips and the tone gaps it heard (every break judged RUNNER/PEER). Any
-# other risen counter (holes, loss, TX resyncs, stamp jumps, ...) stands.
+# blocks, the peer's own skips and the tone gaps it heard (every break judged RUNNER/PEER).
+# `tx_resyncs` only by resyncs_explained(). Any other risen counter (holes, loss, stamp jumps, ...)
+# stands.
 EXPLAINED = ("underruns", "own_skips", "tone_gaps")
 RISE = re.compile(r"^FAIL: soak: (?:the peer's )?([a-z_]+)=? did not rise \((\d+) then (\d+)")
 FAIL = re.compile(r"^FAIL: ")
@@ -151,12 +169,65 @@ def evidenced(behind_us, oversleep_us, margin, alone):
     )
 
 
-def judge_ours(watch, seen, wake_list=(), peer_held=()):
+def tx_restarts(obs_lines, from_ms, to_ms):
+    """Our TX schedule's restarts in the window that its own late sleep explains, as (UTC ms,
+    reason). Each flow slot logs its own line: restarts within a second are one stall."""
+    out = []
+    for line in obs_lines:
+        m = TX_RESTART.search(line)
+        if not m or not from_ms <= sv.utc_ms(m.group(1)) <= to_ms:
+            continue
+        at = sv.utc_ms(m.group(1))
+        lag, limit, over = (int(m.group(i)) for i in (2, 3, 4))
+        if evidenced(lag * 1_000_000 // RATE_HZ, over, limit, alone=True) and all(
+            abs(at - seen) >= TX_RESTART_APART_MS for seen, _ in out
+        ):
+            out.append(
+                (at, f"our TX schedule restart at {at}: {lag} frames late, its sleep returned {over} us late")
+            )
+    return out
+
+
+def resyncs_explained(obs_lines, rose, from_ms, to_ms):
+    """The restarts that explain a rise of `tx_resyncs` by `rose`, or None. Each step of the counter
+    between two of our status lines needs as many restarts between those lines."""
+    steps, used, last = 0, [], None
+    restarts = tx_restarts(obs_lines, from_ms, to_ms)
+    for line in obs_lines:
+        m = TX_RESYNCS.search(line)
+        if not m or sv.utc_ms(m.group(1)) > to_ms:
+            continue
+        at, count = sv.utc_ms(m.group(1)), int(m.group(2))
+        if last is not None and at > from_ms and count > last[1]:
+            here = [why for t, why in restarts if last[0] < t <= at]
+            if count - last[1] > len(here):
+                return None
+            steps += count - last[1]
+            used += here
+        last = (at, count)
+    return used if steps == rose else None
+
+
+def late_packet_stalls(seen, wake_list, sleeps, peer_wake_list):
+    """The stalls that can make packets late, as (end_ms, ms): the witness's, and the late wakes of
+    our pump and the peer's whose own sleep returned about that late."""
+    out = [(e, e - s) for s, e in seen]
+    ours = [(w[0], w[1], sleeps.get(w[0])) for w in wake_list]
+    peers = [(w["unix_ms"], w["behind_us"], w.get("oversleep_us")) for w in peer_wake_list]
+    for at, behind, over in ours + peers:
+        if over is not None and over >= behind - OVERSLEEP_SLACK_US:
+            out.append((at, behind / 1000))
+    return [s for s in out if s[1] >= LATE_PACKET_STALL_MS]
+
+
+def judge_ours(watch, seen, wake_list=(), peer_held=(), sleeps=None):
     """(re-bootstraps, blocks lost, problems, reasons) of our watch lines. `wake_list` is
     dante-input's own late wakes (UTC ms at the wake, us behind, note): a re-bootstrap is matched
     to its wake by time, and the witness must overlap that wake's own late interval, or the
     peer's pump (another process) was held at the same instant (`peer_held`: its late wakes whose
-    own sleep returned that late, as (start_ms, end_ms))."""
+    own sleep returned that late, as (start_ms, end_ms)). `sleeps` is how late each of those
+    wakes' own sleep returned (UTC ms: us), where measured."""
+    sleeps = sleeps or {}
     reb = lost = 0
     problems, why = [], []
     used = set()
@@ -176,18 +247,25 @@ def judge_ours(watch, seen, wake_list=(), peer_held=()):
             for w in wake_list
             if at - WATCH_SPAN_MS < w[0] <= at and "re-bootstrapped" in w[2] and w[0] not in used
         ][:n]
+        # they are this line's only when the most late of them is the line's `behind_max_us`
+        behind, over, margin = (sv.num(f, k) for k in ("behind_max_us", "oversleep_max_us", "margin"))
+        listed = len(mine) == n and max(w[1] for w in mine) == behind
+
         def held(w):
             return witnessed(w[0] - w[1] / 1000, w[0], seen) or witnessed(w[0] - w[1] / 1000, w[0], peer_held)
 
-        if len(mine) == n and all(held(w) for w in mine):
+        if listed and all(held(w) for w in mine):
             used.update(w[0] for w in mine)
             why.append(
                 f"ours at {at}: {n} re-bootstrap(s), each wake in a witnessed host stall or with the "
                 "peer's pump held at the same instant"
             )
             continue
-        behind, over = sv.num(f, "behind_max_us"), sv.num(f, "oversleep_max_us")
-        if evidenced(behind, over, sv.num(f, "margin"), alone=(n == 1 and cause == "late")):
+        if listed and all(evidenced(w[1], sleeps.get(w[0]), margin, alone=True) for w in mine):
+            used.update(w[0] for w in mine)
+            why.append(f"ours at {at}: {n} re-bootstrap(s), each wake's own sleep returned that late")
+            continue
+        if evidenced(behind, over, margin, alone=(n == 1 and cause == "late")):
             why.append(f"ours at {at}: {behind} us behind, its sleep returned {over} us late (the scheduler's)")
             continue
         problems.append(
@@ -320,13 +398,21 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     seen = stall_intervals(stall_lines, day, from_ms)
     ours = our_watch(obs_lines, from_ms, to_ms)
     statuses = peer_statuses(status_lines, day, from_ms, to_ms)
-    reb, lost, problems, why = judge_ours(ours, seen, sv.wakes(obs_lines), peer_held(statuses, from_ms, to_ms))
+    our_wakes, sleeps = sv.wakes(obs_lines), sv.wake_sleeps(obs_lines)
+    window_wakes = [w for w in our_wakes if w[0] >= from_ms]
+    reb, lost, problems, why = judge_ours(ours, seen, window_wakes, peer_held(statuses, from_ms, to_ms), sleeps)
     peer_rise, peer_problems, peer_why = judge_peer(statuses, peer_watch(peer_lines), seen, from_ms, to_ms)
     problems += peer_problems
     why += peer_why
     if reb + peer_rise == 0:
         return False, "no pump re-bootstrapped: the rise is not a runner stall"
-    unexplained = sorted(k for k in risen if k not in EXPLAINED)
+    explained = set(EXPLAINED)
+    if "tx_resyncs" in risen:
+        restarts = resyncs_explained(obs_lines, risen["tx_resyncs"][1] - risen["tx_resyncs"][0], from_ms, to_ms)
+        if restarts is not None:
+            explained.add("tx_resyncs")
+            why += restarts
+    unexplained = sorted(k for k in risen if k not in explained)
     if unexplained:
         problems.append("risen counters a re-bootstrap does not explain: " + ", ".join(unexplained))
     if "underruns" in risen and risen["underruns"][1] - risen["underruns"][0] != lost:
@@ -342,8 +428,9 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     # Tone breaks: soak_verdict calls a break RUNNER next to ANY late wake, also one within the
     # margin that lost nothing (17% of a noisy window). Here a break counts only beside a
     # re-bootstrap inside the window (ours, or the peer's, each already required to have runner
-    # evidence; one before it is not judged and excuses nothing) or, for a
-    # 2-sample `misplaced` one, the peer's own pump skip; and tone_gaps may rise by at most the
+    # evidence; one before it is not judged and excuses nothing), or, for a
+    # 2-sample `misplaced` one, the peer's own pump skip, or, for a silence, right at the end of a
+    # stall long enough to make packets late, for no longer than it can (obs#199); and tone_gaps may rise by at most the
     # breaks the peer logged.
     # every channel's own break line (tone_gaps sums the peer's RX channels): judged one by one,
     # never merged, so a long break on one channel is not hidden behind the other's short one
@@ -357,11 +444,13 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > lines_in:
         b, a = risen["tone_gaps"]
         problems.append(f"tone_gaps rose {a - b}, the peer logged {lines_in} channel tone break line(s)")
-    reb_at = [w[0] for w in sv.wakes(obs_lines) if "re-bootstrapped" in w[2] and w[0] >= from_ms]
+    reb_at = [w[0] for w in our_wakes if "re-bootstrapped" in w[2] and w[0] >= from_ms]
     reb_at += [w["unix_ms"] for w in peer_wakes(statuses, from_ms, to_ms) if w.get("rebootstrap") and w["unix_ms"] >= from_ms]
     skips = [at for at in sv.peer_skips(peer_lines) if at >= from_ms]
+    stalls = late_packet_stalls(seen, our_wakes, sleeps, peer_wakes(statuses, from_ms, to_ms))
     for at, ms, kind in brks:
         start = at - round(ms)
+        cut = [s for e, s in stalls if kind == "silence" and ms <= s - LATE_PACKET_STALL_MS and -SILENCE_BEFORE_MS <= start - e <= SILENCE_AFTER_MS]
         if ms > RUNNER_BREAK_MAX_MS:
             problems.append(f"tone break at {at}: {ms:.2f} ms, longer than a re-bootstrap explains ({RUNNER_BREAK_MAX_MS} ms)")
             continue
@@ -369,6 +458,8 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
             why.append(f"tone break at {at}: beside a re-bootstrap")
         elif kind == "misplaced" and any(-sv.PEER_BEFORE_MS <= p - at <= sv.PEER_WATCH_MS for p in skips):
             why.append(f"tone break at {at}: the peer's own pump skip")
+        elif cut:
+            why.append(f"tone break at {at}: right after a {max(cut):.1f} ms stall")
         else:
             problems.append(f"tone break at {at} ({ms:.2f} ms, {kind}): no re-bootstrap or peer skip beside it")
     if problems:

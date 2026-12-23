@@ -36,7 +36,7 @@ BREAK = re.compile(
 )
 WAKE = re.compile(
     r"dante-input pump: a late wake at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})Z "
-    r"behind (\d+) us \(([^)]*)\)"
+    r"behind (\d+) us \(([^)]*)\)(?: \(obs#71\) oversleep_us=(\d+))?"
 )
 MINUTE = re.compile(r"dante-input pump: the last minute's latest wake (\d+) us behind")
 # the module test's log line: `[level] <UTC>Z <text>`
@@ -242,6 +242,13 @@ def wakes(obs_lines):
         if m:
             out.append((utc_ms(m.group(1)), int(m.group(2)), m.group(3)))
     return out
+
+
+def wake_sleeps(obs_lines):
+    """{UTC ms of a late wake of dante-input's: µs its own sleep returned late}, the measured ones
+    (obs#199)."""
+    found = (WAKE.search(line) for line in obs_lines)
+    return {utc_ms(m.group(1)): int(m.group(4)) for m in found if m and m.group(4)}
 
 
 def minutes(obs_lines):
