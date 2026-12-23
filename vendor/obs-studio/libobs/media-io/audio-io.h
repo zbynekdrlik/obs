@@ -213,6 +213,11 @@ typedef void (*audio_output_callback_t)(void *param, size_t mix_idx, struct audi
 
 EXPORT bool audio_output_connect(audio_t *video, size_t mix_idx, const struct audio_convert_info *conversion,
 				 audio_output_callback_t callback, void *param);
+/* obs#186: as audio_output_connect, for a callback without a deadline inside the tick (an audio
+ * encoder): it runs after the callbacks connected with audio_output_connect, over all mixes.
+ * audio_output_disconnect takes either. */
+EXPORT bool audio_output_connect_deferred(audio_t *video, size_t mix_idx, const struct audio_convert_info *conversion,
+					  audio_output_callback_t callback, void *param);
 EXPORT void audio_output_disconnect(audio_t *video, size_t mix_idx, audio_output_callback_t callback, void *param);
 
 /* camera-box issue 1381: what the audio thread spent its time on between two mixer ticks, as
