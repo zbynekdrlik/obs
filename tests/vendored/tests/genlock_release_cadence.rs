@@ -10,7 +10,7 @@
 //! 43.9–57.7 distinct fps of a 60 fps flow, invisible in the audit (8,511 ids lost with
 //! zero counter movement).
 //!
-//! The fix ports `vstack:cambox/src/probe/genlock.rs` `ReleaseCadence` (v2, cc815e73e) into
+//! The fix ports `vstack:vcapture/src/probe/genlock.rs` `ReleaseCadence` (v2, cc815e73e) into
 //! `vendor/obs-studio/libobs/obs-source.c`: the deadline comes from a LOCKED per-source
 //! boundary that advances exactly one interval per presented frame (slew-immune by
 //! construction); the wall clock only acquires the lock; and EVERY discarded frame is
@@ -68,7 +68,7 @@ fn cadence_state_and_counters_declared_on_obs_source() {
             internal.contains(field),
             "{OBS_INTERNAL}: #401 — cadence field `{field}` missing from obs_source; the \
              phase-locked release cadence (or its honest drop/relock/late-hold audit) \
-             reverted. Re-apply (mirror: vstack:cambox/src/probe/genlock.rs ReleaseCadence)."
+             reverted. Re-apply (mirror: vstack:vcapture/src/probe/genlock.rs ReleaseCadence)."
         );
     }
 }
@@ -85,7 +85,7 @@ fn release_is_phase_locked_not_per_tick_wall_compare() {
         "{OBS_SOURCE}: #401 — the phase-locked release cadence (locked boundary \
          genlock_locked_next_boundary_ns) is gone from the ts-align release; the per-tick \
          wall-compare release loses ~16 of 60 distinct fps at grid-aligned reserves. \
-         Re-apply (mirror: vstack:cambox/src/probe/genlock.rs ReleaseCadence::tick)."
+         Re-apply (mirror: vstack:vcapture/src/probe/genlock.rs ReleaseCadence::tick)."
     );
     // v2: the v1 WALL-DRIFT relock guard must be GONE. It compared `present_ts` against
     // `boundary + 2*interval + interval/4`, which EMBEDS the constant stamp→arrival skew
@@ -97,7 +97,7 @@ fn release_is_phase_locked_not_per_tick_wall_compare() {
         "{OBS_SOURCE}: #401 v2 — the v1 wall-drift relock guard (2*interval + interval/4 \
          vs present_ts − boundary) is BACK; it embeds the constant stamp→arrival skew and \
          relock-storms live (canary: dropped_due 2918/4202, relocks 1076). Use the \
-         queue-depth guard (GENLOCK_QDEPTH_RELOCK) — mirror: vstack:cambox/src/probe/genlock.rs \
+         queue-depth guard (GENLOCK_QDEPTH_RELOCK) — mirror: vstack:vcapture/src/probe/genlock.rs \
          ReleaseCadence::tick (v2)."
     );
     // v2: the QUEUE-DEPTH backlog guard must be present — a named constant so the
@@ -107,7 +107,7 @@ fn release_is_phase_locked_not_per_tick_wall_compare() {
         src.contains("GENLOCK_QDEPTH_RELOCK"),
         "{OBS_SOURCE}: #401 v2 — the queue-depth backlog guard (GENLOCK_QDEPTH_RELOCK) is \
          missing; without it a genuine stall's backlog never re-locks to the live edge. \
-         Mirror vstack:cambox/src/probe/genlock.rs ReleaseCadence::QDEPTH_RELOCK_MARGIN."
+         Mirror vstack:vcapture/src/probe/genlock.rs ReleaseCadence::QDEPTH_RELOCK_MARGIN."
     );
     // #859: the threshold must be RELATIVE to the depth each source's own configured latency
     // implies, not a bare constant. The pre-#859 code compared against the bare 6, whose comment
@@ -124,7 +124,7 @@ fn release_is_phase_locked_not_per_tick_wall_compare() {
          against a bare constant, which a deep-latency source exceeds permanently (steady depth \
          ~28 at 923 ms) and which therefore relocks every tick and sheds paired duplicate/skip \
          frames. Mirror: vstack:rig/core/src/genlock_backlog.rs backlog_relock_threshold (Tier-0 unit-tested) \
-         and vstack:cambox/src/probe/genlock.rs ReleaseCadence::backlog_relock_qdepth."
+         and vstack:vcapture/src/probe/genlock.rs ReleaseCadence::backlog_relock_qdepth."
     );
     // The margin must stay the ORIGINAL 6 — #859 changed what the threshold is RELATIVE TO, it
     // did not widen the tolerance. A bumped margin would be exactly the "widen the threshold to
@@ -138,7 +138,7 @@ fn release_is_phase_locked_not_per_tick_wall_compare() {
     // reference (and its three cadence tests) before touching the C.
     assert!(
         src.contains("ReleaseCadence"),
-        "{OBS_SOURCE}: #401 — the mirror pointer to vstack:cambox/src/probe/genlock.rs ReleaseCadence is \
+        "{OBS_SOURCE}: #401 — the mirror pointer to vstack:vcapture/src/probe/genlock.rs ReleaseCadence is \
          gone; the C and Rust implementations will drift apart silently. Re-apply."
     );
 }
@@ -184,7 +184,7 @@ fn audit_line_exposes_cadence_counters() {
 fn backward_step_recovery_survives_the_cadence() {
     // #147/#269: the backward wall-clock step re-anchor (present OLDEST, preserve the
     // buffer, count once per event) must remain intact alongside the cadence — the
-    // cadence must not regress it. (tests/genlock_preload.rs guards the full #147
+    // cadence must not regress it. (vstack:vcapture/tests/genlock_preload.rs guards the full #147
     // contract probe-gated; this default-features guard pins the composition.)
     // #1009: the detection is the RE-QUALIFIED one (margin + sustain), and leaving a
     // regime must SELF-HEAL the configured hold (genlock_backward_regime_end zeroes the
@@ -224,26 +224,26 @@ fn steady_multi_consumes_at_an_integer_source_multiple_of_the_canvas() {
     // and retire the older matured one(s) into genlock_dropped_due — a uniform every-Nth-frame
     // cadence tracking real time, slew-immune (keys on the boundary, not the wall). N==1 keeps the
     // present-oldest lossless-drain path byte-identical. Behavioral RED->GREEN proof is
-    // vstack:cambox/src/probe/genlock.rs `cadence_60_into_30_presents_uniform_every_second_frame`; this
+    // vstack:vcapture/src/probe/genlock.rs `cadence_60_into_30_presents_uniform_every_second_frame`; this
     // default-features guard pins the C port so a subtree-pull or edit can't silently revert it.
     let src = squish(&vendor_file(OBS_SOURCE));
     // #726 STICKY-N (win5/win6 residual): the per-tick front-2 measurement is jitter-sensitive
     // (reads inconclusive on num<2 / a non-monotonic clock-step seam), so the detector is split
     // into a MEASURE (0 = inconclusive) and a STICKY effective helper that bridges an inconclusive
-    // tick with the last confirmed multiple. Mirror: vstack:cambox/src/probe/genlock.rs
+    // tick with the last confirmed multiple. Mirror: vstack:vcapture/src/probe/genlock.rs
     // ReleaseCadence::measure_source_multiple / effective_source_multiple.
     assert!(
         src.contains("static inline uint32_t genlock_measure_source_multiple("),
         "{OBS_SOURCE}: #726 — the stamp-grid measurement (genlock_measure_source_multiple, \
          0 = inconclusive) is gone; the 60->30 STEADY cadence would crawl+jump again. Mirror: \
-         vstack:cambox/src/probe/genlock.rs ReleaseCadence::measure_source_multiple."
+         vstack:vcapture/src/probe/genlock.rs ReleaseCadence::measure_source_multiple."
     );
     assert!(
         src.contains("static inline uint32_t genlock_effective_source_multiple("),
         "{OBS_SOURCE}: #726 STICKY-N — the sticky effective-multiple helper \
          (genlock_effective_source_multiple, latch + bridge) is gone; an inconclusive front-2 tick \
          would fall back to the present-oldest CRAWL (win5/win6 residual). Mirror: \
-         vstack:cambox/src/probe/genlock.rs ReleaseCadence::effective_source_multiple."
+         vstack:vcapture/src/probe/genlock.rs ReleaseCadence::effective_source_multiple."
     );
     assert!(
         src.contains("source->genlock_last_known_n = fresh"),
@@ -289,7 +289,7 @@ fn sticky_n_latch_lifecycle_and_robust_measure_741() {
     // uniform=0.481, histogram {1:295,2:407,3:102,7:39}) because the sticky-N detector kept
     // reading INCONCLUSIVE. Three code changes fix it; each is pinned here so a subtree-pull or
     // edit can't silently revert one. Behavioral RED→GREEN proof:
-    // vstack:cambox/src/probe/genlock.rs `measure_scans_past_a_degenerate_front_pair_741` +
+    // vstack:vcapture/src/probe/genlock.rs `measure_scans_past_a_degenerate_front_pair_741` +
     // `backlog_relock_preserves_the_confirmed_multiple_741` (probe-gated); this default-features
     // guard pins the C port.
     let raw = vendor_file(OBS_SOURCE);
@@ -323,7 +323,7 @@ fn sticky_n_latch_lifecycle_and_robust_measure_741() {
         "{OBS_SOURCE}: #741/#707 B2 — the BACKLOG-STORM relock branch still clears \
          genlock_last_known_n; a queue-depth relock is NOT a rate change, and clearing there \
          re-crawls the next inconclusive tick and re-triggers the relock (self-sustaining crawl). \
-         Mirror: vstack:cambox/src/probe/genlock.rs ReleaseCadence::tick backlog branch (no latch clear)."
+         Mirror: vstack:vcapture/src/probe/genlock.rs ReleaseCadence::tick backlog branch (no latch clear)."
     );
 
     // (b) genlock_measure_source_multiple must SCAN the first K queue entries for a
@@ -333,7 +333,7 @@ fn sticky_n_latch_lifecycle_and_robust_measure_741() {
         raw.contains("GENLOCK_MEASURE_SCAN_DEPTH"),
         "{OBS_SOURCE}: #741/#707 B2 — genlock_measure_source_multiple no longer scans the first K \
          queue entries (GENLOCK_MEASURE_SCAN_DEPTH) for a strictly-increasing pair; a duplicate \
-         front stamp reads INCONCLUSIVE and the release crawls. Mirror: vstack:cambox/src/probe/genlock.rs \
+         front stamp reads INCONCLUSIVE and the release crawls. Mirror: vstack:vcapture/src/probe/genlock.rs \
          ReleaseCadence::measure_source_multiple."
     );
 
@@ -365,7 +365,7 @@ fn sticky_n_latch_field_declared_on_obs_source() {
         internal.contains("uint32_t genlock_last_known_n;"),
         "{OBS_INTERNAL}: #726 — the sticky-N latch field `uint32_t genlock_last_known_n;` is \
          missing from obs_source; the per-tick front-2 detector would crawl on inconclusive \
-         ticks again (win5/win6 residual). Mirror: vstack:cambox/src/probe/genlock.rs ReleaseCadence::last_known_n."
+         ticks again (win5/win6 residual). Mirror: vstack:vcapture/src/probe/genlock.rs ReleaseCadence::last_known_n."
     );
 }
 
@@ -384,7 +384,7 @@ fn slew_limited_settle_back_drain_present_and_wired_in_859() {
         internal.contains("uint64_t genlock_ticks_since_drain;"),
         "{OBS_INTERNAL}: #859 follow-up — the drain rate-limit counter \
          `uint64_t genlock_ticks_since_drain;` is missing from obs_source; the slew-limited \
-         drain has no way to bound its own rate. Mirror: vstack:cambox/src/probe/genlock.rs \
+         drain has no way to bound its own rate. Mirror: vstack:vcapture/src/probe/genlock.rs \
          ReleaseCadence::ticks_since_last_drain."
     );
 
@@ -408,7 +408,7 @@ fn slew_limited_settle_back_drain_present_and_wired_in_859() {
         "{OBS_SOURCE}: #859 follow-up — the slew-limited drain decision helper \
          (genlock_should_drain_one) is gone; the FIFO would park at a setpoint-change overshoot \
          indefinitely again. Mirror: vstack:rig/core/src/genlock_backlog.rs should_drain_one (Tier-0 tested) / \
-         vstack:cambox/src/probe/genlock.rs ReleaseCadence::should_drain_one."
+         vstack:vcapture/src/probe/genlock.rs ReleaseCadence::should_drain_one."
     );
     // Wired IN, not merely defined — the same "assert the call site, not just the helper"
     // discipline the #859 backlog-threshold test above already applies.
@@ -452,7 +452,7 @@ fn raw_drain_erases_index_zero(raw: &str) -> bool {
 /// issue 1367 D1 moved N>=2 sources to the grid-exact release, so the shed now serves the N==1
 /// STEADY branch only (its source wrapper routes an N==1 tick to the pin-derived depth). Mirror of vstack:rig/core/src/genlock_backlog.rs
 /// should_converge_phase (Tier-0 tested) + the C-vs-Rust parity gate
-/// tests/genlock_relock_selection_parity.rs.
+/// vstack:vcapture/tests/genlock_relock_selection_parity.rs.
 #[test]
 fn phase_convergence_present_and_wired_in_1049() {
     let src = squish(&vendor_file(OBS_SOURCE));
@@ -551,7 +551,7 @@ fn phase_convergence_present_and_wired_in_1049() {
 /// render tick's SCHEDULED instant (review round 2: `video_sleep` catches a late tick up without
 /// losing its slot, so the processing wall of a late tick over-reads the conveyor). Mirrors:
 /// vstack:rig/core/src/genlock_n1_depth.rs n1_shed_due / should_hold_n1_phase / n1_tick_wall_ns + the C-vs-Rust
-/// parity gates in tests/genlock_relock_selection_parity.rs.
+/// parity gates in vstack:vcapture/tests/genlock_relock_selection_parity.rs.
 #[test]
 fn n1_pin_derived_depth_present_and_wired_1367() {
     let raw = vendor_file(OBS_SOURCE);
@@ -805,7 +805,7 @@ fn relock_events_log_phase_evidence_940() {
 /// render-tick boundary on the 1970 grid, which loses 10 ns per second against it (0.864 ms per
 /// day) — the deep `NDI 2ME PGM` FIFO depth walked with the calendar date. Both call sites must
 /// go through the shared header, and the old 1970 tick formula must be gone. The ARITHMETIC is
-/// proven by the compiled C-vs-Rust gate in tests/genlock_grid_parity_1355.rs; this
+/// proven by the compiled C-vs-Rust gate in vstack:vcapture/tests/genlock_grid_parity_1355.rs; this
 /// guards the wiring.
 #[test]
 fn deadline_and_render_tick_share_the_per_second_grid_1355() {
@@ -843,8 +843,8 @@ fn deadline_and_render_tick_share_the_per_second_grid_1355() {
 /// #1355 part 3 — per-input DUPLICATE / MISSING stamp-interval counters: tracked on ARRIVAL at the
 /// producer push site (arrival order, after the received counter), reset with the timeline at the
 /// explicit flush, and printed on the `genlock-fifo audit` line as `stamp_dup=` / `stamp_gap=`
-/// (parsed by vstack:cambox/src/jitter_audit.rs). The counting rules are proven by the C-vs-Rust gate in
-/// tests/genlock_grid_parity_1355.rs; this guards the wiring.
+/// (parsed by vstack:vcapture/src/jitter_audit.rs). The counting rules are proven by the C-vs-Rust gate in
+/// vstack:vcapture/tests/genlock_grid_parity_1355.rs; this guards the wiring.
 #[test]
 fn stamp_dup_and_gap_are_tracked_on_arrival_and_printed_1355() {
     let internal = squish(&vendor_file(OBS_INTERNAL));
@@ -869,7 +869,7 @@ fn stamp_dup_and_gap_are_tracked_on_arrival_and_printed_1355() {
         "{OBS_SOURCE}: #1355 — the arrival-side stamp tracking call must exist exactly once."
     );
     // At the producer push site: after the received count and the #99 producer-side peak update
-    // (kept right after the count — tests/genlock_preload.rs pins that distance), before the
+    // (kept right after the count — vstack:vcapture/tests/genlock_preload.rs pins that distance), before the
     // push path releases async_mutex. That is ARRIVAL order, under the same lock.
     let received = src
         .find("source->genlock_frames_received++;")
@@ -1139,7 +1139,7 @@ fn relock_selection_is_phase_anchored_not_newest_due_1003() {
     // The stale-anchor self-heal: a BACKLOG relock that would shed nothing is proof the
     // anchor cannot describe a queue this deep. Issue 1367 widened the same guard to an anchor
     // more than one canvas tick behind the configured phase (an arrival burst); the reset
-    // itself is unchanged. Wiring: tests/genlock_relock_stale_parity_1367.rs.
+    // itself is unchanged. Wiring: vstack:vcapture/tests/genlock_relock_stale_parity_1367.rs.
     assert!(
         src.contains("if ((sel_1003 == 0 || stale_1367) && source->genlock_phase_anchor_ns != 0)"),
         "{OBS_SOURCE}: #1003 — the BACKLOG branch's stale-anchor self-heal is gone. Without \

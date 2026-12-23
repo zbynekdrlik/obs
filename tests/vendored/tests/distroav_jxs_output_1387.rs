@@ -427,7 +427,18 @@ fn the_output_is_created_from_its_settings_file_and_started_only_when_it_says_so
     let gate = init[..started]
         .rfind("if (enabled")
         .expect("start gated on enabled");
-    assert!(gate < started);
+    let wanted = init
+        .find("o->wanted = true;")
+        .expect("a wanted output is retried");
+    assert!(gate < wanted && wanted < started);
+    // the one place that starts it, and the retry loop only starts a wanted output
+    let try_start = function_body(&out, "static void jxs_output_try_start(");
+    assert!(try_start.contains("const bool ok = obs_output_start(output);"));
+    let retry = function_body(&out, "static void jxs_output_retry_loop(");
+    assert!(retry.contains("const bool wanted = o && o->wanted.load();"));
+    assert!(retry.contains(
+        "if (cb_jxs_out_retry_due(&g_retry, wanted, active, now))\n\t\t\tjxs_output_try_start(output, now);"
+    ));
     let deinit = function_body(&out, "void camera_box_jxs_output_deinit()");
     let stop = deinit.find("obs_output_stop(g_jxs_output);").unwrap();
     let release = deinit.find("obs_output_release(g_jxs_output);").unwrap();

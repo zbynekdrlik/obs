@@ -1,9 +1,9 @@
 //! Issue 1425 (E3 slices S4 + S4v, design 6225701358) — the WIRING of the ARRIVAL rebase in
 //! `source_output_audio_data` and of the media-clock stamps of the vendored `vlc-video` plugin.
 //!
-//! The decision is pinned by `tests/genlock_audio_asrc_basis_parity_1425.rs` (C == Rust), the behaviour
+//! The decision is pinned by `vstack:vcapture/tests/genlock_audio_asrc_basis_parity_1425.rs` (C == Rust), the behaviour
 //! through the shipped ingest by `obs:tests/vendored/tests/genlock_audio_arrival_rebase_1425.rs`, the 8 h two-clock model by
-//! `vstack:cambox/src/asrc_arrival_rebase_bench.rs`, the VLC mapping by `tests/vlc_video_media_clock_1425.rs`. This
+//! `vstack:vcapture/src/asrc_arrival_rebase_bench.rs`, the VLC mapping by `camera-box:tests/vlc_video_media_clock_1425.rs`. This
 //! file pins that the code CALLS them where the design says: the stamp-domain rebase right after the
 //! direct-stamp detection and before the smoothing, the system-domain rebase under `audio_buf_mutex`
 //! before the push-back check, the count recorded before the lock is released and printed after it, and
@@ -11,7 +11,7 @@
 //! in pwsh were retired by issue 1505; the Windows boxes run the pinned obs release.)
 //!
 //! Std-only on purpose: it runs under `cargo test` AND standalone
-//! (`CARGO_MANIFEST_DIR=<repo> rustc --test --edition 2021 tests/genlock_audio_arrival_rebase_wiring_1425.rs`).
+//! (`CARGO_MANIFEST_DIR=<repo>/tests/vendored rustc --test --edition 2021 tests/genlock_audio_arrival_rebase_wiring_1425.rs`).
 //! Every anchor is whitespace-squished.
 
 use std::fs;

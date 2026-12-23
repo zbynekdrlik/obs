@@ -17,7 +17,7 @@
 //!
 //! This is a SOURCE-level guard (same convention as `obs:tests/vendored/tests/obs_updater_disabled.rs`): a future
 //! `/update-av-stack` `git subtree pull` that silently drops the rework fails CI here. The behaviour
-//! itself is executed by `tests/genlock_render_tick_pin_1357.rs` (the block lifted and compiled:
+//! itself is executed by `camera-box:tests/genlock_render_tick_pin_1357.rs` (the block lifted and compiled:
 //! parity, a syscall trace, and real-thread inheritance).
 
 use std::path::PathBuf;

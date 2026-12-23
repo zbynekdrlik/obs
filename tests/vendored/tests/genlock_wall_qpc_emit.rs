@@ -10,14 +10,14 @@
 //! #800 adds a `wall_qpc_drift_ms=%lld` term to the ~5 s `genlock-fifo audit` line (a `static`
 //! helper `genlock_wall_qpc_drift_ms()` anchored at the first tick), so one grep of a captured
 //! day answers the drift question offline. Parsed by the input-side `AuditSample` family in
-//! `vstack:cambox/src/jitter_audit.rs`.
+//! `vstack:vcapture/src/jitter_audit.rs`.
 //!
 //! This guard is STD-ONLY (no `use camera_box`, not probe-gated) so it gives an observable local
 //! RED→GREEN via the standalone-rustc recipe (`.claude/rules/vendored-libobs-change-safety.md`,
 //! #1026), even though the vendored C only compiles on CI:
 //!
 //! ```text
-//! CARGO_MANIFEST_DIR=<worktree-abs> rustc --test --edition 2021 tests/genlock_wall_qpc_emit.rs -o /tmp/t && /tmp/t
+//! CARGO_MANIFEST_DIR=<worktree-abs>/tests/vendored rustc --test --edition 2021 tests/genlock_wall_qpc_emit.rs -o /tmp/t && /tmp/t
 //! ```
 
 use std::fs;
@@ -34,7 +34,7 @@ const OBS_SOURCE: &str = "vendor/obs-studio/libobs/obs-source.c";
 #[test]
 fn audit_line_emits_the_wall_qpc_drift_term() {
     let src = read(OBS_SOURCE);
-    // The exact format token the parser (`vstack:cambox/src/jitter_audit.rs` AuditSample.wall_qpc_drift_ms)
+    // The exact format token the parser (`vstack:vcapture/src/jitter_audit.rs` AuditSample.wall_qpc_drift_ms)
     // reads. Signed (`%lld` / long long), same shape as ts_head_skew_ms.
     assert!(
         src.contains("wall_qpc_drift_ms=%lld"),

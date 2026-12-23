@@ -2,9 +2,9 @@
 //! the timecode ASRC's placement re-seed and the beyond-cap backstop.
 //!
 //! The decisions are pinned elsewhere: `vstack:rig/core/src/genlock_audio_pairing.rs` `audio_step_hold` (its C port by
-//! `tests/genlock_audio_step_hold_parity_1381.rs`), the compensator's re-seed and backstop by
-//! `tests/asrc_compensator_parity_1367.rs`, the behaviour by the two-clock bench
-//! `vstack:cambox/src/asrc_timecode_step_bench.rs`. This file pins that `obs-source.c` CALLS them where the design
+//! `vstack:vcapture/tests/genlock_audio_step_hold_parity_1381.rs`), the compensator's re-seed and backstop by
+//! `vstack:vcapture/tests/asrc_compensator_parity_1367.rs`, the behaviour by the two-clock bench
+//! `vstack:vcapture/src/asrc_timecode_step_bench.rs`. This file pins that `obs-source.c` CALLS them where the design
 //! says: the ingest maps the term, the previous term and the timecode ASRC's stamp through the HELD
 //! offset, a release that moves the placement by more than one packet places, the backstop places a
 //! jump the owed cap cannot hold, the ASRC is not fed while a hold runs, and the render thread leaves
@@ -13,7 +13,7 @@
 //! release.)
 //!
 //! Std-only on purpose: it runs under `cargo test` AND standalone
-//! (`CARGO_MANIFEST_DIR=<repo> rustc --test --edition 2021 tests/genlock_audio_step_hold_wiring_1381.rs`).
+//! (`CARGO_MANIFEST_DIR=<repo>/tests/vendored rustc --test --edition 2021 tests/genlock_audio_step_hold_wiring_1381.rs`).
 //! Every anchor is whitespace-squished.
 
 use std::fs;

@@ -1,6 +1,6 @@
 //! Issue 1367 (Option 3) — a std-only static guard that the genlock AUDIO placement is WIRED, not
 //! just defined: the pure helpers (held to `vstack:rig/core/src/genlock_audio_pairing.rs` by
-//! `tests/genlock_audio_pairing_parity.rs`) must actually be called at the three seams.
+//! `vstack:vcapture/tests/genlock_audio_pairing_parity.rs`) must actually be called at the three seams.
 //!
 //! 1. The render thread tracks the source's REAL stamp->present delay at the tick's SCHEDULED
 //!    instant (`genlock_video_delay_track` fed by `genlock_n1_tick_wall_now(wall_now)` and the head).
@@ -18,7 +18,7 @@
 //! cg feed's video on win-resolume).
 //!
 //! Std-only on purpose: it runs under `cargo test` AND standalone
-//! (`CARGO_MANIFEST_DIR=<repo> rustc --test --edition 2021 tests/genlock_audio_timecode_placement_1367.rs`).
+//! (`CARGO_MANIFEST_DIR=<repo>/tests/vendored rustc --test --edition 2021 tests/genlock_audio_timecode_placement_1367.rs`).
 //! Every anchor is whitespace-squished (`split_whitespace`), so a reflow of the C does not break
 //! it.
 

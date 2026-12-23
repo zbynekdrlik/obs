@@ -7,8 +7,7 @@
 //! 3. the genlock contract is anchored: the I422 frame stamped with timecode x 100 through
 //!    `obs_source_output_video`, the genlock exports, an `update()` that never blocks, the
 //!    registration and the CMake option that only the strih build turns on;
-//! 4. libobs' audit line under a JPEG XS input's name is read by the existing parser, and the
-//!    source's own status line is never mistaken for one.
+//! 4. the source's own log lines are never mistaken for libobs' audit line.
 
 #[path = "support/vstack.rs"]
 mod vstack;
@@ -330,7 +329,8 @@ fn the_status_line_of_a_jpeg_xs_input_is_not_a_genlock_audit_line() {
     // camera-box reads `genlock-fifo audit` lines by that marker
     let s = read(SOURCE);
     assert!(s.contains("\"jxs-source '%s': fps=%.2f frames=%\" PRIu64"));
-    assert!(!s.contains("\"genlock-fifo audit"));
+    let code: Vec<&str> = s.lines().filter(|l| l.contains('"')).collect();
+    assert!(!code.iter().any(|l| l.contains("genlock-fifo audit")));
 }
 
 #[test]

@@ -3,9 +3,9 @@
 //!
 //! The decisions are pinned elsewhere: `vstack:rig/core/src/genlock_audio_pairing.rs` `audio_asrc_placement` /
 //! `audio_place_measured` / `audio_asrc_rate_point` (their C port by
-//! `tests/genlock_audio_asrc_basis_parity_1425.rs`), the behaviour by the two-clock bench
-//! `vstack:cambox/src/asrc_stamp_bench.rs` (+ its `asrc_stamp_bench_stall.rs` rows), the compensator's confirmed
-//! booking by `tests/asrc_compensator_stamp_parity_1425.rs`. This file pins that `obs-source.c`
+//! `vstack:vcapture/tests/genlock_audio_asrc_basis_parity_1425.rs`), the behaviour by the two-clock bench
+//! `vstack:vcapture/src/asrc_stamp_bench.rs` (+ its `asrc_stamp_bench_stall.rs` rows), the compensator's confirmed
+//! booking by `vstack:vcapture/tests/asrc_compensator_stamp_parity_1425.rs`. This file pins that `obs-source.c`
 //! CALLS them where the designs say:
 //!
 //! - round 2: whether THIS packet's stamps are direct is a local of the audio path
@@ -22,7 +22,7 @@
 //!
 //! (The Windows workflows that mirrored these lists in pwsh were retired by issue 1505; the Windows
 //! boxes run the pinned obs release.) Std-only on purpose: it runs under `cargo test` AND standalone
-//! (`CARGO_MANIFEST_DIR=<repo> rustc --test --edition 2021 tests/genlock_audio_stamp_basis_wiring_1425.rs`).
+//! (`CARGO_MANIFEST_DIR=<repo>/tests/vendored rustc --test --edition 2021 tests/genlock_audio_stamp_basis_wiring_1425.rs`).
 //! Every anchor is whitespace-squished.
 
 use std::fs;

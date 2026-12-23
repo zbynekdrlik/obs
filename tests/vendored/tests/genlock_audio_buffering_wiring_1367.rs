@@ -2,7 +2,7 @@
 //! and the shipped C behaves as decided.
 //!
 //! Std-only (no `camera_box::`), so it runs standalone with plain rustc:
-//! `CARGO_MANIFEST_DIR=<wt> rustc --edition 2021 --test tests/genlock_audio_buffering_wiring_1367.rs`.
+//! `CARGO_MANIFEST_DIR=<wt>/tests/vendored rustc --edition 2021 --test tests/genlock_audio_buffering_wiring_1367.rs`.
 //!
 //! - The wiring anchors: `obs_reset_audio2` takes the pure plan (never the caller's fixed flag),
 //!   the reset log names the floor, `audio_callback` raises a floor first and keeps OBS's own
