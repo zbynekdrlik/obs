@@ -1232,6 +1232,7 @@ fn pump_wakes_of(l: &Link) -> (usize, u64, Vec<status::LateWake>, Option<u64>) {
                     unix_ms: w.unix_ms,
                     behind_us: w.behind_us,
                     rebootstrap: w.rebootstrap,
+                    oversleep_us: w.oversleep_us,
                 })
                 .collect();
             (Arc::as_ptr(&s) as usize, total, recent)

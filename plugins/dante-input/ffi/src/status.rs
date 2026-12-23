@@ -400,12 +400,15 @@ pub struct Pump {
 }
 
 /// One pump wake one block or more behind its due time (dstack's `stream::wake::LateWake`, which
-/// dlink does not name; obs#71): its wall time, how far behind, whether the pump re-bootstrapped.
+/// dlink does not name; obs#71): its wall time, how far behind, whether the pump re-bootstrapped,
+/// and how late its own sleep returned (`None` unmeasured; obs#199): near `behind_us`, the scheduler
+/// did not run the thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LateWake {
     pub unix_ms: u64,
     pub behind_us: u64,
     pub rebootstrap: bool,
+    pub oversleep_us: Option<u64>,
 }
 
 /// The most late-wake lines one status window logs; the rest are summed in one line.
@@ -459,14 +462,16 @@ impl WakeLog {
             .take(LATE_WAKE_LINES)
             .map(|w| {
                 format!(
-                    "dante-input pump: a late wake at {} behind {} us ({}) (obs#71)",
+                    "dante-input pump: a late wake at {} behind {} us ({}) (obs#71) oversleep_us={}",
                     utc_ms(w.unix_ms),
                     w.behind_us,
                     if w.rebootstrap {
                         "re-bootstrapped: blocks lost"
                     } else {
                         "within the margin"
-                    }
+                    },
+                    w.oversleep_us
+                        .map_or_else(|| "-".to_string(), |us| us.to_string())
                 )
             })
             .collect();
