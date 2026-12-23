@@ -7,8 +7,8 @@
 //! file pins that the code CALLS them where the design says: the stamp-domain rebase right after the
 //! direct-stamp detection and before the smoothing, the system-domain rebase under `audio_buf_mutex`
 //! before the push-back check, the count recorded before the lock is released and printed after it, and
-//! both VLC stamp sites mapped onto the media clock. (The Windows workflows that mirrored these lists
-//! in pwsh were retired in camera-box by its issue 1505; the Windows boxes run the pinned obs release.)
+//! both VLC stamp sites mapped onto the media clock. (Both windows-genlock workflows mirror these
+//! lists in pwsh: change them together.)
 //!
 //! Std-only on purpose: it runs under `cargo test` AND standalone
 //! (`CARGO_MANIFEST_DIR=<repo>/tests/vendored rustc --test --edition 2021 tests/genlock_audio_arrival_rebase_wiring_1425.rs`).

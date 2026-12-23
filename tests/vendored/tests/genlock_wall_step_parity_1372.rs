@@ -333,9 +333,8 @@ fn c_wall_step_matches_the_rust_authority_1372() {
     );
 }
 
-/// The render-tick wiring the Rust guard below requires in `obs-video.c` (squished). (The Windows
-/// workflows that mirrored this list in pwsh were retired in camera-box by its issue 1505; the Windows boxes run the
-/// pinned obs release.)
+/// The render-tick wiring the Rust guard below requires in `obs-video.c` (squished). (Both
+/// windows-genlock workflows mirror this list in pwsh: change them together.)
 const RENDER_TICK_WIRING: [&str; 5] = [
     "#include \"obs-genlock-wall-step.h\"",
     "const int64_t wall_step_ns = genlock_wall_step_observe(&wall_step, mono_before, wall, mono);",

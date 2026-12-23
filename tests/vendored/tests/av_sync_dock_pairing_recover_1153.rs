@@ -13,7 +13,7 @@
 //! mixdown it also hardened was removed by issue 1367: every channel now has its own decoder.
 //!
 //! This file covers ONLY the OBS-glue half (`sync-test-output*.cpp`, which pulls in libobs/quirc
-//! and is NOT compiled by this repo's Linux CI) plus source-presence of the mirrored seams —
+//! and is compiled only by the strih bundle job) plus source-presence of the mirrored seams —
 //! the pure watchdog/kernel logic itself is covered by the `av_sync_dock`/`qpsk_marker` unit
 //! tests and the committed C++ self-test (`av_sync_dock_cpp_mirror_gate`). Source-presence
 //! guard, same convention as `av_sync_dock_audio_diag_stats.rs`.

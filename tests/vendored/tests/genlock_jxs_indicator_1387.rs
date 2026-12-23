@@ -11,8 +11,8 @@
 //! 3. the anchors: the proc handler, the fill points in the source and the output, the plugin
 //!    registration, the status-bar wiring, the CMake lists, the Sources-dock tag, the JSON keys the
 //!    widget reads = the keys the table writes, the `jxs-state:` log family;
-//! 4. every anchor of this file's list holds in the tree (the Windows workflows that mirrored the
-//!    list in pwsh were retired in camera-box by its issue 1505; the Windows boxes run the pinned obs release).
+//! 4. every anchor of this file's list holds in the tree (windows-genlock.yml and
+//!    windows-genlock-fast.yml mirror the list in pwsh: change them together).
 //!
 //! A compiler missing = FAIL, never a skip.
 
@@ -881,8 +881,8 @@ fn the_jxs_state_log_family_collides_with_no_other_marker() {
 // ---------------------------------------------------------------------------------------------
 // 4. the anchor list
 
-/// The anchor list (file, squished needle) the retired windows-genlock pwsh step mirrored; each one
-/// must hold in the tree.
+/// The anchor list (file, squished needle) the pwsh step of both windows-genlock workflows mirrors;
+/// each one must hold in the tree.
 const PWSH_ANCHORS: &[(&str, &str)] = &[
     ("widgets/OBSBasicStatusBar.cpp", "#include \"GenlockJxsWidget.hpp\""),
     ("widgets/OBSBasicStatusBar.cpp", "jxsWidget = new GenlockJxsWidget(this); addPermanentWidget(jxsWidget, 0);"),

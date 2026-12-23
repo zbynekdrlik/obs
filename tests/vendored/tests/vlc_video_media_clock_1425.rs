@@ -1,5 +1,5 @@
 //! Issue 1425 (E3 slice S4v, design 6225701358) — the vendored `vlc-video` plugin stamps on the OBS
-//! media clock, and the genlock bundle builds, ships and verifies it.
+//! media clock, and the genlock bundle builds it.
 //!
 //! Stock `vlc-video` stamped `libvlc_clock()` relative to plugin load: not direct, so libobs latched a
 //! `timing_adjust`, and on Windows (VLC's clock is QPC, the mixer the dantesync-disciplined system-time
@@ -13,12 +13,11 @@
 //!   mapper lifted verbatim from `qpc-timestamp.h`, compiled under `-Werror` for the Windows branch
 //!   (`_WIN32` defined after the system headers) and the Linux one, against a truth table.
 //! - The bundle: both Linux genlock configures build the plugin (`-DENABLE_VLC=ON`) and both Linux
-//!   stage steps fail when it is missing (the Windows genlock workflows were retired in camera-box by its issue 1505:
-//!   the Windows boxes run the pinned obs release), and the FULL fleet deploy backs the box's copy up
-//!   and byte-verifies the new one (FAST, obs.dll only, never touches it).
+//!   stage steps fail when it is missing; both windows-genlock workflows check the
+//!   source text in pwsh. The deploy of the DLL is camera-box's and is tested there.
 //!
 //! Std-only: it runs under `cargo test` AND standalone with plain rustc. FAILS LOUDLY (never skips)
-//! when no C compiler or no bash is present.
+//! when no C compiler is present.
 
 #[path = "support/obs_src.rs"]
 mod obs_src;

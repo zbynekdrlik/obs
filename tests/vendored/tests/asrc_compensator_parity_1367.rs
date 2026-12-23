@@ -4,7 +4,7 @@
 //! `vendor/obs-studio/libobs/media-io/asrc-compensator.c` is its line-by-line C port, and the two
 //! are required to be numerically identical. Until now that was asserted only by static text
 //! anchors (`tests/genlock_preload.rs`) plus one-off scratch lifts recorded in
-//! `.claude/rules/asrc-bench-harness.md` — nothing EXECUTED the shipped C, because libobs is
+//! camera-box's `.claude/rules/asrc-bench-harness.md` — nothing EXECUTED the shipped C, because libobs is
 //! otherwise compiled only by the genlock workflows.
 //!
 //! This gate compiles the REAL `asrc-compensator.c` (the whole file, its own header, no stub)

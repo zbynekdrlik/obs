@@ -27,7 +27,7 @@ paths:
   - The first resize after creation is immediate on purpose (`resizeImmediate`); a delayed one shows a wrong-sized picture.
   - The timer is created before `WA_NativeWindow` is set, because setting it can already deliver a resize.
   - `obs_display_resize_debounce_1358.rs` counts `obs_display_resize(` in the file, comments included.
-- Vsync belongs to the full-screen PROGRAM projector only, and `OBSProjector.cpp` sets it again at every change between windowed and full screen (camera-box#1107). Each vsynced present blocks the graphics thread until the vertical blank, so a second one per tick halves the frame rate.
+- Vsync belongs to the one full-screen program projector. The code arms it on EVERY full-screen projector that is not a multiview, so open only one of those. `OBSProjector.cpp` sets it again at every change between windowed and full screen (camera-box#1107). Each vsynced present blocks the graphics thread until the vertical blank, so a second one per tick halves the frame rate.
 
 ## Build identity in the title
 

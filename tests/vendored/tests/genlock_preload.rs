@@ -1760,7 +1760,7 @@ mod vendored_source {
         // (over the #962 window points), NOT the pre-#1084 fixed-gain time-EMA -- the EMA's variance
         // under the 1 s window's endpoint wall-jitter was the global A/V-wander root cause. A
         // `git subtree pull` (#44) or hand-edit reverting to the EMA would silently reintroduce it.
-        // Src authority + Tier-0 gate: vstack:cambox/tests/asrc_endpoint_jitter_1084.rs + vstack:vcapture/src/asrc_bench.rs.
+        // Src authority + Tier-0 gate: vstack:vcapture/tests/asrc_endpoint_jitter_1084.rs + vstack:vcapture/src/asrc_bench.rs.
         let h = squish(&vendor_file(ASRC_COMPENSATOR_H));
         assert!(
             h.contains("#define ASRC_REGRESSION_SPAN_S 600.0")
@@ -2042,7 +2042,7 @@ mod vendored_source {
         // stamp basis) holds its placement error at 0. Src authority + Tier-0 gates:
         // vstack:vcapture/src/asrc_bench.rs (an_arrival_source_holds_its_depth_at_lock_and_never_walks_1425), the
         // executable parity gate tests/asrc_compensator_parity_1367.rs and the std-only
-        // tests/genlock_audio_slice3_1425.rs. Keep byte-exact with the shipped lines.
+        // camera-box:tests/genlock_audio_slice3_1425.rs. Keep byte-exact with the shipped lines.
         let h = squish(&vendor_file(ASRC_COMPENSATOR_H));
         for gone in [
             "ASRC_LEVEL_TARGET_MS",
@@ -3198,7 +3198,7 @@ mod vendored_source {
         // servoing against its own recent output with no ground truth) — a 20-run random walk
         // that never converged. The gate is now the only CONTINUOUS/closed-loop writer (a
         // separate, bounded snapshot-and-restore exception exists around a single delivery-
-        // verify test run — scripts/obs_phase2.py::_snapshot_and_set_test_latency, #358/#691 —
+        // verify test run — camera-box:scripts/obs_phase2.py::_snapshot_and_set_test_latency, #358/#691 —
         // which is not a second closed-loop actuator); the corrector keeps MEASURING
         // and DISPLAYING (offset/mad/implied correction) but must never itself write the knob.
         // Mirror of tests/genlock_preload.rs::vendored_source::asrc_default_on_present_in_vendored_source

@@ -20,8 +20,7 @@
 //!   (the stamp basis's waiting point, which a packet with no stamp advance still adds to);
 //! - the `asrc:` line names the basis after its byte-identical issue-1367 suffix.
 //!
-//! (The Windows workflows that mirrored these lists in pwsh were retired in camera-box by its issue 1505; the Windows
-//! boxes run the pinned obs release.) Std-only on purpose: it runs under `cargo test` AND standalone
+//! (Both windows-genlock workflows mirror these lists in pwsh: change them together.) Std-only on purpose: it runs under `cargo test` AND standalone
 //! (`CARGO_MANIFEST_DIR=<repo>/tests/vendored rustc --test --edition 2021 tests/genlock_audio_stamp_basis_wiring_1425.rs`).
 //! Every anchor is whitespace-squished.
 

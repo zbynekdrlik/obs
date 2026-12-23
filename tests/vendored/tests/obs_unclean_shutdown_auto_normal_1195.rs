@@ -14,9 +14,8 @@
 //! This is a SOURCE-level guard, not a runtime test (the vendored C++ compiles only on CI,
 //! per the project's Tier-0 policy). The risk it defends against is a future
 //! `git subtree pull --squash` upstream release-bump (`/update-av-stack`, #44) silently
-//! re-importing upstream's blocking modal. If that happens, CI fails loudly here. The pwsh
-//! source-text mirror it once had in the Windows genlock workflows went with those workflows
-//! (retired in camera-box by its issue 1505: the Windows boxes run the pinned obs release).
+//! re-importing upstream's blocking modal. If that happens, CI fails loudly here. The
+//! same check runs in pwsh in windows-genlock.yml and windows-genlock-fast.yml: change them together.
 
 #[path = "support/obs_src.rs"]
 mod obs_src;
