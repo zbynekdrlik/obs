@@ -30,6 +30,6 @@ paths:
 
 - The mapping is compiled into the plugin DLLs and the clock into `obs.dll`. Ship both from one build: an old plugin with a new `obs.dll` drifts silently, and a plugin that uses a new export does not load on an old one.
 - The status-bar text mirrors the values of `os_gettime_discipline()` by hand (`genlock_media_discipline` in `GenlockLockState.hpp`). A new state goes into both.
-- The Rust authority is `vstack:vcapture/src/os_clock_discipline.rs`. The test that runs the C block against it, `os_clock_discipline_parity_1372.rs`, is only in `camera-box:tests/`, although the comments in the C name it; so is `vlc_video_media_clock_1425.rs`. Here only the pwsh steps check the text. A change to the arithmetic needs a run of the lifted block.
+- The Rust authority is `vstack:vcapture/src/os_clock_discipline.rs`. `os_clock_discipline_parity_1372.rs` runs the lifted C block against it, `vlc_video_media_clock_1425.rs` the VLC mapping.
 - A threaded test for "never goes backwards" passes on broken code unless it injects stalls between the reads of the sequence.
 - `browser-client.cpp` compiles only where `ENABLE_BROWSER` is on: not in `windows-genlock-fast.yml` and not in the Linux compile gate. A green fast run says nothing about it.

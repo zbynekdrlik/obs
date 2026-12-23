@@ -15,10 +15,9 @@ paths:
 
 ## Who checks a change
 
-- The genlock code is anchored as TEXT in the Rust tests AND in pwsh steps of `.github/workflows/windows-genlock.yml` and `windows-genlock-fast.yml`. A renamed function or log line is changed in all of them. A header comment in `genlock_audio_step_hold_wiring_1381.rs` says the workflows are retired; that is true of camera-box, not here.
+- The genlock code is anchored as TEXT in the Rust tests AND in pwsh steps of `.github/workflows/windows-genlock.yml` and `windows-genlock-fast.yml`. A renamed function or log line is changed in all of them.
 - Before a push run every test that reads the file: `grep -l obs-source.c tests/vendored/tests/*.rs`. The test's name often does not tell.
-- The release and pairing arithmetic has a Rust authority in vstack: `vstack:rig/core/src/genlock_backlog.rs`, `genlock_n2_grid.rs`, `genlock_audio_pairing.rs` (same folder). vstack's C-against-Rust tests (`vstack:vcapture/tests/genlock_*.rs`) read a FROZEN camera-box commit (`vstack:scripts/fetch-vcapture-vendor.sh`), not this repo. A change to mirrored C here stays green there and needs its own check here plus a vstack ticket.
-- `obs-genlock-render-tick-pin.h` names a lift test `genlock_render_tick_pin_1357.rs`, which is only in `camera-box:tests/`. Here `genlock_rt_pin.rs` checks the wiring.
+- The release and pairing arithmetic has a Rust authority in vstack: `vstack:rig/core/src/genlock_backlog.rs`, `genlock_n2_grid.rs`, `genlock_audio_pairing.rs` (same folder). The `*_parity*.rs` tests here run the C of this checkout against the vstack tag of `vstack.pin` (obs#197). vstack's own copies read a FROZEN camera-box commit (`vstack:scripts/fetch-vcapture-vendor.sh`), so a change to mirrored C stays green there: change the Rust side in vstack first, then move the pin together with the C.
 - Type-check the whole file without a build (2 s; one `-Wcomment` warning is upstream's):
   `gcc -std=gnu11 -fsyntax-only -Wall -Wextra -Wformat=2 -DHAVE_OBSCONFIG_H -I <stub> -I vendor/obs-studio/libobs -I vendor/obs-studio/deps -I vendor/obs-studio/deps/libcaption vendor/obs-studio/libobs/obs-source.c`.
   `<stub>` holds an `obsconfig.h` that defines `OBS_DATA_PATH`, `OBS_PLUGIN_PATH`, `OBS_PLUGIN_DESTINATION`, `OBS_RELEASE_CANDIDATE` and `OBS_BETA`.

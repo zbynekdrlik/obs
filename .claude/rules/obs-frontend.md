@@ -12,12 +12,13 @@ paths:
 
 ## Crashes
 
-- `obs_data_get_json()` returns NULL when the data does not serialise (a string that is not UTF-8), and `std::string(NULL)` crashes. Use `OBSDataGetJsonSafe` (`utility/obs-data-json-safe.hpp`, camera-box#1106).
+- `obs_data_get_json()` returns NULL for a NULL object and when jansson runs out of memory, and `std::string(NULL)` crashes. Use `OBSDataGetJsonSafe` (`utility/obs-data-json-safe.hpp`, camera-box#1106).
   - The conversion is often invisible: a `const std::string &` parameter such as `undo_stack::add_action` takes a `const char *`.
+  - A string that is not UTF-8 does not cause it: `set_json_string` drops that key and the rest is written.
   - `obs_data_get_last_json()` returns the same NULL. `frontend_obs_data_json_null_guard_1106.rs` counts only the direct calls, so a value passed through a variable or through `obs_data_get_last_json` is not caught.
   - In a Windows crash log this class is an exception in `ucrtbase` with `Arg0=0`.
 - `main_crash_handler` (`obs-main.cpp`) opens no window: a dialog kept the dead OBS on air until someone clicked (camera-box#1378). Keep the `error_code` form of the filesystem calls, because an exception out of the handler ends in `abort()` and a second dialog. It may run while another thread holds the log lock, so add no locks and no logging paths. `obs_crash_handler_no_modal_1378.rs` pins it.
-- After an unclean shutdown OBS picks the normal start by itself, never the safe-mode question (camera-box#1195, `OBSApp.cpp`). Here only the pwsh steps of both Windows workflows check it; the Rust gate named in the comment is only in `camera-box:tests/`.
+- After an unclean shutdown OBS picks the normal start by itself, never the safe-mode question (camera-box#1195, `OBSApp.cpp`). `obs_unclean_shutdown_auto_normal_1195.rs` and a pwsh step in both Windows workflows check it.
 
 ## Windows on the screen
 
