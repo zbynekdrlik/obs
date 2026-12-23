@@ -431,6 +431,23 @@ class Void(unittest.TestCase):
         self.assertFalse(void)
         self.assertIn("risen counters a re-bootstrap does not explain: tx_resyncs", why)
 
+    def test_a_schedule_restart_minutes_before_the_resync_explains_nothing(self):
+        soak = [
+            l.replace("2026-12-23T08:33:33.814Z dante-input dlink:  WARN dstack::media::tx::schedule", "2026-12-23T08:30:00.000Z dante-input dlink:  WARN dstack::media::tx::schedule")
+            for l in self.resync["soak"]
+        ]
+        void, why = judge(self.resync, "resync", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("risen counters a re-bootstrap does not explain: tx_resyncs", why)
+
+    def test_one_stall_logged_on_two_flow_slots_is_one_restart(self):
+        line = next(l for l in self.resync["soak"] if "the TX schedule starts again" in l)
+        soak = [l.replace(" tx_resyncs=1 ", " tx_resyncs=2 ") for l in self.resync["soak"]]
+        soak = rise([*soak, line.replace("slot=0", "slot=1")], "tx_resyncs", 0, 2)
+        void, why = judge(self.resync, "resync", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("risen counters a re-bootstrap does not explain: tx_resyncs", why)
+
     # obs#199 B: two re-bootstraps in one second
 
     def test_two_re_bootstraps_in_a_second_each_with_its_own_late_sleep_are_void(self):
@@ -450,6 +467,28 @@ class Void(unittest.TestCase):
         void, why = judge(self.pair, "pair", soak=soak)
         self.assertFalse(void)
         self.assertIn("(1 of its wakes listed)", why)
+
+    def test_a_re_bootstrap_is_not_explained_by_another_wake(self):
+        # the watch line of 08:23:40.988 now says 9000 us behind and 6500 us overslept: 2.5 ms went
+        # to our own work. A well explained wake in the 2 s before it, on either side of the
+        # baseline, is not its wake
+        soak = [
+            l.replace("behind_max_us=6135 oversleep_max_us=6144", "behind_max_us=9000 oversleep_max_us=6500")
+            if "T08:23:40.988" in l
+            else l
+            for l in slept_late(self.pair["soak"])
+            if "a late wake at 2026-12-23T08:23:40.047Z" not in l
+        ]
+        other = "[200] 2026-12-23T08:23:46.000Z dante-input pump: a late wake at 2026-12-23T08:23:39.500Z behind 6300 us (re-bootstrapped: blocks lost) (obs#71) oversleep_us=6300"
+        void, why = judge(self.pair, "pair", soak=[*soak, other], stall=[])
+        self.assertFalse(void)
+        self.assertIn("ours at 1798014220988: 1 re-bootstrap(s) (9000 us behind, oversleep 6500 us)", why)
+
+    def test_a_pair_whose_largest_wake_is_not_the_line_s_stands(self):
+        soak = [l.replace("behind_max_us=6739 oversleep_max_us=6744", "behind_max_us=9000 oversleep_max_us=6744") for l in slept_late(self.pair["soak"])]
+        void, why = judge(self.pair, "pair", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("ours at 1798014263988: 2 re-bootstrap(s) (9000 us behind", why)
 
     # obs#199 C: a stall under the margin still makes packets late
 
@@ -481,6 +520,15 @@ class Void(unittest.TestCase):
         void, why = self.short_with(self.brk("2026-12-23T09:09:41.067500", 7.0))
         self.assertFalse(void)
         self.assertIn("(7.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    def test_a_silence_longer_than_what_the_stall_can_make_late_stands(self):
+        # a packet has about 4 ms left, so the 6.79 ms stall silences 2.79 ms at most; a longer one
+        # is a latency margin lost elsewhere
+        void, why = self.short_with(self.brk("2026-12-23T09:09:41.064000", 3.0))
+        self.assertFalse(void)
+        self.assertIn("(3.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+        void, why = self.short_with(self.brk("2026-12-23T09:09:41.063000", 2.5))
+        self.assertTrue(void, why)
 
     def test_a_silence_a_little_after_a_stall_stands(self):
         void, why = self.short_with(self.brk("2026-12-23T09:09:41.068000", 1.0))
