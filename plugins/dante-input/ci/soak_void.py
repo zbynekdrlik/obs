@@ -33,9 +33,9 @@ A window whose checks failed is VOID only when ALL of these hold:
 6. no pump second of ours is judged OURS, UNPROVEN, UNMEASURED or UNCLASSIFIED (soak_verdict.py's
    rules); `tone_gaps` rose by at most the breaks the peer logged, and each break starts beside a
    re-bootstrap (ours or the peer's, -50..+250 ms), or, a 2-sample `misplaced` one, the peer's own
-   pump skip, or, a silence no longer than the stall, right at the end of a stall of 4 ms or more
-   (-2..+5 ms, obs#199: a packet has about that long left on its way to the peer, less than the
-   margin). Any other late wake within the margin is no evidence for a break.
+   pump skip, or, a silence right at the end of a stall of 4 ms or more (-2..+5 ms, obs#199): a
+   packet has about 4 ms left on its way to the peer, less than the margin, so the silence is at
+   most the stall less those 4 ms. Any other late wake within the margin is no evidence for a break.
 The window starts at the module test's baseline (obs#180), not where OBS was started: a window
 after a void one begins with the silence of OBS's own restart, which the counters do not hold.
 Any doubt is "the rise stands" (exit 1). The window's evidence is kept either way.
@@ -87,11 +87,14 @@ TX_RESTART = re.compile(
     r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})Z .*the TX schedule starts again .*?"
     r"\blag=(\d+) max_lag=(\d+) oversleep_us=(\d+)"
 )
+TX_RESTART_APART_MS = 1000
+TX_RESYNCS = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})Z dante-input status: .*?\btx_resyncs=(\d+)")
 
 SUMMARY = re.compile(r"^soak: (\d+) failure\(s\)")
 # The counters a runner re-bootstrap may raise, each bounded below in judge(): our pump's lost
-# blocks, the peer's own skips and the tone gaps it heard (every break judged RUNNER/PEER). Any
-# other risen counter (holes, loss, TX resyncs, stamp jumps, ...) stands.
+# blocks, the peer's own skips and the tone gaps it heard (every break judged RUNNER/PEER).
+# `tx_resyncs` only by resyncs_explained(). Any other risen counter (holes, loss, stamp jumps, ...)
+# stands.
 EXPLAINED = ("underruns", "own_skips", "tone_gaps")
 RISE = re.compile(r"^FAIL: soak: (?:the peer's )?([a-z_]+)=? did not rise \((\d+) then (\d+)")
 FAIL = re.compile(r"^FAIL: ")
@@ -167,19 +170,42 @@ def evidenced(behind_us, oversleep_us, margin, alone):
 
 
 def tx_restarts(obs_lines, from_ms, to_ms):
-    """Our TX schedule's restarts in the window that its own late sleep explains, as reasons."""
+    """Our TX schedule's restarts in the window that its own late sleep explains, as (UTC ms,
+    reason). Each flow slot logs its own line: restarts within a second are one stall."""
     out = []
     for line in obs_lines:
         m = TX_RESTART.search(line)
         if not m or not from_ms <= sv.utc_ms(m.group(1)) <= to_ms:
             continue
+        at = sv.utc_ms(m.group(1))
         lag, limit, over = (int(m.group(i)) for i in (2, 3, 4))
-        if evidenced(lag * 1_000_000 // RATE_HZ, over, limit, alone=True):
+        if evidenced(lag * 1_000_000 // RATE_HZ, over, limit, alone=True) and all(
+            abs(at - seen) >= TX_RESTART_APART_MS for seen, _ in out
+        ):
             out.append(
-                f"our TX schedule restart at {sv.utc_ms(m.group(1))}: {lag} frames late, its sleep "
-                f"returned {over} us late"
+                (at, f"our TX schedule restart at {at}: {lag} frames late, its sleep returned {over} us late")
             )
     return out
+
+
+def resyncs_explained(obs_lines, rose, from_ms, to_ms):
+    """The restarts that explain a rise of `tx_resyncs` by `rose`, or None. Each step of the counter
+    between two of our status lines needs as many restarts between those lines."""
+    steps, used, last = 0, [], None
+    restarts = tx_restarts(obs_lines, from_ms, to_ms)
+    for line in obs_lines:
+        m = TX_RESYNCS.search(line)
+        if not m or sv.utc_ms(m.group(1)) > to_ms:
+            continue
+        at, count = sv.utc_ms(m.group(1)), int(m.group(2))
+        if last is not None and at >= from_ms and count > last[1]:
+            here = [why for t, why in restarts if last[0] < t <= at]
+            if count - last[1] > len(here):
+                return None
+            steps += count - last[1]
+            used += here
+        last = (at, count)
+    return used if steps == rose else None
 
 
 def late_packet_stalls(seen, wake_list, sleeps, peer_wake_list):
@@ -221,23 +247,25 @@ def judge_ours(watch, seen, wake_list=(), peer_held=(), sleeps=None):
             for w in wake_list
             if at - WATCH_SPAN_MS < w[0] <= at and "re-bootstrapped" in w[2] and w[0] not in used
         ][:n]
+        # they are this line's only when the latest of them is the line's own latest wake
+        behind, over, margin = (sv.num(f, k) for k in ("behind_max_us", "oversleep_max_us", "margin"))
+        listed = len(mine) == n and max(w[1] for w in mine) == behind
+
         def held(w):
             return witnessed(w[0] - w[1] / 1000, w[0], seen) or witnessed(w[0] - w[1] / 1000, w[0], peer_held)
 
-        if len(mine) == n and all(held(w) for w in mine):
+        if listed and all(held(w) for w in mine):
             used.update(w[0] for w in mine)
             why.append(
                 f"ours at {at}: {n} re-bootstrap(s), each wake in a witnessed host stall or with the "
                 "peer's pump held at the same instant"
             )
             continue
-        margin = sv.num(f, "margin")
-        if len(mine) == n and all(evidenced(w[1], sleeps.get(w[0]), margin, alone=True) for w in mine):
+        if listed and all(evidenced(w[1], sleeps.get(w[0]), margin, alone=True) for w in mine):
             used.update(w[0] for w in mine)
             why.append(f"ours at {at}: {n} re-bootstrap(s), each wake's own sleep returned that late")
             continue
-        behind, over = sv.num(f, "behind_max_us"), sv.num(f, "oversleep_max_us")
-        if evidenced(behind, over, sv.num(f, "margin"), alone=(n == 1 and cause == "late")):
+        if evidenced(behind, over, margin, alone=(n == 1 and cause == "late")):
             why.append(f"ours at {at}: {behind} us behind, its sleep returned {over} us late (the scheduler's)")
             continue
         problems.append(
@@ -379,8 +407,8 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
         return False, "no pump re-bootstrapped: the rise is not a runner stall"
     explained = set(EXPLAINED)
     if "tx_resyncs" in risen:
-        restarts = tx_restarts(obs_lines, from_ms, to_ms)
-        if risen["tx_resyncs"][1] - risen["tx_resyncs"][0] <= len(restarts):
+        restarts = resyncs_explained(obs_lines, risen["tx_resyncs"][1] - risen["tx_resyncs"][0], from_ms, to_ms)
+        if restarts is not None:
             explained.add("tx_resyncs")
             why += restarts
     unexplained = sorted(k for k in risen if k not in explained)
@@ -401,7 +429,7 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     # re-bootstrap inside the window (ours, or the peer's, each already required to have runner
     # evidence; one before it is not judged and excuses nothing), or, for a
     # 2-sample `misplaced` one, the peer's own pump skip, or, for a silence, right at the end of a
-    # stall long enough to make packets late and at least as long as the break (obs#199); and tone_gaps may rise by at most the
+    # stall long enough to make packets late, for no longer than it can (obs#199); and tone_gaps may rise by at most the
     # breaks the peer logged.
     # every channel's own break line (tone_gaps sums the peer's RX channels): judged one by one,
     # never merged, so a long break on one channel is not hidden behind the other's short one
@@ -421,7 +449,7 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     stalls = late_packet_stalls(seen, our_wakes, sleeps, peer_wakes(statuses, from_ms, to_ms))
     for at, ms, kind in brks:
         start = at - round(ms)
-        cut = [s for e, s in stalls if kind == "silence" and ms <= s and -SILENCE_BEFORE_MS <= start - e <= SILENCE_AFTER_MS]
+        cut = [s for e, s in stalls if kind == "silence" and ms <= s - LATE_PACKET_STALL_MS and -SILENCE_BEFORE_MS <= start - e <= SILENCE_AFTER_MS]
         if ms > RUNNER_BREAK_MAX_MS:
             problems.append(f"tone break at {at}: {ms:.2f} ms, longer than a re-bootstrap explains ({RUNNER_BREAK_MAX_MS} ms)")
             continue
