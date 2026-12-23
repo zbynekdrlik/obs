@@ -66,6 +66,11 @@ pub fn read(rel: &str) -> String {
     read_path(&p)
 }
 
+/// The text of a file of the capture program's crate (`vcapture/` in vstack), e.g. `src/av_sync_dock.rs`.
+pub fn cambox(rel: &str) -> String {
+    read(&format!("vcapture/{rel}"))
+}
+
 fn read_path(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }

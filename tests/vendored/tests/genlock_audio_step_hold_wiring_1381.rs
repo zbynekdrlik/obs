@@ -9,7 +9,7 @@
 //! offset, a release that moves the placement by more than one packet places, the backstop places a
 //! jump the owed cap cannot hold, the ASRC is not fed while a hold runs, and the render thread leaves
 //! the shallow latch and both video-delay tracker calls alone meanwhile. (The Windows workflows
-//! that mirrored this list in pwsh were retired by issue 1505; the Windows boxes run the pinned obs
+//! that mirrored this list in pwsh were retired in camera-box by its issue 1505; the Windows boxes run the pinned obs
 //! release.)
 //!
 //! Std-only on purpose: it runs under `cargo test` AND standalone

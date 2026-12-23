@@ -173,11 +173,11 @@ fn both_outputs_stamp_the_frames_own_render_tick_1367() {
     ));
 }
 
-/// obs#62: the authority the parity runs against is the vstack obs pins: the rig-core
-/// dev-dependency's tag (tests/vendored/Cargo.toml) is vstack.pin's tag, and the commit Cargo.lock
-/// resolved it to is vstack.pin's commit (a moved tag fails).
+/// obs#62, obs#197: the authorities the parity tests run against are the vstack obs pins: the tag of
+/// the rig-core and vcapture dev-dependencies (tests/vendored/Cargo.toml) is vstack.pin's tag, and the
+/// commit Cargo.lock resolved them to is vstack.pin's commit (a moved tag fails).
 #[test]
-fn vstack_pin_and_rig_core_tag_agree() {
+fn vstack_pin_and_the_dev_dependency_tags_agree() {
     let pin = read("vstack.pin");
     let pin_value = |key: &str| {
         pin.lines()
@@ -187,28 +187,30 @@ fn vstack_pin_and_rig_core_tag_agree() {
     };
     let (tag, commit) = (pin_value("tag="), pin_value("commit="));
     let cargo = read("tests/vendored/Cargo.toml");
-    let line = cargo
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with("rig-core") && l.contains('='))
-        .expect("tests/vendored/Cargo.toml has the rig-core dev-dependency");
-    let dep_tag = line
-        .split("tag")
-        .nth(1)
-        .and_then(|rest| rest.split('"').nth(1))
-        .unwrap_or_else(|| panic!("obs#62: no tag in `{line}`"));
-    assert_eq!(
-        dep_tag, tag,
-        "obs#62: rig-core's tag is not vstack.pin's: move them together"
-    );
     let lock = read("tests/vendored/Cargo.lock");
-    let source = lock
-        .split("[[package]]")
-        .find(|p| p.contains("name = \"rig-core\""))
-        .and_then(|p| p.lines().find(|l| l.starts_with("source = ")))
-        .expect("Cargo.lock has rig-core's source");
-    assert!(
-        source.contains(&format!("?tag={tag}#{commit}")),
-        "obs#62: Cargo.lock resolved rig-core to `{source}`, vstack.pin says {tag} at {commit}"
-    );
+    for name in ["rig-core", "vcapture"] {
+        let line = cargo
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with(name) && l.contains('='))
+            .unwrap_or_else(|| panic!("tests/vendored/Cargo.toml has no {name}"));
+        let dep_tag = line
+            .split("tag")
+            .nth(1)
+            .and_then(|rest| rest.split('"').nth(1))
+            .unwrap_or_else(|| panic!("obs#62: no tag in `{line}`"));
+        assert_eq!(
+            dep_tag, tag,
+            "obs#62: {name}'s tag is not vstack.pin's: move them together"
+        );
+        let source = lock
+            .split("[[package]]")
+            .find(|p| p.contains(&format!("name = \"{name}\"")))
+            .and_then(|p| p.lines().find(|l| l.starts_with("source = ")))
+            .unwrap_or_else(|| panic!("Cargo.lock has no source of {name}"));
+        assert!(
+            source.contains(&format!("?tag={tag}#{commit}")),
+            "obs#62: Cargo.lock resolved {name} to `{source}`, vstack.pin says {tag} at {commit}"
+        );
+    }
 }

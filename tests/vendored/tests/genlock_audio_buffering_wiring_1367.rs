@@ -7,7 +7,7 @@
 //! - The wiring anchors: `obs_reset_audio2` takes the pure plan (never the caller's fixed flag),
 //!   the reset log names the floor, `audio_callback` raises a floor first and keeps OBS's own
 //!   dynamic increase above it, and the increase is one loud named line. (The Windows workflows that
-//!   mirrored this list in pwsh were retired by issue 1505; the Windows boxes run the pinned obs
+//!   mirrored this list in pwsh were retired in camera-box by its issue 1505; the Windows boxes run the pinned obs
 //!   release.)
 //! - A C LIFT of the shipped bytes: the reset block (`obs.c`), the tick decision (`obs-audio.c`
 //!   `audio_callback`) and the buffering functions (`obs-audio.c`, verbatim) compiled with a stub
