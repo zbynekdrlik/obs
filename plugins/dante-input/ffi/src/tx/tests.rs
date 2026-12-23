@@ -339,8 +339,9 @@ fn obs_s_pushes_feed_the_cadence() {
     tx_in.push(&[&l, &r], l.len());
     let (late, gap) = tx_in.cadence(true);
     assert!(gap >= 5_000, "gap {gap} µs");
-    // The sleep is real time: on a loaded host it can last past the bound (1.5 times 21.3 ms).
-    assert_eq!(late, u64::from(gap >= 32_000), "gap {gap} µs");
+    // The sleep is real time, so on a loaded host the second push can be past the bound (1.5 times
+    // 21.3 ms). The gap also holds the time since that push, so only a short one proves none late.
+    assert!(late == 0 || gap >= 32_000, "late {late}, gap {gap} µs");
     // The window restarted: only the gap still open since the last push, far under the 5 ms.
     let (_, open) = tx_in.cadence(true);
     assert!(open < gap, "open {open} µs after a {gap} µs window");
