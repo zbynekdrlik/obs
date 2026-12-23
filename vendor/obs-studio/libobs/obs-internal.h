@@ -504,8 +504,6 @@ struct obs_core_video_mix {
 
 	bool encoder_only_mix;
 	long encoder_refs;
-	/* obs#188: this mix's skipped counter at the last tick (graphics thread) */
-	uint32_t skipped_seen;
 
 	bool mix_audio;
 };
@@ -568,8 +566,9 @@ struct obs_core_video {
 	pthread_t video_thread;
 	uint32_t total_frames;
 	uint32_t lagged_frames;
-	/* obs#188: frames the main mix and the GPU-rescale mixes skipped because an encoder was late,
-	 * since the start; written and read by the graphics thread only */
+	/* obs#188: rendered frames lost because an encoder was late, over all mixes (a GPU-rescale mix
+	 * included), since the start; graphics thread only. libobs's own skipped counters are per mix,
+	 * count a repeat when it is encoded, and on texture encoders count lagged ticks too. */
 	uint32_t encoder_skipped_frames;
 	bool thread_initialized;
 

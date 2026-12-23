@@ -743,6 +743,11 @@ static inline bool queue_frame(struct obs_core_video_mix *video, bool raw_active
 			return false;
 		}
 
+		/* obs#188: the encoders hold every texture, so the frame just rendered is lost. The counts
+		 * above 1 are the repeats of a lagged tick. */
+		if (vframe_info->count == 1)
+			obs->video.encoder_skipped_frames++;
+
 		tf->count++;
 		os_sem_post(video->gpu_encode_semaphore);
 		goto finish;
@@ -1082,6 +1087,9 @@ static inline void output_video_data(struct obs_core_video_mix *video, struct vi
 		}
 
 		video_output_unlock_frame(video->video);
+	} else {
+		/* obs#188: the raw encoders hold the whole frame cache, so this frame is lost */
+		obs->video.encoder_skipped_frames++;
 	}
 }
 
@@ -1555,26 +1563,11 @@ static inline void update_active_state(struct obs_core_video_mix *video)
 	video->was_active = active;
 }
 
-/* obs#188: adds what this mix's skipped counter gained since the last tick. An encoder with a GPU
- * rescale has a mix, and so a counter, of its own. The counter restarts at 0 with a mix's first
- * encoder. Other mixes (views, canvases) feed no encoder of ours and are left out. */
-static inline void note_encoder_skipped(struct obs_core_video_mix *video)
-{
-	if (!video->encoder_only_mix && video != obs->data.main_canvas->mix)
-		return;
-
-	const uint32_t skipped = video_output_get_skipped_frames(video->video);
-	obs->video.encoder_skipped_frames += skipped >= video->skipped_seen ? skipped - video->skipped_seen : skipped;
-	video->skipped_seen = skipped;
-}
-
 static inline void update_active_states(void)
 {
 	pthread_mutex_lock(&obs->video.mixes_mutex);
-	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
+	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++)
 		update_active_state(obs->video.mixes.array[i]);
-		note_encoder_skipped(obs->video.mixes.array[i]);
-	}
 	pthread_mutex_unlock(&obs->video.mixes_mutex);
 }
 
