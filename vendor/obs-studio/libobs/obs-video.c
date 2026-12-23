@@ -743,6 +743,11 @@ static inline bool queue_frame(struct obs_core_video_mix *video, bool raw_active
 			return false;
 		}
 
+		/* obs#188: the encoders hold every texture, so the frame just rendered is lost. The counts
+		 * above 1 are the repeats of a lagged tick. */
+		if (vframe_info->count == 1)
+			obs->video.encoder_skipped_frames++;
+
 		tf->count++;
 		os_sem_post(video->gpu_encode_semaphore);
 		goto finish;
@@ -1082,6 +1087,9 @@ static inline void output_video_data(struct obs_core_video_mix *video, struct vi
 		}
 
 		video_output_unlock_frame(video->video);
+	} else {
+		/* obs#188: the raw encoders hold the whole frame cache, so this frame is lost */
+		obs->video.encoder_skipped_frames++;
 	}
 }
 
@@ -1720,13 +1728,15 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 	 * total_frames delta, NOT activeFps), avg_frame_ms, and the lagged (renderSkipped) delta over
 	 * a ~5s window so a burn-square forward JUMP (#1029) is attributable to the render path
 	 * (lagged>0) vs a clean-render FIFO/scanout origin, durably and offline. Report-only: no
-	 * threshold, no gate (the gate is #798). */
+	 * threshold, no gate (the gate is #798). obs#188: skipped (last) is the encoders' side, frames
+	 * rendered in time that a late encoder made the stream or the recording repeat. */
 	{
 		const uint64_t prg_audit_now = os_gettime_ns();
 		if (context->program_render_audit_window_start_ns == 0) {
 			context->program_render_audit_window_start_ns = prg_audit_now;
 			context->program_render_audit_total_at_start = obs->video.total_frames;
 			context->program_render_audit_lagged_at_start = obs->video.lagged_frames;
+			context->program_render_audit_skipped_at_start = obs->video.encoder_skipped_frames;
 		}
 		const uint64_t prg_audit_elapsed = prg_audit_now - context->program_render_audit_window_start_ns;
 		if (prg_audit_elapsed >= PROGRAM_RENDER_AUDIT_WINDOW_NS) {
@@ -1734,17 +1744,21 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 				obs->video.total_frames - context->program_render_audit_total_at_start;
 			const uint32_t lagged_delta =
 				obs->video.lagged_frames - context->program_render_audit_lagged_at_start;
+			const uint32_t skipped_delta =
+				obs->video.encoder_skipped_frames - context->program_render_audit_skipped_at_start;
 			const double win_s = (double)prg_audit_elapsed / 1000000000.0;
 			const double render_fps = (win_s > 0.0) ? (double)total_delta / win_s : 0.0;
 			const double target_fps =
 				(context->interval != 0) ? 1000000000.0 / (double)context->interval : 0.0;
 			const double avg_frame_ms = (double)obs->video.video_avg_frame_time_ns / 1000000.0;
 			blog(LOG_INFO,
-			     "program-render-audit: render_fps=%.1f target_fps=%.1f avg_frame_ms=%.2f lagged=%u total=%u",
-			     render_fps, target_fps, avg_frame_ms, lagged_delta, total_delta);
+			     "program-render-audit: render_fps=%.1f target_fps=%.1f avg_frame_ms=%.2f lagged=%u total=%u "
+			     "skipped=%u",
+			     render_fps, target_fps, avg_frame_ms, lagged_delta, total_delta, skipped_delta);
 			context->program_render_audit_window_start_ns = prg_audit_now;
 			context->program_render_audit_total_at_start = obs->video.total_frames;
 			context->program_render_audit_lagged_at_start = obs->video.lagged_frames;
+			context->program_render_audit_skipped_at_start = obs->video.encoder_skipped_frames;
 		}
 	}
 
@@ -1789,6 +1803,7 @@ void *obs_graphics_thread(void *param)
 	context.program_render_audit_window_start_ns = 0;
 	context.program_render_audit_total_at_start = 0;
 	context.program_render_audit_lagged_at_start = 0;
+	context.program_render_audit_skipped_at_start = 0;
 
 #ifdef __APPLE__
 	while (obs_graphics_thread_loop_autorelease(&context))

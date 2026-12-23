@@ -566,6 +566,10 @@ struct obs_core_video {
 	pthread_t video_thread;
 	uint32_t total_frames;
 	uint32_t lagged_frames;
+	/* obs#188: rendered frames lost because an encoder was late, over all mixes (a GPU-rescale mix
+	 * included), since the start; graphics thread only. libobs's own skipped counters are per mix,
+	 * count a repeat when it is encoded, and on texture encoders count lagged ticks too. */
+	uint32_t encoder_skipped_frames;
 	bool thread_initialized;
 
 	gs_texture_t *transparent_texture;
@@ -768,6 +772,7 @@ struct obs_graphics_context {
 	uint64_t program_render_audit_window_start_ns;
 	uint32_t program_render_audit_total_at_start;
 	uint32_t program_render_audit_lagged_at_start;
+	uint32_t program_render_audit_skipped_at_start; /* obs#188 */
 };
 
 extern void *obs_graphics_thread(void *param);
