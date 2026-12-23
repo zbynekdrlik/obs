@@ -10,6 +10,10 @@ paths:
   - "vendor/obs-studio/frontend/components/multiview-split.h"
   - "vendor/obs-studio/frontend/components/DrmOutputView.cpp"
   - "tests/vendored/tests/mv_split_cells_126.rs"
+  - "vendor/obs-studio/libobs-opengl/gl-*-egl.c"
+  - "vendor/obs-studio/libobs-opengl/gl-egl-common.*"
+  - "vendor/obs-studio/libobs/graphics/graphics-imports.c"
+  - "tests/vendored/tests/gl_egl_present_*.rs"
   - "vendor/obs-studio/libobs/obs-video.c"
   - "tests/vendored/tests/render_tick_late_163.rs"
   - "vendor/obs-studio/libobs/obs.c"
@@ -47,3 +51,5 @@ paths:
 - obs#126 review: the per-render step is `mv_split_finish` / `mv_split_full` on one `mv_split_state`, so the harness replays render sequences. The program cell + label (`everyRenderNs`) are drawn on every render, and the "previous half" leaves them out, or the split cost counts them twice. The 8-bit `GS_RGBA` texrender stands in only for an sRGB swapchain: D3D11 uses `GS_CS_SRGB_16F` / scRGB on 10-bit/HDR screens (`get_next_space`), so the split is off there (`gs_get_color_space() == GS_CS_SRGB`). The DRM HDMI Multiview (`DrmOutputView.cpp`) calls `SetSplitAllowed(false)`: it has its own aux-sender gate and outer texrender. Clear a texrender that gets blitted with blending off to alpha 1, or the letterbox comes out translucent on an ARGB window.
 - Local syntax check of Multiview.cpp (the frontend is not built in build_ubuntu): a stub `widgets/OBSBasic.hpp` (QApplication include, `Str`, the 3 OBSBasic methods) plus `-I /usr/include/x86_64-linux-gnu/qt6{,/QtCore,/QtGui,/QtWidgets} -fPIC`.
 - Gotcha: the Windows workflows (`windows-genlock-fast.yml`, `windows-genlock.yml`) text-gate obs-display.c, the gate call and the budget line, after whitespace normalization. A gate change must update those `[regex]::Escape('...')` lines too, or Windows FAST fails in "Assert" (run 46716253370).
+- Vsync on a present (camera-box#1107, `gl_egl_present_vsync_1107.rs`, `gl_egl_present_vsync_observability_1146.rs`): at most ONE vsynced present per tick, because each blocks until the vertical blank. The flag lives on the graphics device, not on the swap chain, so it is set again before every present.
+- A graphics function that exists only in the GL backend is imported with `GRAPHICS_IMPORT_OPTIONAL`, and its caller checks for NULL. `GRAPHICS_IMPORT` makes the whole D3D11 backend fail to load on Windows, and no Linux test sees it.
