@@ -2,8 +2,8 @@
  * sound_shift_ms=..`, one line per audio track when an output sets its first packets to 0.
  *
  * A recording started while the stream runs uses the stream's video encoder and a new audio encoder.
- * The two are not paired, so an audio packet is up to half its length away from the first keyframe;
- * libobs sets both to 0 and the sound moves by that much against the picture.
+ * The two are not paired, so the first audio packet is usually up to half its length away from the
+ * first keyframe; libobs sets both to 0 and the sound moves by that much against the picture.
  *
  * Real libobs and libobs-opengl at 30 fps, with encoders whose packets carry their own pts:
  *   - the stream's own start (paired encoders): the sound is not moved
@@ -29,7 +29,6 @@
 #define FRAME 1024
 #define RATE 48000
 #define FPS 30
-#define PACKET_MS (FRAME * 1000.0 / RATE)
 
 static int failures;
 
@@ -252,12 +251,15 @@ static void run(int64_t audio_priming, int64_t video_b_frames)
 	expect(lines_stream == 1, "one line for the stream's start");
 	expect(fabs(check_line(stream, video_start_us)) < 0.1, "the stream's own start does not move the sound");
 
+	/* Half a packet when sound is queued on both sides of the keyframe. A keyframe that comes right
+	 * after the start is older than the new encoder's first sound: libobs takes up to a frame. */
+	const double most_ms = 1000.0 / FPS + (double)audio_priming * 1000.0 / RATE + 1.0;
 	double most = 0;
 	for (int i = 1; i <= 6; i++) {
 		struct out *rec = start("rec", video);
 		expect(lines_rec == i, "one line for each recording's start");
 		const double shift = fabs(check_line(rec, video_start_us));
-		expect(shift <= PACKET_MS, "the sound moves by less than a packet");
+		expect(shift < most_ms, "the sound moves by no more than a frame and the priming");
 		if (shift > most)
 			most = shift;
 		stop(rec);
