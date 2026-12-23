@@ -1995,6 +1995,38 @@ static bool get_audio_and_video_packets(struct obs_output *output, struct encode
 	return found_video;
 }
 
+/* obs#192: both first packets become 0 in this output, however far apart they were. An audio encoder
+ * started while the video encoder already runs is not paired with it, so the sound moves against the
+ * picture, differently at each start: usually by up to half an audio packet, but by up to a video frame
+ * plus the encoder's priming when the keyframe comes right after the start. sound_shift_ms above 0: the
+ * sound is later against the picture here than it was in OBS. It is not just the negated distance:
+ * priming audio (dts at or below 0) keeps its time. Called with the new offsets set, before they are
+ * applied. */
+static void log_start_offsets(struct obs_output *output, const struct encoder_packet *video,
+			      struct encoder_packet **audio)
+{
+	/* dts_usec counts from the encoder's first dts; with B-frames that is below its first pts, which
+	 * is the frame start_ts belongs to */
+	const int64_t video_usec = video->sys_dts_usec + video->encoder->offset_usec +
+				   (video->pts - video->dts) * MICROSECOND_DEN / video->timebase_den;
+
+	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
+		if (!output->audio_encoders[i])
+			continue;
+
+		const int64_t audio_usec = audio[i]->sys_dts_usec;
+		const int64_t diff = audio_usec - video_usec;
+		const int64_t output_diff =
+			(audio[i]->dts - output->audio_offsets[i]) * MICROSECOND_DEN / audio[i]->timebase_den;
+
+		blog(LOG_INFO,
+		     "output-start-offset: output='%s' track=%zu video_us=%" PRId64 " audio_us=%" PRId64
+		     " audio_minus_video_ms=%+.3f sound_shift_ms=%+.3f",
+		     output->context.name, i, video_usec, audio_usec, (double)diff / 1000.0,
+		     (double)(output_diff - diff) / 1000.0);
+	}
+}
+
 static bool initialize_interleaved_packets(struct obs_output *output)
 {
 	struct encoder_packet *video[MAX_OUTPUT_VIDEO_ENCODERS] = {0};
@@ -2047,6 +2079,7 @@ static bool initialize_interleaved_packets(struct obs_output *output)
 			output->audio_offsets[i] = audio[i]->dts;
 		}
 	}
+	log_start_offsets(output, video[first_video_idx], audio);
 #if DEBUG_STARTING_PACKETS == 1
 	int64_t v = video[first_video_idx]->dts_usec;
 	int64_t a = audio[first_audio_idx]->dts_usec;
