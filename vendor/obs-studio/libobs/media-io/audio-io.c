@@ -49,6 +49,9 @@ struct audio_input {
 
 	audio_output_callback_t callback;
 	void *param;
+
+	/* obs#186: runs after every input without it, over all mixes (an audio encoder) */
+	bool deferred;
 };
 
 static inline void audio_input_free(struct audio_input *input)
@@ -196,7 +199,9 @@ static bool resample_audio_output(struct audio_input *input, struct audio_data *
 	return success;
 }
 
-static inline void do_audio_output(struct audio_output *audio, size_t mix_idx, uint64_t timestamp, uint32_t frames)
+/* obs#186: one mix's inputs of one kind, live (deferred = false) or deferred */
+static inline void do_audio_output(struct audio_output *audio, size_t mix_idx, uint64_t timestamp, uint32_t frames,
+				   bool deferred)
 {
 	struct audio_mix *mix = &audio->mixes[mix_idx];
 	struct audio_data data;
@@ -205,6 +210,9 @@ static inline void do_audio_output(struct audio_output *audio, size_t mix_idx, u
 
 	for (size_t i = mix->inputs.num; i > 0; i--) {
 		struct audio_input *input = mix->inputs.array + (i - 1);
+
+		if (input->deferred != deferred)
+			continue;
 
 		float (*buf)[AUDIO_OUTPUT_FRAMES] = input->conversion.allow_clipping ? mix->buffer_unclamped
 										     : mix->buffer;
@@ -302,9 +310,12 @@ static void input_and_output(struct audio_output *audio, uint64_t audio_time, ui
 	/* clamps audio data to -1.0..1.0 */
 	clamp_audio_output(audio, bytes);
 
-	/* output */
+	/* output. obs#186: the live taps of every mix first (Dante TX, NDI, HDMI audio: each has a
+	 * deadline inside the tick), then the encoders, which work right here for up to ~12 ms each */
 	for (size_t i = 0; i < MAX_AUDIO_MIXES; i++)
-		do_audio_output(audio, i, new_ts, AUDIO_OUTPUT_FRAMES);
+		do_audio_output(audio, i, new_ts, AUDIO_OUTPUT_FRAMES, false);
+	for (size_t i = 0; i < MAX_AUDIO_MIXES; i++)
+		do_audio_output(audio, i, new_ts, AUDIO_OUTPUT_FRAMES, true);
 
 	const uint64_t out_pass_end_ns = os_gettime_ns();
 	audio_stall_note_max(&audio->stall.out_pass_max_ns, out_pass_start_ns, out_pass_end_ns);
@@ -399,8 +410,8 @@ static inline bool audio_input_init(struct audio_input *input, struct audio_outp
 	return true;
 }
 
-bool audio_output_connect(audio_t *audio, size_t mi, const struct audio_convert_info *conversion,
-			  audio_output_callback_t callback, void *param)
+static bool connect_input(audio_t *audio, size_t mi, const struct audio_convert_info *conversion,
+			  audio_output_callback_t callback, void *param, bool deferred)
 {
 	bool success = false;
 
@@ -414,6 +425,7 @@ bool audio_output_connect(audio_t *audio, size_t mi, const struct audio_convert_
 		struct audio_input input = {
 			.callback = callback,
 			.param = param,
+			.deferred = deferred,
 		};
 
 		if (conversion) {
@@ -439,6 +451,18 @@ bool audio_output_connect(audio_t *audio, size_t mi, const struct audio_convert_
 	pthread_mutex_unlock(&audio->input_mutex);
 
 	return success;
+}
+
+bool audio_output_connect(audio_t *audio, size_t mi, const struct audio_convert_info *conversion,
+			  audio_output_callback_t callback, void *param)
+{
+	return connect_input(audio, mi, conversion, callback, param, false);
+}
+
+bool audio_output_connect_deferred(audio_t *audio, size_t mi, const struct audio_convert_info *conversion,
+				   audio_output_callback_t callback, void *param)
+{
+	return connect_input(audio, mi, conversion, callback, param, true);
 }
 
 void audio_output_disconnect(audio_t *audio, size_t mix_idx, audio_output_callback_t callback, void *param)

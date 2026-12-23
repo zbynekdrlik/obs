@@ -375,7 +375,9 @@ static void add_connection(struct obs_encoder *encoder)
 		struct audio_convert_info audio_info = {0};
 		get_audio_info(encoder, &audio_info);
 
-		audio_output_connect(encoder->media, encoder->mixer_idx, &audio_info, receive_audio, encoder);
+		/* obs#186: it encodes on the audio thread, so after the tick's live taps */
+		audio_output_connect_deferred(encoder->media, encoder->mixer_idx, &audio_info, receive_audio,
+					      encoder);
 	} else {
 		struct video_scale_info info = {0};
 		get_video_info(encoder, &info);
