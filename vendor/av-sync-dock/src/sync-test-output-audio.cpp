@@ -518,14 +518,19 @@ static void cb_audio_diag_tick(struct sync_test_output *st, const struct audio_d
 		 * remaining cost) since the previous diag line. preambles/crc_ok/crc_fail are summed over
 		 * every audio channel (one decoder each); marker_channel is the channel whose markers are
 		 * paired (0-based), channel_clusters each channel's self-consistency cluster over the pick
-		 * window and channel_switches the running count of pick switches, appended last. */
+		 * window and channel_switches the running count of pick switches. obs#184: offset_ms, matched
+		 * and mad_ms (last) are the locked offset the dock shows now, `none` when it measures none. */
 		const std::string channel_clusters = camerabox::cb_channel_clusters_text(st->cb_audio_dec->clusters);
+		const std::string dock_offset =
+			camerabox::cb_dock_offset_text(st->cb_lock_state, input_stale, st->cb_published_offset,
+						       frames->timestamp - st->cb_published_ns);
 		blog(LOG_INFO,
 		     "av-sync-dock: diag video_frames=%llu video_decoded=%llu(%.1f%%) "
 		     "audio_samples=%llu preambles=%llu crc_ok=%llu crc_fail=%llu "
 		     "ring_hit=%llu ring_miss=%llu locked=%s state=%s decode_dropped=%llu publish_max_us=%llu "
 		     "marker_channel=%zu channel_clusters=%s channel_switches=%llu"
-		     " decode_ms_max=%.3f decode_ms_sum=%.1f audio_dropped=%llu decode_resets=%llu audio_publish_max_us=%llu",
+		     " decode_ms_max=%.3f decode_ms_sum=%.1f audio_dropped=%llu decode_resets=%llu audio_publish_max_us=%llu"
+		     " %s",
 		     (unsigned long long)vseen, (unsigned long long)vdec, vpct,
 		     (unsigned long long)st->cb_audio_pushed,
 		     (unsigned long long)st->cb_audio_dec->stats.preamble_screens_passed,
@@ -539,7 +544,8 @@ static void cb_audio_diag_tick(struct sync_test_output *st, const struct audio_d
 		     (double)st->cb_audio_fifo.take_process_max_ns() / 1e6,
 		     (double)st->cb_audio_fifo.take_process_sum_ns() / 1e6,
 		     (unsigned long long)st->cb_audio_fifo.dropped(), (unsigned long long)st->cb_audio_fifo.resets(),
-		     (unsigned long long)(st->cb_audio_publish_max_ns.exchange(0) / 1000));
+		     (unsigned long long)(st->cb_audio_publish_max_ns.exchange(0) / 1000),
+		     dock_offset.c_str());
 
 		/* #1153: dead-pairing recovery, evaluated at the SAME ~10s cadence. When the pairing has
 		 * been dead for a full epoch (no meaningful ring-hit advance, no genuine lock) while
@@ -722,6 +728,7 @@ static void st_raw_audio_camera_box(struct sync_test_output *st, struct audio_da
 						const bool switched = st->cb_lock_source_idx >= 0;
 						st->cb_lock_source_idx = lock_idx;
 						st->cb_last_seen_pin_ms = -1;
+						st->cb_published_offset = camerabox::CbAvOffset();
 						/* the offsets measured on the previous feed -- this pass's est included --
 						 * say nothing about this one: drop them and measure afresh, with no
 						 * suggestion and no display from this marker */
@@ -868,6 +875,8 @@ static void st_raw_audio_camera_box(struct sync_test_output *st, struct audio_da
 			// direct-ring measurement, gate-convert it for on_sync_found.
 			si.gate_convention = true;
 			signal_sync_found(st->context, &si);
+			st->cb_published_offset = est;
+			st->cb_published_ns = frames->timestamp;
 		}
 
 		// Audio Index (audio_marker_found): only for a marker whose own offset agrees with the lock

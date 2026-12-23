@@ -311,6 +311,10 @@ struct sync_test_output
 	uint64_t cb_ring_hits = 0;   // decoded audio marker whose idx8 already had a valid video ring slot
 	uint64_t cb_ring_misses = 0; // decoded audio marker with no video ring slot yet (too early / lap gap)
 	bool cb_lock_state = false;  // last-known cluster lock state (mirrors CbLockAuditTracker's own)
+	/* obs#184: the locked estimate last signalled to the dock (sync_found) and when, for the diag line. Read
+	 * only while cb_lock_state holds. Touched only on the audio decode worker. */
+	camerabox::CbAvOffset cb_published_offset = camerabox::CbAvOffset();
+	uint64_t cb_published_ns = 0;
 	uint64_t cb_diag_last_log_ns = 0;
 
 	/* #1177: watches whether the measurement INPUT is still advancing (video_decoded + crc_ok). When
