@@ -198,7 +198,7 @@ def resyncs_explained(obs_lines, rose, from_ms, to_ms):
         if not m or sv.utc_ms(m.group(1)) > to_ms:
             continue
         at, count = sv.utc_ms(m.group(1)), int(m.group(2))
-        if last is not None and at >= from_ms and count > last[1]:
+        if last is not None and at > from_ms and count > last[1]:
             here = [why for t, why in restarts if last[0] < t <= at]
             if count - last[1] > len(here):
                 return None
@@ -247,7 +247,7 @@ def judge_ours(watch, seen, wake_list=(), peer_held=(), sleeps=None):
             for w in wake_list
             if at - WATCH_SPAN_MS < w[0] <= at and "re-bootstrapped" in w[2] and w[0] not in used
         ][:n]
-        # they are this line's only when the latest of them is the line's own latest wake
+        # they are this line's only when the most late of them is the line's `behind_max_us`
         behind, over, margin = (sv.num(f, k) for k in ("behind_max_us", "oversleep_max_us", "margin"))
         listed = len(mine) == n and max(w[1] for w in mine) == behind
 
@@ -399,7 +399,8 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     ours = our_watch(obs_lines, from_ms, to_ms)
     statuses = peer_statuses(status_lines, day, from_ms, to_ms)
     our_wakes, sleeps = sv.wakes(obs_lines), sv.wake_sleeps(obs_lines)
-    reb, lost, problems, why = judge_ours(ours, seen, our_wakes, peer_held(statuses, from_ms, to_ms), sleeps)
+    window_wakes = [w for w in our_wakes if w[0] >= from_ms]
+    reb, lost, problems, why = judge_ours(ours, seen, window_wakes, peer_held(statuses, from_ms, to_ms), sleeps)
     peer_rise, peer_problems, peer_why = judge_peer(statuses, peer_watch(peer_lines), seen, from_ms, to_ms)
     problems += peer_problems
     why += peer_why
