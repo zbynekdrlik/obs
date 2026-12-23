@@ -338,8 +338,9 @@ fn obs_s_pushes_feed_the_cadence() {
     std::thread::sleep(std::time::Duration::from_millis(5));
     tx_in.push(&[&l, &r], l.len());
     let (late, gap) = tx_in.cadence(true);
-    assert_eq!(late, 0);
     assert!(gap >= 5_000, "gap {gap} µs");
+    // The sleep is real time: on a loaded host it can last past the bound (1.5 times 21.3 ms).
+    assert_eq!(late, u64::from(gap >= 32_000), "gap {gap} µs");
     // The window restarted: only the gap still open since the last push, far under the 5 ms.
     let (_, open) = tx_in.cadence(true);
     assert!(open < gap, "open {open} µs after a {gap} µs window");
