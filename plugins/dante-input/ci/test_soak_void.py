@@ -638,6 +638,25 @@ class Void(unittest.TestCase):
         self.assertFalse(void)
         self.assertIn("a failure that is not a counter rise", why)
 
+    def test_an_unfit_runner_excuses_no_dropout_that_did_not_end(self):
+        # the peer counts a break when it starts and logs it when the tone returns: 7 rises, 6 lines
+        void, why = judge(self.unfit, "unfit", soak=rise(self.unfit["soak"], "tone_gaps", 0, 7))
+        self.assertFalse(void)
+        self.assertIn("tone_gaps rose 7, the peer logged 6 channel tone break line(s)", why)
+
+    def test_an_unfit_runner_excuses_no_more_lost_sound_than_it_stalled(self):
+        for name, much in (("rx_loss", 5_760_000), ("rx_holes", 5_760_000), ("underruns", 45_000)):
+            void, why = judge(self.unfit, "unfit", soak=rise(self.unfit["soak"], name, 0, much))
+            self.assertFalse(void, name)
+            self.assertIn(f"{name} rose {much}, more sound than the runner stalled for", why)
+
+    def test_an_unfit_runner_excuses_no_counter_a_stall_does_not_raise(self):
+        for name in ("play_at_steps", "stamp_jumps", "gaps_unfilled", "tx_recentres", "tx_underruns", "rx_resend_recovered"):
+            soak = with_fails(self.unfit["soak"], [f"FAIL: soak: {name}= did not rise (0 then 1)"])
+            void, why = judge(self.unfit, "unfit", soak=soak)
+            self.assertFalse(void, name)
+            self.assertIn(f"risen counters a runner stall does not explain: {name}", why)
+
     def test_an_unfit_runner_excuses_no_long_dropout(self):
         peer = self.unfit["peer"] + [self.brk("2026-12-24T01:00:00.000000", 2000.0)]
         void, why = judge(self.unfit, "unfit", peer=peer)
