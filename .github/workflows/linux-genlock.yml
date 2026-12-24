@@ -889,8 +889,8 @@ jobs:
           export DANTE_INPUT_TEST_CLOCK=1   # test_clock_ppm is refused without it (obs#57)
           # obs#71: the soak's own log (dante-input's late-wake lines carry UTC times) and its span,
           # for the verdict. obs#114: a failed window is judged by ci/soak_void.py; only a VOID one
-          # (every re-bootstrap a runner stall with evidence, every risen counter accounted for, see
-          # its docstring) is measured again, at most 3 windows. Any other failure fails at once.
+          # (every rise a runner stall with evidence, or a runner that stalled all the time, see its
+          # docstring) is measured again, at most 3 windows. Any other failure fails at once.
           windows=0
           rc=1
           for window in 1 2 3; do
