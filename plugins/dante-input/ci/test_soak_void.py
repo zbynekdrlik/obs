@@ -645,10 +645,44 @@ class Void(unittest.TestCase):
         self.assertIn("tone_gaps rose 7, the peer logged 6 channel tone break line(s)", why)
 
     def test_an_unfit_runner_excuses_no_more_lost_sound_than_it_stalled(self):
-        for name, much in (("rx_loss", 5_760_000), ("rx_holes", 5_760_000), ("underruns", 45_000)):
-            void, why = judge(self.unfit, "unfit", soak=rise(self.unfit["soak"], name, 0, much))
+        # it stalled for 2704.2 ms in all: 259 605 samples, 2028.2 blocks
+        for name, most in (("rx_holes", 259_605), ("underruns", 2028)):
+            void, why = judge(self.unfit, "unfit", soak=rise(self.unfit["soak"], name, 0, most))
+            self.assertTrue(void, why)
+            void, why = judge(self.unfit, "unfit", soak=rise(self.unfit["soak"], name, 0, most + 1))
             self.assertFalse(void, name)
-            self.assertIn(f"{name} rose {much}, more sound than the runner stalled for", why)
+            self.assertIn(f"{name} rose {most + 1}, more sound than the runner stalled for", why)
+        soak = rise(rise(self.unfit["soak"], "rx_gaps", 0, 1000), "rx_loss", 0, 259_606)
+        void, why = judge(self.unfit, "unfit", soak=soak)
+        self.assertFalse(void)
+        self.assertIn("rx_loss rose 259606, more sound than the runner stalled for", why)
+
+    def test_an_unfit_runner_excuses_no_long_rx_outage(self):
+        # 2 gaps: 100 ms each at most
+        void, why = judge(self.unfit, "unfit", soak=rise(self.unfit["soak"], "rx_loss", 0, 19_200))
+        self.assertTrue(void, why)
+        void, why = judge(self.unfit, "unfit", soak=rise(self.unfit["soak"], "rx_loss", 0, 19_201))
+        self.assertFalse(void)
+        self.assertIn("rx_loss rose 19201 in 2 gap(s), more than 100 ms each", why)
+
+    def test_an_unfit_runner_excuses_no_steady_tx_breaks(self):
+        # both channels log a break: 2 x 2704.2 ms at most, the window's own 6 breaks among them
+        def with_breaks(n):
+            peer = self.unfit["peer"] + [self.brk(f"2026-12-24T01:0{i // 60}:{i % 60:02d}.000000", 90.0) for i in range(n)]
+            return judge(self.unfit, "unfit", peer=peer, soak=rise(self.unfit["soak"], "tone_gaps", 0, 6 + n))
+
+        void, why = with_breaks(50)
+        self.assertTrue(void, why)
+        void, why = with_breaks(61)
+        self.assertFalse(void)
+        self.assertIn("ms of tone breaks on two channels, more than the runner stalled for", why)
+
+    def test_an_unfit_runner_excuses_no_more_tx_resyncs_than_stalls(self):
+        for most, ok in ((900, True), (901, False)):
+            soak = with_fails(self.unfit["soak"], [f"FAIL: soak: tx_resyncs= did not rise (0 then {most})"])
+            void, why = judge(self.unfit, "unfit", soak=soak)
+            self.assertEqual(void, ok, why)
+        self.assertIn("tx_resyncs rose 901, the runner stalled 900 times", why)
 
     def test_an_unfit_runner_excuses_no_counter_a_stall_does_not_raise(self):
         for name in ("play_at_steps", "stamp_jumps", "gaps_unfilled", "tx_recentres", "tx_underruns", "rx_resend_recovered"):
