@@ -10,7 +10,8 @@ before the module test's baseline. Three windows of 23.12.2026 (obs#199): fixtur
 fixtures/soak_void/pair (run 51284381628, attempt 1), two re-bootstraps in one second;
 fixtures/soak_void/short (run 51284483623, attempt 2, window 2), breaks of 0.35 to 1.02 ms after
 stalls under the margin. Their late-wake lines are older than its `oversleep_us` (`slept_late` adds
-it). The peer's status is trimmed to its engine's re-bootstrap
+it). fixtures/soak_void/unfit (obs#202, run 51475235668, attempt 1) is a runner that stalled for 6 ms
+or more every 5 s. The peer's status is trimmed to its engine's re-bootstrap
 fields, kept when they change.
 """
 
@@ -32,6 +33,7 @@ WINDOWS = {
     "resync": (1798014505635, 1798015126098),
     "pair": (1798014126693, 1798014747244),
     "short": (1798016733889, 1798017354461),
+    "unfit": (1798073711743, 1798074332175),
 }
 
 
@@ -90,6 +92,7 @@ class Void(unittest.TestCase):
         cls.resync = load("resync")
         cls.pair = load("pair")
         cls.short = load("short")
+        cls.unfit = load("unfit")
 
     def test_the_host_stall_window_is_void_with_every_re_bootstrap_explained(self):
         void, why = judge(self.main, "main")
@@ -586,6 +589,60 @@ class Void(unittest.TestCase):
         void, why = self.short_with(self.brk("2026-12-23T09:09:41.061000", 1.0, kind="misplaced"))
         self.assertFalse(void)
         self.assertIn("(1.00 ms, misplaced): no re-bootstrap or peer skip beside it", why)
+
+    # obs#202: a runner that stalls all the time judges nothing
+
+    LONG = re.compile(r" stall (\d+(?:\.\d+)?) ms")
+
+    def unfit_stalls(self, keep):
+        """The window's witness lines with only `keep` of the stalls of 6 ms or more."""
+        base = sv.baseline_ms(self.unfit["soak"], WINDOWS["unfit"][0])
+        out, kept = [], 0
+        for l in self.unfit["stall"]:
+            m = self.LONG.search(l)
+            if m and float(m.group(1)) >= 6 and sv.sv.stalls([l], sv.day_of(base))[0][0] >= base:
+                kept += 1
+                if kept > keep:
+                    continue
+            out.append(l)
+        self.assertGreater(kept, keep)
+        return out
+
+    def test_a_window_on_an_unfit_runner_is_void(self):
+        void, why = judge(self.unfit, "unfit")
+        self.assertTrue(void, why)
+        self.assertIn("the runner was unfit: ", why)
+
+    def test_a_runner_under_the_limit_is_judged_by_its_evidence(self):
+        void, why = judge(self.unfit, "unfit", stall=self.unfit_stalls(60))
+        self.assertTrue(void, why)
+        self.assertIn("the runner was unfit: 60 stalls of 6 ms or more", why)
+        void, why = judge(self.unfit, "unfit", stall=self.unfit_stalls(59))
+        self.assertFalse(void)
+        self.assertIn("rx_gaps, rx_holes, rx_loss", why)
+
+    def test_stalls_before_the_baseline_or_after_the_window_make_no_runner_unfit(self):
+        base = sv.baseline_ms(self.unfit["soak"], WINDOWS["unfit"][0])
+        end = WINDOWS["unfit"][1]
+        self.assertEqual((sv.day_of(base), sv.day_of(end)), (1798070400000,) * 2)
+        early = [f"00:55:11.{i:03d}000 stall 9.00 ms" for i in range(100)]
+        late = [f"01:05:40.{i:03d}000 stall 9.00 ms" for i in range(100)]
+        void, why = judge(self.unfit, "unfit", stall=[*early, *self.unfit_stalls(59), *late])
+        self.assertFalse(void)
+        self.assertIn("rx_gaps, rx_holes, rx_loss", why)
+
+    def test_an_unfit_runner_excuses_no_crash_and_no_other_failure(self):
+        void, why = judge(self.unfit, "unfit", test_rc=139)
+        self.assertFalse(void)
+        void, why = judge(self.unfit, "unfit", soak=with_fails(self.unfit["soak"], ["FAIL: no status line after the window"]))
+        self.assertFalse(void)
+        self.assertIn("a failure that is not a counter rise", why)
+
+    def test_an_unfit_runner_excuses_no_long_dropout(self):
+        peer = self.unfit["peer"] + [self.brk("2026-12-24T01:00:00.000000", 2000.0)]
+        void, why = judge(self.unfit, "unfit", peer=peer)
+        self.assertFalse(void)
+        self.assertIn("2000.00 ms, longer than a runner stall explains", why)
 
     def test_nothing_rose_is_no_void(self):
         void, why = judge(self.tag, "tag", soak=with_fails(self.tag["soak"], drop_fails=True))
