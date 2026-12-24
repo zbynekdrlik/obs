@@ -37,7 +37,8 @@ pub struct Status {
     pub rx_gaps: u64,
     /// Packets later than the flow's latency.
     pub rx_late: u64,
-    /// Datagrams the kernel dropped at the flow sockets.
+    /// Datagrams the kernel dropped at the unicast flow sockets since the stack's loss watch first
+    /// looked (once a second); 0 also where they cannot be read.
     pub socket_drops: u64,
     /// Samples the pump read that no packet had written: silence reached OBS there.
     pub rx_holes: u64,
