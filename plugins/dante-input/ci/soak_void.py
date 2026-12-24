@@ -8,7 +8,12 @@ and a person reran it (most releases since 19.11, obs#1). This is dstack's CI pe
 (tools/linux/tests/ci_peer_gate.py, dstack #305/#339/#370) on the soak's own evidence, with
 stricter accounting for obs's counters:
 
-A window whose checks failed is VOID only when ALL of these hold:
+An unfit runner judges nothing (obs#202): with at least 60 stalls of 6 ms or more seen by the
+witness in the window (one every 10 s; the noisiest window the rules below could judge had 25) the
+window is VOID when 0 and the first half of 1 hold and no tone break was longer than 100 ms. VOID
+never passes a window, it only measures again, and three in a row fail the job.
+
+On any other runner a window whose checks failed is VOID only when ALL of these hold:
 0. the module test exited 1 (failed checks) and printed its summary `soak: N failure(s)` with N
    its FAIL lines: a crash, a signal or a hang is never void;
 1. every failed check is a counter that did not stay flat (`FAIL: soak: ... did not rise (A then B)`);
@@ -80,6 +85,10 @@ RUNNER_BREAK_MAX_MS = 100
 # latency of 8.36 ms less the 4.3 ms a packet takes on a quiet run), and where, from the stall's
 # end, the silence of those packets starts. Narrow on purpose: chance must not fill it.
 LATE_PACKET_STALL_MS = 4.0
+# obs#202: a runner with this many witnessed stalls as long as the pump's margin in one window is
+# unfit to judge it.
+UNFIT_STALL_MS = 6.0
+UNFIT_STALLS = 60
 SILENCE_BEFORE_MS = 2
 SILENCE_AFTER_MS = 5
 # our TX thread's schedule restart (dlink): frames late, its limit, its own sleep's lateness
@@ -146,6 +155,16 @@ def stall_intervals(stall_lines, day_ms, from_ms):
         at = after_midnight(at, from_ms)
         out.append((at - ms, at))
     return out
+
+
+def tone_breaks(peer_lines, from_ms, to_ms):
+    """The peer's tone breaks in the window: (at_ms, ms, kind), one per channel."""
+    return [
+        (sv.utc_ms(m.group(1)), float(m.group(3)), m.group(4))
+        for line in peer_lines
+        for m in [sv.BREAK.search(line)]
+        if m and from_ms <= sv.utc_ms(m.group(1)) <= to_ms
+    ]
 
 
 def our_watch(obs_lines, from_ms, to_ms):
@@ -396,6 +415,18 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     from_ms = baseline_ms(obs_lines, from_ms)
     day = day_of(from_ms)
     seen = stall_intervals(stall_lines, day, from_ms)
+    brks = tone_breaks(peer_lines, from_ms, to_ms)
+    long_stalls = [at - start for start, at in seen if from_ms <= at <= to_ms and at - start >= UNFIT_STALL_MS]
+    if len(long_stalls) >= UNFIT_STALLS:
+        dropouts = [b for b in brks if b[1] > RUNNER_BREAK_MAX_MS]
+        if dropouts:
+            at, ms, _ = dropouts[0]
+            return False, f"the rise stands: tone break at {at}: {ms:.2f} ms, longer than a runner stall explains ({RUNNER_BREAK_MAX_MS} ms)"
+        rose = ", ".join(f"{k} {b}->{a}" for k, (b, a) in sorted(risen.items()))
+        return True, (
+            f"VOID ({rose}): the runner was unfit: {len(long_stalls)} stalls of {UNFIT_STALL_MS:.0f} ms or more "
+            f"(limit {UNFIT_STALLS}), the longest {max(long_stalls):.1f} ms"
+        )
     ours = our_watch(obs_lines, from_ms, to_ms)
     statuses = peer_statuses(status_lines, day, from_ms, to_ms)
     our_wakes, sleeps = sv.wakes(obs_lines), sv.wake_sleeps(obs_lines)
@@ -434,12 +465,6 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     # breaks the peer logged.
     # every channel's own break line (tone_gaps sums the peer's RX channels): judged one by one,
     # never merged, so a long break on one channel is not hidden behind the other's short one
-    brks = [
-        (sv.utc_ms(m.group(1)), float(m.group(3)), m.group(4))
-        for line in peer_lines
-        for m in [sv.BREAK.search(line)]
-        if m and from_ms <= sv.utc_ms(m.group(1)) <= to_ms
-    ]
     lines_in = len(brks)
     if "tone_gaps" in risen and risen["tone_gaps"][1] - risen["tone_gaps"][0] > lines_in:
         b, a = risen["tone_gaps"]
