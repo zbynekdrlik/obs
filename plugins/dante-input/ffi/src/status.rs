@@ -270,9 +270,9 @@ impl Status {
                 });
             }
         }
-        if let Some(drops) = media.rx.socket_drops() {
-            st.socket_drops = drops.iter().sum();
-        }
+        // The stack's own total, one look a second: a read of the kernel's table that missed a slot
+        // does not lower it (dstack#673), as summing the slots here would.
+        st.socket_drops = media.rx.losses_seen().socket_drops.unwrap_or(0);
         for ring in media.rx.rings().iter() {
             let c = ring.counters();
             st.ring(Ring {
