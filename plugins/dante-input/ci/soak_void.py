@@ -11,8 +11,9 @@ stricter accounting for obs's counters:
 An unfit runner judges nothing (obs#202): with at least 60 stalls of 6 ms or more seen by the
 witness in the window (one every 10 s; the noisiest window the rules below could judge had 16) the
 window is VOID when 0 holds, every failed check is a rise of a counter a stall can raise
-(UNFIT_EXPLAINED), every tone break ended within 100 ms, and no more sound was lost (`rx_loss`,
-`rx_holes`, `underruns`) than the runner stalled for in all. VOID never passes a window, it only
+(UNFIT_EXPLAINED), every tone break ended within 100 ms, `rx_loss` is at most 100 ms a gap,
+`tx_resyncs` at most the stalls, and each of `rx_loss`, `rx_holes`, `underruns` and a channel's tone
+breaks at most the time the runner stalled for in all. VOID never passes a window, it only
 measures again, and three in a row fail the job.
 
 On any other runner a window whose checks failed is VOID only when ALL of these hold:
@@ -92,6 +93,7 @@ LATE_PACKET_STALL_MS = 4.0
 # unfit to judge it.
 UNFIT_STALL_MS = 6.0
 UNFIT_STALLS = 60
+PEER_CHANNELS = 2  # the peer's RX channels, each logs its own tone breaks
 # The counters stalls in both pumps and both TX threads can raise there; any other stands.
 UNFIT_EXPLAINED = ("underruns", "own_skips", "tone_gaps", "tx_resyncs", "rx_loss", "rx_gaps", "rx_holes")
 SILENCE_BEFORE_MS = 2
@@ -425,6 +427,16 @@ def judge_unfit(risen, brks, stalled):
     for name, samples in (("rx_loss", 1), ("rx_holes", 1), ("underruns", BLOCK)):
         if rose.get(name, 0) * samples * 1000 / RATE_HZ > sum(stalled):
             problems.append(f"{name} rose {rose[name]}, more sound than the runner stalled for ({sum(stalled):.0f} ms)")
+    gaps = rose.get("rx_gaps", 0)
+    if rose.get("rx_loss", 0) * 1000 / RATE_HZ > gaps * RUNNER_BREAK_MAX_MS:
+        problems.append(f"rx_loss rose {rose['rx_loss']} in {gaps} gap(s), more than {RUNNER_BREAK_MAX_MS} ms each")
+    broken = sum(ms for _, ms, _ in brks)
+    if broken > PEER_CHANNELS * sum(stalled):
+        problems.append(
+            f"{broken:.0f} ms of tone breaks on two channels, more than the runner stalled for ({sum(stalled):.0f} ms)"
+        )
+    if rose.get("tx_resyncs", 0) > len(stalled):
+        problems.append(f"tx_resyncs rose {rose['tx_resyncs']}, the runner stalled {len(stalled)} times")
     if problems:
         return False, "the rise stands: " + "; ".join(problems)
     listed = ", ".join(f"{k} {b}->{a}" for k, (b, a) in sorted(risen.items()))
