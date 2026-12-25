@@ -229,6 +229,46 @@ class Void(unittest.TestCase):
         self.assertFalse(void)
         self.assertEqual(why, "no pump re-bootstrapped: the rise is not a runner stall")
 
+    def tx_late(self, oversleep=8900, breaks=("2026-11-29T16:09:30.020000",), wakes=1):
+        """obs#210, dlink v1.0.7: our pump 9 ms late, over W and within rx_margin, in a window with
+        no re-bootstrap at all; only our TX lost blocks, so the peer hears a short silence."""
+        soak = [l for l in self.tag["soak"] if "engine pump lost or overran" not in l and "a late wake" not in l]
+        soak += [
+            "[200] 2026-11-29T16:09:30.100Z dante-input pump: a late wake at 2026-11-29T16:09:30.000Z behind 9000 us "
+            f"(within the margin) (obs#71) oversleep_us={oversleep}"
+        ] * wakes
+        soak.append(
+            "[200] 2026-11-29T16:09:30.500Z dante-input dlink:  WARN dstack::stream::watch: " + sv.sv.PUMP_WARNING
+            + ' device="obs-ci" rebootstraps=0 missed=0 overruns=0 writes_after_send=3 max_process_us=57 media=true '
+            "block=128 margin=576 rx_margin=1440 playout=803 offset=1507 cause=none behind_max_us=9000 "
+            f"runq_wait_max_us=- oversleep_max_us={oversleep} drain_max_us=80 drain_max_datagrams=34 max_process_cpu_us=49"
+        )
+        soak = with_fails(soak, [f"FAIL: soak: the peer's tone_gaps did not rise (0 then {len(breaks)})"], drop_fails=True)
+        flat = [self.tag["peer-status"][0]] * 2
+        peer = [l for l in self.tag["peer"] if not sv.sv.BREAK.search(l)] + [self.brk(at, 12.0) for at in breaks]
+        return judge(self.tag, "tag", soak=soak, peer=peer, stall=[], **{"peer-status": flat})
+
+    def test_a_late_wake_that_cost_our_tx_only_is_void_with_runner_evidence(self):
+        void, why = self.tx_late()
+        self.assertTrue(void, why)
+        self.assertIn("9000 us behind, its output late, its sleep returned 8900 us late", why)
+        self.assertIn("beside a late wake that lost our output", why)
+
+    def test_a_late_wake_that_cost_our_tx_only_stands_without_runner_evidence(self):
+        void, why = self.tx_late(oversleep=100)
+        self.assertFalse(void)
+        self.assertIn("9000 us behind, its output late, oversleep 100 us) with no runner evidence", why)
+
+    def test_a_break_away_from_the_tx_late_wake_stands(self):
+        void, why = self.tx_late(breaks=("2026-11-29T16:09:30.020000", "2026-11-29T16:09:41.000000"))
+        self.assertFalse(void)
+        self.assertIn("(12.00 ms, silence): no re-bootstrap or peer skip beside it", why)
+
+    def test_late_output_with_no_late_wake_listed_stands(self):
+        void, why = self.tx_late(wakes=0)
+        self.assertFalse(void)
+        self.assertIn("output written late, none of its wakes listed", why)
+
     def test_a_peer_re_bootstrap_without_runner_evidence_stands(self):
         # no witness, and the peer's own wake without its sleep's oversleep
         status = [l.replace('"oversleep_us":', '"oversleep_was":') for l in self.tag["peer-status"]]

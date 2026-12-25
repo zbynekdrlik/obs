@@ -128,6 +128,36 @@ class SoakVerdict(unittest.TestCase):
         # a v0.6.159..v0.6.235 line has no pass part
         self.assertNotIn("pass=", sv.split_verdict(sv.pump_seconds([self.LATE])[0]))
 
+    # obs#210, dlink v1.0.7 (dstack#688): a pump 6 to 15 ms late keeps its received blocks, only the
+    # outputs whose stamps were sent are lost: no re-bootstrap, no cause.
+    TX_LATE = (
+        LATE.replace("rebootstraps=1 missed=7", "rebootstraps=0 missed=0")
+        .replace("writes_after_send=0", "writes_after_send=2")
+        .replace("margin=576", "margin=576 rx_margin=1440")
+        .replace("cause=late", "cause=none")
+    )
+
+    def split_words(self, line):
+        (f,) = sv.pump_seconds([line])
+        return sv.split_verdict(f).split(" [")[0]
+
+    def test_a_late_wake_that_cost_the_tx_side_only_is_judged_by_its_sleep(self):
+        self.assertTrue(self.split_words(self.TX_LATE).startswith("RUNNER: the sleep returned late"))
+        ours = self.TX_LATE.replace("oversleep_max_us=8401", "oversleep_max_us=129")
+        self.assertTrue(self.split_words(ours).startswith("OURS: the wake was late"))
+
+    def test_an_output_written_late_within_the_margin_is_still_the_block_s(self):
+        within = self.TX_LATE.replace("behind_max_us=8552 oversleep_max_us=8401", "behind_max_us=5900 oversleep_max_us=5900")
+        self.assertEqual(self.split_words(within), "OURS: a block's own work took the time")
+
+    def test_a_slow_block_beside_a_tx_late_wake_is_not_excused(self):
+        slow = self.TX_LATE.replace("max_process_us=57", "max_process_us=9000")
+        self.assertIn("UNPROVEN: a 9000 us block", self.split_words(slow))
+
+    def test_a_block_over_its_period_beside_a_tx_late_wake_is_not_excused(self):
+        over = self.TX_LATE.replace("overruns=0", "overruns=1")
+        self.assertIn("OURS: a block's own work took the time", self.split_words(over))
+
     def test_the_v1_0_3_line_with_the_run_queue_wait_shows_it(self):
         # obs#205, dlink v1.0.3 (dstack#526): runq_wait_max_us between behind_max_us and oversleep_max_us
         late = self.LATE + (
