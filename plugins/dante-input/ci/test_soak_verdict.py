@@ -128,6 +128,28 @@ class SoakVerdict(unittest.TestCase):
         # a v0.6.159..v0.6.235 line has no pass part
         self.assertNotIn("pass=", sv.split_verdict(sv.pump_seconds([self.LATE])[0]))
 
+    def test_the_v1_0_3_line_with_the_run_queue_wait_shows_it(self):
+        # obs#205, dlink v1.0.3 (dstack#526): runq_wait_max_us between behind_max_us and oversleep_max_us
+        late = self.LATE + (
+            " pass_max_us=300 pass_max_cpu_us=120 worst_drain_us=80 worst_drain_datagrams=34 "
+            "worst_drain_slots=2 worst_drain_slot_max=30 worst_drain_capped=false worst_drain_gap_us=40 "
+            "worst_drain_read_max_us=9 worst_drain_slow_reads=0"
+        )
+
+        def split(wait):
+            line = late.replace("behind_max_us=8552 ", f"behind_max_us=8552 runq_wait_max_us={wait} ")
+            (f,) = sv.pump_seconds([line])
+            self.assertEqual((sv.num(f, "behind_max_us"), sv.num(f, "oversleep_max_us")), (8552, 8401))
+            return sv.split_verdict(f)
+
+        old = sv.split_verdict(sv.pump_seconds([late])[0])
+        self.assertNotIn("runq_wait", old)
+        # the value is for the reader: the verdict's words stay those of the line without it
+        for wait, shown in (("8390", "8390 us"), ("12", "12 us"), ("-", "- us")):
+            v = split(wait)
+            self.assertIn(f"oversleep=8401 us runq_wait={shown} process=", v)
+            self.assertEqual(v.replace(f" runq_wait={shown}", ""), old)
+
     def test_a_late_wake_whose_sleep_overslept_is_runner(self):
         line = sv.split_verdict(sv.pump_seconds([self.LATE])[0])
         self.assertTrue(line.startswith("RUNNER: the sleep returned late"), line)
