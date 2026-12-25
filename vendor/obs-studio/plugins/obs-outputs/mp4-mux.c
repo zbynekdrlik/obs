@@ -1811,7 +1811,18 @@ static size_t mp4_write_elst(struct mp4_mux *mux, struct mp4_track *track)
 
 	write_fullbox(s, 0, "elst", 0, 0);
 
-	s_wb32(s, 1); // entry count
+	/* obs#192: audio that starts after the video gets an empty edit in front, media_time -1 */
+	uint32_t late = 0;
+	if (track->type == TRACK_AUDIO && track->first_pts > 0)
+		late = (uint32_t)util_mul_div64(track->first_pts * 2 + track->timebase_den / 1000, 500,
+						track->timebase_den);
+
+	s_wb32(s, late ? 2 : 1); // entry count
+	if (late) {
+		s_wb32(s, late);       // segment_duration (movie timescale)
+		s_wb32(s, UINT32_MAX); // media_time
+		s_wb32(s, 1 << 16);    // media_rate
+	}
 
 	uint64_t duration = util_mul_div64(track->duration, 1000, track->timebase_den);
 	uint64_t delay = 0;
