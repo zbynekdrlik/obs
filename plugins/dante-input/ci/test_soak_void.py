@@ -260,6 +260,12 @@ class Void(unittest.TestCase):
         self.assertFalse(void)
         self.assertEqual(why, "no pump re-bootstrapped: the rise is not a runner stall")
 
+    def test_a_witness_beside_a_wake_whose_sleep_was_on_time_opens_no_void(self):
+        # the time went to our own work before the sleep: the overlapping stall is a coincidence
+        void, why = self.late_within(oversleep=10)
+        self.assertFalse(void)
+        self.assertEqual(why, "no pump re-bootstrapped: the rise is not a runner stall")
+
     def test_a_wake_within_our_margin_opens_no_void(self):
         void, why = self.late_within(behind=5900, oversleep=5900)
         self.assertFalse(void)
