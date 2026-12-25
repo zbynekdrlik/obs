@@ -11,12 +11,13 @@
  *   - recordings started on the running video encoder: the sound is not moved either, whether it
  *     starts before or after the picture, and the line equals what the received packets say
  *   - the same packets through the real Hybrid MP4 muxer (obs-outputs/mp4-mux.c): the finished file's
- *     edit list plays the sound at that distance
+ *     edit list plays the sound at that distance, also in the next file of a split recording, whose
+ *     packets go on counting from the recording's start
  *   - all of it also with audio priming (pts from -1024) and with B-frame timestamps (dts below pts)
  *
  *   output-start-offset-test <libobs data dir>   (the SDK's share/obs/libobs/, which holds the effects)
  *
- * Writes start-offset-192.mp4 in the current directory. Exit 0 = every check held. */
+ * Writes start-offset-192.mp4 and start-offset-192-next.mp4 in the current directory. Exit 0 = every check held. */
 
 #include <obs-module.h>
 #include <util/base.h>
@@ -38,6 +39,7 @@
 #define RATE 48000
 #define FPS 30
 #define MP4 "start-offset-192.mp4"
+#define MP4_NEXT "start-offset-192-next.mp4"
 
 /* one sample of the sound, in ms: the output's times are whole samples */
 #define SAMPLE_MS (1000.0 / RATE)
@@ -110,6 +112,11 @@ struct out {
 	/* the recording's file */
 	struct serializer file;
 	struct mp4_mux *mux;
+	/* the next file after a split at the second keyframe, and what it got first */
+	struct serializer next_file;
+	struct mp4_mux *next;
+	bool next_has_video, next_has_audio;
+	int64_t next_video_us, next_audio_us;
 };
 
 static int64_t priming;  /* samples the audio encoder's pts starts below 0 */
@@ -193,6 +200,26 @@ static void out_stop(void *data, uint64_t ts)
 	obs_output_end_data_capture(((struct out *)data)->output);
 }
 
+/* As mp4-output.c splits: the new file begins with a keyframe and the sound from its time on. */
+static void next_file_packet(struct out *out, struct encoder_packet *packet)
+{
+	const int64_t us = packet->pts * 1000000 / packet->timebase_den;
+	if (packet->type == OBS_ENCODER_VIDEO) {
+		if (!out->next_has_video && (!packet->keyframe || !out->video.have))
+			return;
+		if (!out->next_has_video)
+			out->next_video_us = us;
+		out->next_has_video = true;
+	} else {
+		if (!out->next_has_video || us < out->next_video_us)
+			return;
+		if (!out->next_has_audio)
+			out->next_audio_us = us;
+		out->next_has_audio = true;
+	}
+	mp4_mux_submit_packet(out->next, packet);
+}
+
 static void out_packet(void *data, struct encoder_packet *packet)
 {
 	struct out *out = data;
@@ -201,6 +228,8 @@ static void out_packet(void *data, struct encoder_packet *packet)
 	pthread_mutex_lock(&lock);
 	if (out->mux)
 		mp4_mux_submit_packet(out->mux, packet);
+	if (out->next)
+		next_file_packet(out, packet);
 	struct first *f = packet->type == OBS_ENCODER_VIDEO ? &out->video : &out->audio;
 	if (!f->have) {
 		f->have = true;
@@ -222,6 +251,8 @@ static struct out *start(const char *output_name, obs_encoder_t *video)
 	if (strcmp(output_name, "rec") == 0) {
 		expect(file_output_serializer_init(&out->file, MP4), "the recording's file opens");
 		out->mux = mp4_mux_create(output, &out->file, 0, FLAVOR_MP4);
+		expect(file_output_serializer_init(&out->next_file, MP4_NEXT), "the next file opens");
+		out->next = mp4_mux_create(output, &out->next_file, 0, FLAVOR_MP4);
 	}
 	expect(obs_output_start(output), "the output starts");
 	bool both = false;
@@ -248,6 +279,10 @@ static void stop(struct out *out)
 		mp4_mux_destroy(out->mux);
 		out->mux = NULL;
 		file_output_serializer_free(&out->file);
+		expect(mp4_mux_finalise(out->next), "the next file is finished");
+		mp4_mux_destroy(out->next);
+		out->next = NULL;
+		file_output_serializer_free(&out->next_file);
 	}
 	obs_output_release(output);
 	obs_encoder_release(audio);
@@ -282,11 +317,11 @@ static const uint8_t *box(const uint8_t *p, size_t size, const char *type, size_
 
 /* When the finished file plays its first sound packet, in ms on the movie's timeline: the empty edits
  * in front (movie timescale, 1000) less what the edit list skips of the track (track timescale). */
-static bool mp4_sound_ms(double *ms)
+static bool mp4_sound_ms(const char *path, double *ms)
 {
 	bool found = false;
 	long size = 0;
-	FILE *f = fopen(MP4, "rb");
+	FILE *f = fopen(path, "rb");
 	if (!f)
 		return false;
 	if (fseek(f, 0, SEEK_END) == 0)
@@ -378,12 +413,19 @@ static void run(int64_t audio_priming, int64_t video_b_frames)
 		pthread_mutex_unlock(&lock);
 		before = before || sound_ms < -1.0;
 		after = after || sound_ms > 1.0;
-		os_sleep_ms(300);
+		os_sleep_ms(400);
+		pthread_mutex_lock(&lock);
+		const bool split = rec->next_has_video && rec->next_has_audio;
+		const double next_ms = (double)(rec->next_audio_us - rec->next_video_us) / 1000.0;
+		pthread_mutex_unlock(&lock);
 		stop(rec);
 		double file_ms = 0;
-		expect(mp4_sound_ms(&file_ms), "the file has an edit list for the sound");
+		expect(mp4_sound_ms(MP4, &file_ms), "the file has an edit list for the sound");
 		fprintf(stderr, "file: the sound starts at %+.3f ms, in OBS it did at %+.3f ms\n", file_ms, sound_ms);
 		expect(fabs(file_ms - sound_ms) < 0.5 + 1.5 * SAMPLE_MS, "the file plays the sound where it was");
+		expect(split && mp4_sound_ms(MP4_NEXT, &file_ms), "the next file has an edit list for the sound");
+		fprintf(stderr, "next file: the sound starts at %+.3f ms, in OBS it did at %+.3f ms\n", file_ms, next_ms);
+		expect(fabs(file_ms - next_ms) < 0.5 + 1.5 * SAMPLE_MS, "the next file plays the sound where it was");
 		os_sleep_ms(37);
 	}
 	expect(before && after, "recordings whose sound starts before and after the picture were both seen");
