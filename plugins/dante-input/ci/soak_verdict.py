@@ -70,9 +70,6 @@ RESEND_LINE_MS = 60_000
 # overran, with where the time went.
 PUMP_WARNING = "engine pump lost or overran blocks this second"
 FIELD = re.compile(r"\b([a-z_]+)=(\"[^\"]*\"|\S+)")
-# dante-input's device and the test peer run at 96 kHz (the soak step); the watch line's margin
-# is in samples at that rate.
-RATE_HZ = 96000
 # A block over this many times the quiet-host block is not obs's or dlink's work.
 STEAL_RATIO = 10
 
@@ -145,22 +142,6 @@ def peer_own_jumps(peer_lines, from_ms, to_ms):
     return out
 
 
-def over_margin(behind_us, margin):
-    """A wake later than the pump's margin W (samples): its output came after its stamps were sent."""
-    return behind_us is not None and margin is not None and behind_us * RATE_HZ > margin * 1_000_000
-
-
-def tx_late(fields):
-    """A second whose late wake cost our TX side only (obs#210, dlink v1.0.7, dstack#688): over W
-    and within `rx_margin` the received blocks still run, the outputs whose stamps were sent are
-    lost. No re-bootstrap, nothing `missed`, no `cause`."""
-    return (
-        "rx_margin" in fields
-        and (num(fields, "writes_after_send") or 0) > 0
-        and over_margin(num(fields, "behind_max_us"), num(fields, "margin"))
-    )
-
-
 def split_verdict(fields, host_stalls=()):
     """One line for a pump-watch second: where its lost time went, RUNNER or OURS."""
     behind = num(fields, "behind_max_us")
@@ -183,7 +164,7 @@ def split_verdict(fields, host_stalls=()):
     if "pass_max_us" in fields:
         facts += f" pass={fields['pass_max_us']} us (cpu {fields.get('pass_max_cpu_us', '?')} us)"
     words = []
-    if "late" in cause.split("+") or tx_late(fields):
+    if "late" in cause.split("+"):
         if behind is None or over is None:
             words.append("UNMEASURED late wake")
         elif over * 2 >= behind:
@@ -197,9 +178,6 @@ def split_verdict(fields, host_stalls=()):
             f"OURS: a re-bootstrap on {'+'.join(other)} (a clock or latency event, not the scheduler)"
         )
     blocks = (num(fields, "overruns") or 0) + (num(fields, "writes_after_send") or 0)
-    # the late wake explains the outputs written late, but no block that itself took long
-    if tx_late(fields) and not num(fields, "overruns") and (proc is None or proc <= STEAL_RATIO * QUIET_BLOCK_MAX_US):
-        blocks = 0
     if blocks:
         if proc is None:
             words.append("UNMEASURED overrun (no block time)")
