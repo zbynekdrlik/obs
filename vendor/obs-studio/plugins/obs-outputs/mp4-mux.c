@@ -211,11 +211,12 @@ static int64_t audio_start(const struct mp4_mux *mux, const struct mp4_track *tr
 {
 	for (size_t i = 0; i < mux->tracks.num; i++) {
 		const struct mp4_track *video = &mux->tracks.array[i];
-		if (video->type == TRACK_VIDEO)
+		/* a file that ends right after a split may hold no picture to count from */
+		if (video->type == TRACK_VIDEO && video->samples)
 			return track->first_pts - video->first_pts * (int64_t)track->timebase_den / video->timebase_den;
 	}
 
-	return track->first_pts;
+	return track->first_pts < 0 ? track->first_pts : 0;
 }
 
 /* The same in ms (movie timescale), rounded, for audio that starts after the video; else 0 */

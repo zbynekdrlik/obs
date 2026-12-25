@@ -115,7 +115,7 @@ struct out {
 	/* the next file after a split at the second keyframe, and what it got first */
 	struct serializer next_file;
 	struct mp4_mux *next;
-	bool next_has_video, next_has_audio;
+	int next_videos, next_audios;
 	int64_t next_video_us, next_audio_us;
 };
 
@@ -205,17 +205,15 @@ static void next_file_packet(struct out *out, struct encoder_packet *packet)
 {
 	const int64_t us = packet->pts * 1000000 / packet->timebase_den;
 	if (packet->type == OBS_ENCODER_VIDEO) {
-		if (!out->next_has_video && (!packet->keyframe || !out->video.have))
+		if (!out->next_videos && (!packet->keyframe || !out->video.have))
 			return;
-		if (!out->next_has_video)
+		if (!out->next_videos++)
 			out->next_video_us = us;
-		out->next_has_video = true;
 	} else {
-		if (!out->next_has_video || us < out->next_video_us)
+		if (!out->next_videos || us < out->next_video_us)
 			return;
-		if (!out->next_has_audio)
+		if (!out->next_audios++)
 			out->next_audio_us = us;
-		out->next_has_audio = true;
 	}
 	mp4_mux_submit_packet(out->next, packet);
 }
@@ -413,9 +411,15 @@ static void run(int64_t audio_priming, int64_t video_b_frames)
 		pthread_mutex_unlock(&lock);
 		before = before || sound_ms < -1.0;
 		after = after || sound_ms > 1.0;
-		os_sleep_ms(400);
+		/* the muxer never writes a track's last packet, so the next file needs more than one of each */
+		bool split = false;
+		for (int j = 0; j < 500 && !split; j++) {
+			os_sleep_ms(10);
+			pthread_mutex_lock(&lock);
+			split = rec->next_videos > 2 && rec->next_audios > 2;
+			pthread_mutex_unlock(&lock);
+		}
 		pthread_mutex_lock(&lock);
-		const bool split = rec->next_has_video && rec->next_has_audio;
 		const double next_ms = (double)(rec->next_audio_us - rec->next_video_us) / 1000.0;
 		pthread_mutex_unlock(&lock);
 		stop(rec);
