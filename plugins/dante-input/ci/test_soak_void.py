@@ -244,7 +244,8 @@ class Void(unittest.TestCase):
             f"runq_wait_max_us=- oversleep_max_us={oversleep} drain_max_us=80 drain_max_datagrams=34 max_process_cpu_us=49"
         )
         soak = with_fails(soak, [f"FAIL: soak: the peer's tone_gaps did not rise (0 then {len(breaks)})"], drop_fails=True)
-        flat = [self.tag["peer-status"][0]] * 2
+        first = self.tag["peer-status"][0]
+        flat = [first, "16:10:00.000000000 " + first.partition(" ")[2]]
         peer = [l for l in self.tag["peer"] if not sv.sv.BREAK.search(l)] + [self.brk(at, 12.0) for at in breaks]
         return judge(self.tag, "tag", soak=soak, peer=peer, stall=[], **{"peer-status": flat})
 
