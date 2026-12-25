@@ -150,8 +150,12 @@ def split_verdict(fields, host_stalls=()):
     cpu = num(fields, "max_process_cpu_us")
     drain, dgrams = num(fields, "drain_max_us"), num(fields, "drain_max_datagrams")
     cause = fields.get("cause", "?")
+    # dlink v1.0.3 (dstack#526, obs#205): the most time the pump's thread was ready without a CPU in
+    # one 250 ms tick (`-` unmeasured). Near the oversleep: other work held the CPU; a small part of
+    # it: the thread was woken late. Shown for the reader; the verdict is unchanged.
+    runq = f" runq_wait={fields['runq_wait_max_us']} us" if "runq_wait_max_us" in fields else ""
     facts = (
-        f"cause={cause} behind={behind} us oversleep={over} us process={proc} us "
+        f"cause={cause} behind={behind} us oversleep={over} us{runq} process={proc} us "
         f"cpu={fields.get('max_process_cpu_us', '?')} us drain={drain} us ({dgrams} datagrams)"
     )
     # dlink v0.6.236 (dstack#408, obs#112): the second's longest pass, clock read to sleep ask, and
