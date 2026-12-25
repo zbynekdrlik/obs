@@ -204,6 +204,29 @@ static size_t mp4_write_mvhd(struct mp4_mux *mux)
 	return write_box_size(s, start);
 }
 
+/* obs#192: when an audio track starts against the primary video track, in the audio's time base; below
+ * 0 with priming or a sound packet that began before the picture. After a file split the packets go on
+ * counting from the recording's start, so only the distance means anything. */
+static int64_t audio_start(const struct mp4_mux *mux, const struct mp4_track *track)
+{
+	for (size_t i = 0; i < mux->tracks.num; i++) {
+		const struct mp4_track *video = &mux->tracks.array[i];
+		/* a file that ends right after a split may hold no picture to count from */
+		if (video->type == TRACK_VIDEO && video->samples)
+			return track->first_pts - video->first_pts * (int64_t)track->timebase_den / video->timebase_den;
+	}
+
+	return track->first_pts < 0 ? track->first_pts : 0;
+}
+
+/* The same in ms (movie timescale), rounded, for audio that starts after the video; else 0 */
+static uint32_t audio_late_ms(const struct mp4_mux *mux, const struct mp4_track *track)
+{
+	const int64_t start = track->type == TRACK_AUDIO ? audio_start(mux, track) : 0;
+
+	return start > 0 ? (uint32_t)((start * 1000 + track->timebase_den / 2) / track->timebase_den) : 0;
+}
+
 /// 8.3.2 Track Header Box
 static size_t mp4_write_tkhd(struct mp4_mux *mux, struct mp4_track *track)
 {
@@ -211,6 +234,7 @@ static size_t mp4_write_tkhd(struct mp4_mux *mux, struct mp4_track *track)
 	size_t start = serializer_get_pos(s);
 
 	uint64_t duration = util_mul_div64(track->duration, 1000, track->timebase_den);
+	duration += audio_late_ms(mux, track); // the empty edit
 	bool extended_ts = duration > UINT32_MAX || mux->creation_time > UINT32_MAX;
 	uint8_t version = extended_ts ? 1 : 0;
 
@@ -1811,7 +1835,15 @@ static size_t mp4_write_elst(struct mp4_mux *mux, struct mp4_track *track)
 
 	write_fullbox(s, 0, "elst", 0, 0);
 
-	s_wb32(s, 1); // entry count
+	/* obs#192: audio that starts after the video gets an empty edit in front, media_time -1 */
+	const uint32_t late = audio_late_ms(mux, track);
+
+	s_wb32(s, late ? 2 : 1); // entry count
+	if (late) {
+		s_wb32(s, late);       // segment_duration (movie timescale)
+		s_wb32(s, UINT32_MAX); // media_time
+		s_wb32(s, 1 << 16);    // media_rate
+	}
 
 	uint64_t duration = util_mul_div64(track->duration, 1000, track->timebase_den);
 	uint64_t delay = 0;
@@ -1834,8 +1866,8 @@ static size_t mp4_write_elst(struct mp4_mux *mux, struct mp4_track *track)
 		}
 
 		delay = util_mul_div64(dts_offset, track->timescale, track->timebase_den);
-	} else if (track->type == TRACK_AUDIO && track->first_pts < 0) {
-		delay = util_mul_div64(llabs(track->first_pts), track->timescale, track->timebase_den);
+	} else if (track->type == TRACK_AUDIO && audio_start(mux, track) < 0) {
+		delay = util_mul_div64(llabs(audio_start(mux, track)), track->timescale, track->timebase_den);
 		/* Subtract priming delay from total duration */
 		duration -= util_mul_div64(delay, 1000, track->timescale);
 	}

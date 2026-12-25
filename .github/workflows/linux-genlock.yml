@@ -1142,10 +1142,10 @@ jobs:
           export LD_LIBRARY_PATH="$(dirname "$libobs")"
           xvfb-run -a build/encoder-skipped-test "$data/"
 
-      # obs#192: an output sets its first picture and its first sound packet to 0. A recording started
-      # on the stream's running video encoder moves its sound that way, usually by up to half an AAC
-      # packet; the output-start-offset line says by how much.
-      - name: Test the log says how far an output's start moves the sound (obs#192)
+      # obs#192: a recording started on the stream's running video encoder has its first sound packet
+      # up to half an AAC packet and more away from its first picture. The output keeps that distance,
+      # in its packets and in a Hybrid MP4 file, and the output-start-offset line says so.
+      - name: Test an output's start keeps the sound at its distance from the picture (obs#192)
         working-directory: tests/output-start-offset-192
         run: |
           set -euo pipefail

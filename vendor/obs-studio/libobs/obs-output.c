@@ -1444,10 +1444,10 @@ static inline void apply_interleaved_packet_offset(struct obs_output *output, st
 {
 	int64_t offset;
 
-	/* audio and video need to start at timestamp 0, and the encoders
-	 * may not currently be at 0 when we get data.  so, we store the
-	 * current dts as offset and subtract that value from the dts/pts
-	 * of the output packet. */
+	/* video needs to start at timestamp 0 and audio at its distance from
+	 * it (obs#192), and the encoders may not currently be there when we
+	 * get data.  so, we store the difference as offset and subtract that
+	 * value from the dts/pts of the output packet. */
 	offset = (out->type == OBS_ENCODER_VIDEO) ? output->video_offsets[out->track_idx]
 						  : output->audio_offsets[out->track_idx];
 
@@ -1457,11 +1457,7 @@ static inline void apply_interleaved_packet_offset(struct obs_output *output, st
 		packet_time->pts -= offset;
 
 	/* convert the newly adjusted dts to relative dts time to ensure proper
-	 * interleaving.  if we're using an audio encoder that's already been
-	 * started on another output, then the first audio packet may not be
-	 * quite perfectly synced up in terms of system time (and there's
-	 * nothing we can really do about that), but it will always at least be
-	 * within a 23ish millisecond threshold (at least for AAC) */
+	 * interleaving */
 	out->dts_usec = packet_dts_usec(out);
 }
 
@@ -1995,20 +1991,34 @@ static bool get_audio_and_video_packets(struct obs_output *output, struct encode
 	return found_video;
 }
 
-/* obs#192: both first packets become 0 in this output, however far apart they were. An audio encoder
- * started while the video encoder already runs is not paired with it, so the sound moves against the
- * picture, differently at each start: usually by up to half an audio packet, but by up to a video frame
- * plus the encoder's priming when the keyframe comes right after the start. sound_shift_ms above 0: the
- * sound is later against the picture here than it was in OBS. It is not just the negated distance:
- * priming audio (dts at or below 0) keeps its time. Called with the new offsets set, before they are
+/* The system time of a video packet's picture. dts_usec counts from the encoder's first dts; with
+ * B-frames that is below its first pts, which is the frame start_ts belongs to. */
+static inline int64_t packet_picture_usec(const struct encoder_packet *video)
+{
+	return video->sys_dts_usec + video->encoder->offset_usec +
+	       (video->pts - video->dts) * MICROSECOND_DEN / video->timebase_den;
+}
+
+/* obs#192: the offset that puts the first audio packet at its real distance from the first picture,
+ * which becomes 0. An audio encoder started while the video encoder already runs is not paired with
+ * it, so its first packet lies anywhere from half a packet before the keyframe to a video frame after
+ * it. Setting it to 0 as well moved the sound by that much, differently at each start. For paired
+ * encoders the distance is 0, or minus the priming, as the packet's own dts already says. */
+static inline int64_t audio_start_offset(const struct encoder_packet *video, const struct encoder_packet *audio)
+{
+	const int64_t distance = (audio->sys_dts_usec - packet_picture_usec(video)) * audio->timebase_den;
+	const int64_t half = distance < 0 ? -MICROSECOND_DEN / 2 : MICROSECOND_DEN / 2;
+
+	return audio->dts - (distance + half) / MICROSECOND_DEN;
+}
+
+/* obs#192: one line per audio track. sound_shift_ms above 0: the sound is later against the picture
+ * here than it was in OBS; it is 0 within a sample. Called with the new offsets set, before they are
  * applied. */
 static void log_start_offsets(struct obs_output *output, const struct encoder_packet *video,
 			      struct encoder_packet **audio)
 {
-	/* dts_usec counts from the encoder's first dts; with B-frames that is below its first pts, which
-	 * is the frame start_ts belongs to */
-	const int64_t video_usec = video->sys_dts_usec + video->encoder->offset_usec +
-				   (video->pts - video->dts) * MICROSECOND_DEN / video->timebase_den;
+	const int64_t video_usec = packet_picture_usec(video);
 
 	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
 		if (!output->audio_encoders[i])
@@ -2075,8 +2085,8 @@ static bool initialize_interleaved_packets(struct obs_output *output)
 		}
 	}
 	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-		if (output->audio_encoders[i] && audio[i]->dts > 0) {
-			output->audio_offsets[i] = audio[i]->dts;
+		if (output->audio_encoders[i]) {
+			output->audio_offsets[i] = audio_start_offset(video[first_video_idx], audio[i]);
 		}
 	}
 	log_start_offsets(output, video[first_video_idx], audio);
@@ -2091,8 +2101,10 @@ static bool initialize_interleaved_packets(struct obs_output *output)
 	     output->context.name, v, a, diff / 1000LL);
 #endif
 
-	/* subtract offsets from highest TS offset variables */
-	output->highest_audio_ts -= audio[first_audio_idx]->dts_usec;
+	/* move the highest audio TS as far as the first audio packet moves */
+	output->highest_audio_ts -= audio[first_audio_idx]->dts_usec -
+				    (audio[first_audio_idx]->dts - output->audio_offsets[first_audio_idx]) *
+					    MICROSECOND_DEN / audio[first_audio_idx]->timebase_den;
 
 	/* apply new offsets to all existing packet DTS/PTS values */
 	for (size_t i = 0; i < output->interleaved_packets.num; i++) {
