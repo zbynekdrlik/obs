@@ -23,7 +23,10 @@ On any other runner a window whose checks failed is VOID only when ALL of these 
    any other failure (a missing line, a dead device, a tone level) stands, and so does a risen
    counter a re-bootstrap does not explain: only `underruns`, `own_skips`, `tone_gaps` and
    `tx_resyncs` may rise (bounded in 5 and 6);
-2. at least one pump re-bootstrapped in the window, ours or the peer's;
+2. at least one pump re-bootstrapped in the window, ours or the peer's, or ours woke over its
+   margin W late with runner evidence (3) and within `rx_margin` (obs#210: since dlink v1.0.7 such
+   a wake skips no received block and does not re-bootstrap). That wake only lets 3 to 6 judge the window: it
+   explains no counter and no break by itself, our pump does not carry our TX (obs#76);
 3. every re-bootstrap of ours (dlink's pump watch line in the soak log, once a second) was caused
    by a late wake and has runner evidence: the stall witness (a third process with no Dante code)
    saw a stall in that second, or the line counts that one re-bootstrap alone and its sleep
@@ -93,6 +96,8 @@ LATE_PACKET_STALL_MS = 4.0
 # unfit to judge it.
 UNFIT_STALL_MS = 6.0
 UNFIT_STALLS = 60
+# obs#210: W of our device (it has TX: dlink's WORK_MARGIN_NS), us.
+OUR_MARGIN_US = 6000
 PEER_CHANNELS = 2  # the peer's RX channels, each logs its own tone breaks
 # The counters stalls in both pumps and both TX threads can raise there; any other stands.
 UNFIT_EXPLAINED = ("underruns", "own_skips", "tone_gaps", "tx_resyncs", "rx_loss", "rx_gaps", "rx_holes")
@@ -303,6 +308,23 @@ def judge_ours(watch, seen, wake_list=(), peer_held=(), sleeps=None):
     return reb, lost, problems, why
 
 
+def held_past_margin(wake_list, seen, peer_held, sleeps):
+    """Reasons for our late wakes over W that did not re-bootstrap (obs#210), those with runner
+    evidence: their own sleep returned that late, or at least half of it (as judge_peer asks) in a
+    witnessed stall or with the peer's pump held too."""
+    out = []
+    for at, behind, note in wake_list:
+        if behind <= OUR_MARGIN_US or "re-bootstrapped" in note:
+            continue
+        start, over = at - behind / 1000, sleeps.get(at)
+        if over is None or over * 2 < behind:
+            continue
+        slept = over > OUR_MARGIN_US and over >= behind - OVERSLEEP_SLACK_US
+        if slept or witnessed(start, at, seen) or witnessed(start, at, peer_held):
+            out.append(f"ours at {at}: {behind} us behind, within rx_margin, the runner's stall")
+    return out
+
+
 def peer_statuses(status_lines, day_ms, from_ms, to_ms):
     """The peer's status objects in the window, as (at_ms, status), led by the last one before it:
     the window's rises count from there."""
@@ -467,11 +489,14 @@ def judge(obs_lines, peer_lines, status_lines, stall_lines, from_ms, to_ms, test
     statuses = peer_statuses(status_lines, day, from_ms, to_ms)
     our_wakes, sleeps = sv.wakes(obs_lines), sv.wake_sleeps(obs_lines)
     window_wakes = [w for w in our_wakes if w[0] >= from_ms]
-    reb, lost, problems, why = judge_ours(ours, seen, window_wakes, peer_held(statuses, from_ms, to_ms), sleeps)
+    held = peer_held(statuses, from_ms, to_ms)
+    reb, lost, problems, why = judge_ours(ours, seen, window_wakes, held, sleeps)
     peer_rise, peer_problems, peer_why = judge_peer(statuses, peer_watch(peer_lines), seen, from_ms, to_ms)
     problems += peer_problems
     why += peer_why
-    if reb + peer_rise == 0:
+    past_margin = held_past_margin(window_wakes, seen, held, sleeps)
+    why += past_margin
+    if reb + peer_rise == 0 and not past_margin:
         return False, "no pump re-bootstrapped: the rise is not a runner stall"
     explained = set(EXPLAINED)
     if "tx_resyncs" in risen:

@@ -229,6 +229,55 @@ class Void(unittest.TestCase):
         self.assertFalse(void)
         self.assertEqual(why, "no pump re-bootstrapped: the rise is not a runner stall")
 
+    def late_within(self, behind=9000, oversleep=8900, stall=9.0, break_at="2026-11-29T16:09:30.005000", ms=4.0):
+        """obs#210, dlink v1.0.7: our pump `behind` us late, over W and within `rx_margin`: no
+        re-bootstrap, no watch line, nothing lost by the pump. The same stall made packets late,
+        so the peer heard a short silence. The peer's pump did not re-bootstrap."""
+        soak = [l for l in self.tag["soak"] if "engine pump lost or overran" not in l and "a late wake" not in l]
+        soak.append(
+            f"[200] 2026-11-29T16:09:30.100Z dante-input pump: a late wake at 2026-11-29T16:09:30.000Z behind {behind} us "
+            f"(within the margin) (obs#71) oversleep_us={oversleep}"
+        )
+        soak = with_fails(soak, ["FAIL: soak: the peer's tone_gaps did not rise (0 then 1)"], drop_fails=True)
+        first = self.tag["peer-status"][0]
+        flat = [first, "16:10:00.000000000 " + first.partition(" ")[2]]
+        peer = [l for l in self.tag["peer"] if not sv.sv.BREAK.search(l)] + [self.brk(break_at, ms)]
+        seen = [f"16:09:30.000000 stall {stall} ms"] if stall else []
+        return judge(self.tag, "tag", soak=soak, peer=peer, stall=seen, **{"peer-status": flat})
+
+    def test_a_stall_past_our_margin_without_a_re_bootstrap_is_void(self):
+        void, why = self.late_within()
+        self.assertTrue(void, why)
+        self.assertIn("ours at 1795968570000: 9000 us behind, within rx_margin", why)
+        self.assertIn("right after a 9.0 ms stall", why)
+
+    def test_its_own_sleep_is_evidence_without_the_witness(self):
+        void, why = self.late_within(stall=None)
+        self.assertTrue(void, why)
+
+    def test_a_wake_past_our_margin_with_no_runner_evidence_opens_no_void(self):
+        void, why = self.late_within(oversleep=100, stall=None)
+        self.assertFalse(void)
+        self.assertEqual(why, "no pump re-bootstrapped: the rise is not a runner stall")
+
+    def test_a_witness_beside_a_wake_whose_sleep_was_on_time_opens_no_void(self):
+        # the time went to our own work before the sleep: the overlapping stall is a coincidence
+        void, why = self.late_within(oversleep=10)
+        self.assertFalse(void)
+        self.assertEqual(why, "no pump re-bootstrapped: the rise is not a runner stall")
+
+    def test_a_wake_within_our_margin_opens_no_void(self):
+        void, why = self.late_within(behind=5900, oversleep=5900)
+        self.assertFalse(void)
+        self.assertEqual(why, "no pump re-bootstrapped: the rise is not a runner stall")
+
+    def test_a_wake_past_our_margin_excuses_no_break_that_the_stall_does_not_explain(self):
+        # 100 ms after the wake, and a silence longer than the stall can make: our pump carries no TX
+        for late in ({"break_at": "2026-11-29T16:09:30.104000"}, {"break_at": "2026-11-29T16:09:30.009000", "ms": 8.0}):
+            void, why = self.late_within(**late)
+            self.assertFalse(void)
+            self.assertIn("no re-bootstrap or peer skip beside it", why)
+
     def test_a_peer_re_bootstrap_without_runner_evidence_stands(self):
         # no witness, and the peer's own wake without its sleep's oversleep
         status = [l.replace('"oversleep_us":', '"oversleep_was":') for l in self.tag["peer-status"]]

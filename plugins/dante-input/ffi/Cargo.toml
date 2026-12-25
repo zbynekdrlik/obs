@@ -1,6 +1,6 @@
 [package]
 name = "dante-input-ffi"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 # Let-chains (src/lib.rs Sink::process, obs#53).
 rust-version = "1.88"
@@ -64,7 +64,8 @@ crate-type = ["staticlib", "rlib"]
 # v0.6.324 (obs#190, dstack#656): a receiver whose flow latency holds 256 samples asks for at least 16 frames a packet, also when the transmitter's channel record states less. The FOH card at SNV states 4 and grants 16; with 0.6.312-0.6.322 it sent every receiver 24 000 packets/s instead of 6 000, and strih-snv's intercom hub skipped blocks. A transmitter that refuses is asked for its record's most 9 s later. 0.6.323 is tests only. No API, config or latency change.
 # v1.0.3 (obs#205, dstack#652). What dstack's CHANGELOG 0.6.333-1.0.3 changes for OBS: 1.0.3 dstack#526 the pump watch's line gets `runq_wait_max_us` between `behind_max_us` and `oversleep_max_us` (the most time the pump's thread was ready without a CPU in one 250 ms tick; near a large oversleep: other work held the CPU, a small part of it: woken late; Linux only, `-` elsewhere; only in a second that lost or overran blocks, so a late wake inside the margin and a late RX thread still get no cause); 1.0.1/1.0.2 dstack#680 a device no longer keeps a name like `x (2)` after its record was withdrawn and announced again (fixed in the process that announces: `dmdns` where it runs), a real clash is logged and in the status as `mdns_renamed`, a record announced again asks for its name first (0.75-1 s), a removed or renamed channel no longer says goodbye for the device's address; 1.0.0 the numbering and a Windows NIC value. 0.6.333's `tx_priority` stays unset: the owner froze the thread priorities. No config or latency change.
 # v1.0.6 (obs#208, dstack#686). What dstack's CHANGELOG 1.0.4-1.0.6 changes for OBS: 1.0.6 the reads of the PC's network state (interface list, NIC counters, the leg filter's check) leave the control loop for a thread of their own, `dstack-pc-watch`, so a hanging kernel read no longer stops the device from asking for a lost RX flow (strih-snv, 78 s, 25.12.2026); a read over 5 s is a WARN, its end an INFO; `runq_wait_max_us` gives no figure for reads more than 1 s apart. 1.0.5 dstack#612 a device started before `dmdns` moves to it by itself (`mdns_via` process -> service). 1.0.4 a Windows script. No API, config or latency change.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+# v1.0.7 (obs#210, dstack#688): a device with RX and TX hands on its received blocks while its pump is up to 15 ms late (`rx_margin`, set by dlink; until now it skipped them past W, 6 ms: stream-snv lost 7 to 14 ms of sound every few hours); OBS's pump then skips nothing (whether the mix got a late block in time: `late_to_mix`, `mixed_late`): its TX runs on dlink's TX thread (obs#76), not in the pump, so `writes_after_send` stays 0 here; past 15 ms the received blocks are skipped as before (`missed`). The pump's warning has `rx_margin` after `margin`. dstack#689: an RX flow keeps running when its transmitter's channel record arrives. W and every latency unchanged; API: two new fields of structs obs does not build.
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.7" }
 # obs#94: clock_gettime(CLOCK_MONOTONIC), os_gettime_ns's clock, for the hand-off lead.
 libc = "0.2"
 rtrb = "0.3"
