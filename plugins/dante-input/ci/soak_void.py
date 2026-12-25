@@ -25,7 +25,7 @@ On any other runner a window whose checks failed is VOID only when ALL of these 
    `tx_resyncs` may rise (bounded in 5 and 6);
 2. at least one pump re-bootstrapped in the window, ours or the peer's, or ours woke over its
    margin W late with runner evidence (3) and within `rx_margin` (obs#210: since dlink v1.0.7 such
-   a wake loses nothing and does not re-bootstrap). That wake only lets 3 to 6 judge the window: it
+   a wake skips no received block and does not re-bootstrap). That wake only lets 3 to 6 judge the window: it
    explains no counter and no break by itself, our pump does not carry our TX (obs#76);
 3. every re-bootstrap of ours (dlink's pump watch line in the soak log, once a second) was caused
    by a late wake and has runner evidence: the stall witness (a third process with no Dante code)
@@ -310,13 +310,16 @@ def judge_ours(watch, seen, wake_list=(), peer_held=(), sleeps=None):
 
 def held_past_margin(wake_list, seen, peer_held, sleeps):
     """Reasons for our late wakes over W that did not re-bootstrap (obs#210), those with runner
-    evidence: a witnessed stall, the peer's pump held too, or their own sleep returned that late."""
+    evidence: their own sleep returned that late, or at least half of it (as judge_peer asks) in a
+    witnessed stall or with the peer's pump held too."""
     out = []
     for at, behind, note in wake_list:
         if behind <= OUR_MARGIN_US or "re-bootstrapped" in note:
             continue
         start, over = at - behind / 1000, sleeps.get(at)
-        slept = over is not None and over > OUR_MARGIN_US and over >= behind - OVERSLEEP_SLACK_US
+        if over is None or over * 2 < behind:
+            continue
+        slept = over > OUR_MARGIN_US and over >= behind - OVERSLEEP_SLACK_US
         if slept or witnessed(start, at, seen) or witnessed(start, at, peer_held):
             out.append(f"ours at {at}: {behind} us behind, within rx_margin, the runner's stall")
     return out
