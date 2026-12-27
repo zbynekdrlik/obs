@@ -528,3 +528,44 @@ fn thread_nice_is_refused_by_name() {
         .to_string();
     assert!(e.contains("unknown field `thread_nice`"), "{e}");
 }
+
+/// obs#210 (dstack#705): `rx_work_margin_ms` says how late the pump may still hand on a received
+/// block. It reaches the device in samples and moves nothing else; unset, dlink's 15 ms stay.
+/// Outside 15..=42.6 ms (dlink's default, the stack's 4096 samples at 96 kHz) the file is refused.
+#[test]
+fn rx_work_margin_ms_reaches_the_device_and_is_bounded() {
+    let file = |key: &str| {
+        write(&GOOD.replace(
+            "rx_port_base = 47200",
+            &format!("{TX}\nnetwork_rate = 96000\n{key}"),
+        ))
+    };
+    let device = |key: &str| {
+        let (_d, path) = file(key);
+        let cfg = InputConfig::load(&path).unwrap_or_else(|e| panic!("{key}: {e}"));
+        cfg.dlink(48_000).device().unwrap()
+    };
+    let mut wanted = device("");
+    assert_eq!(wanted.rx_work_margin, Some(1_440));
+    wanted.rx_work_margin = Some(3_840);
+    let mut set = device("rx_work_margin_ms = 40");
+    // Each file has a directory, and so a state file, of its own.
+    set.state_file.clone_from(&wanted.state_file);
+    assert_eq!(set, wanted);
+    assert_eq!(
+        device("rx_work_margin_ms = 15.0").rx_work_margin,
+        Some(1_440)
+    );
+    assert_eq!(
+        device("rx_work_margin_ms = 42.6").rx_work_margin,
+        Some(4_090)
+    );
+    for bad in ["-1.0", "0", "14.9", "42.7", "nan", "inf"] {
+        let (_d, path) = file(&format!("rx_work_margin_ms = {bad}"));
+        let e = InputConfig::load(&path).unwrap_err();
+        assert!(
+            e.contains("rx_work_margin_ms:") && e.contains("is not within 15..=42.6 ms"),
+            "{bad}: {e}"
+        );
+    }
+}
