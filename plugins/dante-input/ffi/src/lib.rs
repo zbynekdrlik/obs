@@ -934,6 +934,14 @@ impl DanteInput {
                 ),
             );
         }
+        if let Some(ms) = cfg.rx_work_margin_ms {
+            log(
+                LOG_INFO,
+                &format!(
+                    "dante-input start: a received block may reach OBS up to {ms} ms late (rx_work_margin_ms; dlink's rx_margin, 15 ms unless set; obs#210)"
+                ),
+            );
+        }
         log(
             LOG_INFO,
             &format!(

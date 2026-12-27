@@ -819,7 +819,8 @@ jobs:
               clock_env="DANTE_LATE_ADDR_CMD=sudo ip addr add 10.98.0.1/24 dev dante1"
             fi
             if [ "$mode" = running-tx ]; then
-              printf 'tx = ["OBS program L", "OBS program R"]\ntest_clock_ppm = 0.0\n' >> "$home/.camera-box/dante-input.toml"
+              # obs#210: with stream-snv's rx_work_margin_ms, so a device with it is seen to start.
+              printf 'tx = ["OBS program L", "OBS program R"]\ntest_clock_ppm = 0.0\nrx_work_margin_ms = 40\n' >> "$home/.camera-box/dante-input.toml"
               clock_env="DANTE_INPUT_TEST_CLOCK=1"
             fi
             echo "== $mode"

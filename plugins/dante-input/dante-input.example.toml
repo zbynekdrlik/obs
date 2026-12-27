@@ -30,6 +30,10 @@ flows_port = 4455
 #                                  # (a hand-off margin), so OBS's FIXED 0 ms mix never leaves a
 #                                  # chunk handed after its end out of a tick; unset = 0 = no
 #                                  # latency change; 0..=50; a constant shift of the Dante audio
+# rx_work_margin_ms = 40           # obs#210: how late this PC may still hand a received block to
+#                                  # OBS; past it the block is lost (silence). 15..=42.6, unset = 15.
+#                                  # Only where OBS plays the source later than that (a sync offset
+#                                  # over this value); no latency change
 
 # One subscription per RX channel; each names its own transmitter, so channels from two TX
 # devices are fine.
