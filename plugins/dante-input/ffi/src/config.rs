@@ -120,7 +120,8 @@ pub const MAX_RX_STAMP_MARGIN_MS: f64 = 50.0;
 
 /// obs#210: the `rx_work_margin_ms` the file may set, ms: from dlink's default (`RX_WORK_MARGIN_NS`)
 /// to the stack's 4096 samples at 96 kHz. dlink itself would refuse a value only at the device
-/// start, which `dlink::Kept` tries again every 5 s for good.
+/// start, which `dlink::Kept` tries again every 5 s for good; so it still does on a network over
+/// 96 kHz, where 4096 samples are less (21.3 ms at 192 kHz; no box here runs one).
 pub const RX_WORK_MARGIN_MS: std::ops::RangeInclusive<f64> = 15.0..=42.6;
 
 impl InputConfig {
