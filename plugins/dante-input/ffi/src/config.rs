@@ -108,10 +108,20 @@ pub struct InputConfig {
     /// its timeline then runs one tick late). Unset = 0 = dlink's play time itself: no latency
     /// change. 0..=50 ms.
     pub rx_stamp_margin_ms: Option<f64>,
+    /// obs#210 (dstack#705): how late the device's pump may still hand on a received block, ms
+    /// (`rx_margin` in dlink's lines). Past it the late blocks are skipped and OBS gets silence for
+    /// them. It moves no latency. For a box whose OBS plays the source later than its play time (a
+    /// sync offset over this value), so a late block still makes the mix. Unset: dlink's 15 ms.
+    pub rx_work_margin_ms: Option<f64>,
 }
 
 /// obs#96: the largest `rx_stamp_margin_ms`, ms.
 pub const MAX_RX_STAMP_MARGIN_MS: f64 = 50.0;
+
+/// obs#210: the `rx_work_margin_ms` the file may set, ms: from dlink's default (`RX_WORK_MARGIN_NS`)
+/// to the stack's 4096 samples at 96 kHz. dlink itself would refuse a value only at the device
+/// start, which `dlink::Kept` tries again every 5 s for good.
+pub const RX_WORK_MARGIN_MS: std::ops::RangeInclusive<f64> = 15.0..=42.6;
 
 impl InputConfig {
     /// obs#96: the RX stamp margin, ns (0 unset). Call after [`InputConfig::check`] (bounded).
@@ -183,6 +193,15 @@ impl InputConfig {
         {
             problems.push(format!(
                 "rx_stamp_margin_ms: {ms} is not within 0..={MAX_RX_STAMP_MARGIN_MS} ms"
+            ));
+        }
+        if let Some(ms) = self.rx_work_margin_ms
+            && !RX_WORK_MARGIN_MS.contains(&ms)
+        {
+            problems.push(format!(
+                "rx_work_margin_ms: {ms} is not within {}..={} ms",
+                RX_WORK_MARGIN_MS.start(),
+                RX_WORK_MARGIN_MS.end()
             ));
         }
         if let Some(ppm) = self.test_clock_ppm
@@ -281,6 +300,9 @@ impl InputConfig {
         }
         if let Some(ms) = self.receive_buffer_ms {
             c = c.receive_buffer_ns(ms_to_ns(ms));
+        }
+        if let Some(ms) = self.rx_work_margin_ms {
+            c = c.rx_work_margin_ns(ms_to_ns(ms));
         }
         if let Some(rate) = self.network_rate {
             c = c.network_rate(rate);

@@ -472,7 +472,7 @@ fn test_clock_ppm_is_test_only_and_bounded() {
     assert_eq!(cfg.test_clock_ppm, Some(6.0));
     assert!(cfg.check(true).is_ok());
     assert_eq!(
-        cfg.dlink(48_000).clock(dlink::Clock::Dsync),
+        cfg.dlink(48_000).clock(dlink::Clock::Linked),
         dlink::Clock::System
     );
     let e = cfg.check(false).unwrap_err().join("; ");
