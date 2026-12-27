@@ -89,7 +89,8 @@ pub struct Status {
     /// playout, so a reorder no longer reads as loss (camera-box issue 1508).
     pub rx_reordered: u64,
     /// Samples the pump read before their flow's first sample (the OBS-start burst, a new flow's
-    /// start): never audio OBS was owed, so apart from rx_holes (dlink v0.6.126, dstack #234).
+    /// start), so apart from rx_holes (dlink v0.6.126, dstack #234). At an OBS start OBS was owed
+    /// none of it; a rise later is the silence of a flow that was asked for again (dstack #707).
     pub start_holes: u64,
     /// TX blocks that did not start where the last ended: dlink's player re-primed (v0.6.136,
     /// dstack#303, obs#56).
