@@ -38,10 +38,14 @@
  *                                           DANTE_SOAK_FAULT=late_pump (obs#210): once a second the
  *                                           engine pump's thread is stopped for 20 ms, as on
  *                                           stream-snv, past dlink's 15 ms RX margin. With
- *                                           rx_work_margin_ms = 40 no counter may rise, late_to_mix
- *                                           and mixed_late included; without it `underruns` rises
- *                                           (the control). Exit 3 = void: a wake came later than the
- *                                           40 ms, which is the runner's own stall.
+ *                                           rx_work_margin_ms = 40 the pump loses no block
+ *                                           (underruns, stamp_jumps, gaps_unfilled) and the mix gets
+ *                                           each in time (late_to_mix, mixed_late); only these are
+ *                                           judged, the peer's and the wire's are the plain soak's.
+ *                                           Controls: without the key `underruns` rises; with
+ *                                           DANTE_SOAK_SYNC_OFFSET_MS=0 (147 unless set) the mix's
+ *                                           counts do. Exit 3 = void: a wake came later than the
+ *                                           40 ms (the runner's own stall), or some went unlisted.
  *
  * The caller writes HOME/.camera-box/dante-input.toml for the last three. Exit 0 = every check held. */
 
@@ -331,12 +335,19 @@ static const char *const soak_counters[] = {
 };
 #define SOAK_COUNTERS (sizeof(soak_counters) / sizeof(soak_counters[0]))
 
+/* The counters a late pump of ours raises (obs#210); a stall of the peer or the wire does not. */
+static bool pump_counter(const char *token)
+{
+	return strcmp(token, " underruns=") == 0 || strcmp(token, " stamp_jumps=") == 0 ||
+	       strcmp(token, " gaps_unfilled=") == 0;
+}
+
 /* ---- obs#210: a pump that wakes late ---- */
 
 #define NAP_MS 20            /* over dlink's 15 ms RX margin, 20 ms under the 40 asked for */
 #define DEFAULT_MARGIN_US 15000
 #define ASKED_MARGIN_US 40000
-#define SYNC_OFFSET_MS 147   /* stream-snv's `mbc` */
+#define SYNC_OFFSET_MS 147   /* stream-snv's `mbc`; DANTE_SOAK_SYNC_OFFSET_MS sets another */
 
 static bool window_void;
 
@@ -385,6 +396,12 @@ static int wakes_later_than(unsigned long long over_us)
 	}
 	pthread_mutex_unlock(&logged_mutex);
 	return n;
+}
+
+/* The lines that say dante-input did not list every late wake. */
+static size_t unlisted_wakes(void)
+{
+	return count_logged("not listed") + count_logged("left the pump's last");
 }
 
 /* Stops the pump's thread for NAP_MS once a second, `seconds` times. */
@@ -452,8 +469,10 @@ static void soak(double skew_ppm)
 	obs_source_set_audio_mixers(dante, 2);
 	const char *fault = getenv("DANTE_SOAK_FAULT");
 	const bool naps = fault && strcmp(fault, "late_pump") == 0;
-	if (naps)
-		obs_source_set_sync_offset(dante, SYNC_OFFSET_MS * 1000000LL);
+	if (naps) {
+		const char *offset = getenv("DANTE_SOAK_SYNC_OFFSET_MS");
+		obs_source_set_sync_offset(dante, (offset ? atoi(offset) : SYNC_OFFSET_MS) * 1000000LL);
+	}
 	obs_set_output_source(2, dante);
 
 	expect(logged_within("dante-input kept: the device runs (start 1)", 5000), "the device runs");
@@ -494,6 +513,7 @@ static void soak(double skew_ppm)
 	const unsigned long long mixed_before = last_value(" mixed_late=");
 	const int late_wakes_before = wakes_later_than(DEFAULT_MARGIN_US);
 	const int over_before = wakes_later_than(ASKED_MARGIN_US);
+	const size_t unlisted_before = unlisted_wakes();
 	if (naps) {
 		fprintf(stderr, "soak: the engine pump's thread is stopped %d ms once a second\n", NAP_MS);
 		late_pump(window);
@@ -510,6 +530,8 @@ static void soak(double skew_ppm)
 	expect(fresh_status_line(12000), "a status line after the window");
 
 	for (size_t i = 0; i < SOAK_COUNTERS; i++) {
+		if (naps && !pump_counter(soak_counters[i]))
+			continue;
 		const unsigned long long after = last_value(soak_counters[i]);
 		char what[160];
 		snprintf(what, sizeof(what), "soak: %s did not rise (%llu then %llu)", soak_counters[i] + 1, before[i],
@@ -530,7 +552,8 @@ static void soak(double skew_ppm)
 		snprintf(what, sizeof(what), "late_pump: mixed_late did not rise (%llu then %llu)", mixed_before,
 			 mixed_after);
 		expect(logged_has(" mixed_late=") && mixed_after == mixed_before, what);
-		window_void = wakes_later_than(ASKED_MARGIN_US) > over_before;
+		window_void = wakes_later_than(ASKED_MARGIN_US) > over_before || unlisted_wakes() > unlisted_before;
+		goto stop;
 	}
 	/* obs#56: the TX writer's cadence, reported (not gated): the field's numbers come first. */
 	expect(logged_has(" tx_late_pushes=") && logged_has(" tx_push_gap_max_us="),
@@ -574,6 +597,7 @@ static void soak(double skew_ppm)
 	snprintf(what, sizeof(what), "soak: the peer's play_at_ppm %.2f within the skew %.1f ± 2", peer_ppm, skew_ppm);
 	expect(fabs(peer_ppm - skew_ppm) <= 2.0, what);
 
+stop:
 	atomic_store(&tone_stop, true);
 	pthread_join(tone_thread, NULL);
 	obs_set_output_source(1, NULL);
@@ -720,7 +744,7 @@ int main(int argc, char **argv)
 	fprintf(stderr, "%s: %d failure(s)\n", mode, failures);
 	dstr_free(&logged);
 	if (failures && window_void) {
-		fprintf(stderr, "%s: VOID, a wake came over 40 ms late (a runner stall)\n", mode);
+		fprintf(stderr, "%s: VOID, a wake came over 40 ms late or unlisted (a runner stall)\n", mode);
 		return 3;
 	}
 	return failures ? 1 : 0;

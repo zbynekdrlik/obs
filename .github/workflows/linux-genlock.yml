@@ -939,35 +939,41 @@ jobs:
             rc=1
           fi
           # obs#210: the pump woken 20 ms late once a second (module_test late_pump), as on stream-snv.
-          # With rx_work_margin_ms = 40 nothing is lost and OBS's mix gets every block in time; the
-          # control without the key must lose blocks (`underruns`). A void run (exit 3: the runner
-          # stalled past the 40 ms) is measured again, at most 3 times.
-          late_pump() { # <home> <log>
-            HOME="$1" DANTE_PEER_STATUS="$RUNNER_TEMP/peer.json" DANTE_SOAK_SECONDS=20 DANTE_SOAK_SKEW_PPM=6 \
-              DANTE_SOAK_BUFFERING_MS=0 DANTE_SOAK_FAULT=late_pump \
-              DANTE_LIBOBS_DATA="$GITHUB_WORKSPACE/obs-sdk/share/obs/libobs/" \
-              xvfb-run -a "$test_bin" "$so" soak > "$2" 2>&1
+          # With rx_work_margin_ms = 40 no block is lost and OBS's mix gets each in time. Two controls:
+          # without the key blocks are lost (`underruns`); without the box's sync offset the mix
+          # misses some (`late_to_mix` or `mixed_late`), so each check is seen able to fail. A void
+          # run (exit 3: the runner stalled past the 40 ms) is measured again, at most 3 times.
+          late_pump() { # <home> <sync offset ms> <log name>
+            local try
+            late_rc=0
+            for try in 1 2 3; do
+              late_log="$RUNNER_TEMP/late-pump-$3-$try.log"
+              late_rc=0
+              HOME="$1" DANTE_PEER_STATUS="$RUNNER_TEMP/peer.json" DANTE_SOAK_SECONDS=20 DANTE_SOAK_SKEW_PPM=6 \
+                DANTE_SOAK_BUFFERING_MS=0 DANTE_SOAK_FAULT=late_pump DANTE_SOAK_SYNC_OFFSET_MS="$2" \
+                DANTE_LIBOBS_DATA="$GITHUB_WORKSPACE/obs-sdk/share/obs/libobs/" \
+                xvfb-run -a "$test_bin" "$so" soak > "$late_log" 2>&1 || late_rc=$?
+              echo "== late pump, $3, run $try: exit $late_rc"
+              grep -E "^FAIL:|^OK: (soak|late_pump)|soak: VOID" "$late_log" || true
+              if [ "$late_rc" != 3 ]; then return; fi
+            done
+            echo "ERROR: late pump, $3: 3 void runs, this runner was too noisy to judge it"
           }
           home40="$RUNNER_TEMP/home-late-pump"
           mkdir -p "$home40"
           cp -r "$home/.camera-box" "$home40/"
           sed -i 's/^test_clock_ppm = .*/&\nrx_work_margin_ms = 40/' "$home40/.camera-box/dante-input.toml"
-          for try in 1 2 3; do
-            late_rc=0
-            late_pump "$home40" "$RUNNER_TEMP/late-pump-40-$try.log" || late_rc=$?
-            echo "== late pump, margin 40, run $try: exit $late_rc"
-            grep -E "^(OK|FAIL): (soak|late_pump)|soak: VOID" "$RUNNER_TEMP/late-pump-40-$try.log" || true
-            if [ "$late_rc" != 3 ]; then break; fi
-          done
-          if [ "$late_rc" != 0 ]; then echo "ERROR: a pump 20 ms late lost sound with rx_work_margin_ms = 40"; rc=1; fi
-          late_rc=0
-          late_pump "$home" "$RUNNER_TEMP/late-pump-control.log" || late_rc=$?
-          echo "== late pump, the control without the key: exit $late_rc"
-          grep -E "^(OK|FAIL): (soak: underruns|late_pump)" "$RUNNER_TEMP/late-pump-control.log" || true
-          if ! grep -qE "^OK: late_pump: at least half" "$RUNNER_TEMP/late-pump-control.log" \
-            || ! grep -qE "^FAIL: soak: underruns= did not rise" "$RUNNER_TEMP/late-pump-control.log"; then
-            echo "ERROR: the control (a pump 20 ms late, the 15 ms margin) lost no block, so the run above proves nothing"
-            rc=1
+          late_pump "$home40" 147 margin40
+          if [ "$late_rc" != 0 ]; then echo "ERROR: late pump with rx_work_margin_ms = 40: see its FAIL lines"; rc=1; fi
+          late_pump "$home" 147 no-key
+          if ! grep -qE "^OK: late_pump: at least half" "$late_log" \
+            || ! grep -qE "^FAIL: soak: underruns= did not rise" "$late_log"; then
+            echo "ERROR: the control without the key lost no block, so the margin's run proves nothing"; rc=1
+          fi
+          late_pump "$home40" 0 no-offset
+          if ! grep -qE "^OK: late_pump: at least half" "$late_log" \
+            || ! grep -qE "^FAIL: late_pump: (late_to_mix|mixed_late) did not rise" "$late_log"; then
+            echo "ERROR: the control without the sync offset missed no mix tick, so the mix's check proves nothing"; rc=1
           fi
           # Stop the peer (it may have died already): SIGINT, at most 15 s for its goodbyes, then KILL.
           kill -INT "$peer_pid" 2>/dev/null || true
