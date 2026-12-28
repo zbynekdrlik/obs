@@ -35,6 +35,13 @@
  *                                           DANTE_SOAK_FAULT=tone_gap (the negative control): OBS's
  *                                           tone stops 1 s, 20 s into the window, and comes back with a
  *                                           phase jump: the peer's tone_gaps must rise (the run fails).
+ *                                           DANTE_SOAK_FAULT=late_pump (obs#210): once a second the
+ *                                           engine pump's thread is stopped for 20 ms, as on
+ *                                           stream-snv, past dlink's 15 ms RX margin. With
+ *                                           rx_work_margin_ms = 40 no counter may rise, late_to_mix
+ *                                           and mixed_late included; without it `underruns` rises
+ *                                           (the control). Exit 3 = void: a wake came later than the
+ *                                           40 ms, which is the runner's own stall.
  *
  * The caller writes HOME/.camera-box/dante-input.toml for the last three. Exit 0 = every check held. */
 
@@ -44,13 +51,18 @@
 #include <util/platform.h>
 #include <util/threading.h>
 
+#include <dirent.h>
+#include <errno.h>
 #include <math.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 /* libobs logs from its own threads too (audio, destroy), so the buffer is locked. */
 static pthread_mutex_t logged_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -319,6 +331,78 @@ static const char *const soak_counters[] = {
 };
 #define SOAK_COUNTERS (sizeof(soak_counters) / sizeof(soak_counters[0]))
 
+/* ---- obs#210: a pump that wakes late ---- */
+
+#define NAP_MS 20            /* over dlink's 15 ms RX margin, 20 ms under the 40 asked for */
+#define DEFAULT_MARGIN_US 15000
+#define ASKED_MARGIN_US 40000
+#define SYNC_OFFSET_MS 147   /* stream-snv's `mbc` */
+
+static bool window_void;
+
+static void nap(int sig)
+{
+	(void)sig;
+	const int saved = errno;
+	struct timespec left = {.tv_nsec = NAP_MS * 1000000L};
+	while (nanosleep(&left, &left) != 0 && errno == EINTR)
+		;
+	errno = saved;
+}
+
+/* The thread of this process called `name`, or 0. */
+static pid_t thread_named(const char *name)
+{
+	pid_t found = 0;
+	DIR *dir = opendir("/proc/self/task");
+	for (struct dirent *e = dir ? readdir(dir) : NULL; e && !found; e = readdir(dir)) {
+		char path[300], comm[32] = "";
+		snprintf(path, sizeof(path), "/proc/self/task/%s/comm", e->d_name);
+		FILE *f = fopen(path, "r");
+		if (!f)
+			continue;
+		if (fgets(comm, sizeof(comm), f)) {
+			comm[strcspn(comm, "\n")] = 0;
+			if (strcmp(comm, name) == 0)
+				found = (pid_t)atoi(e->d_name);
+		}
+		fclose(f);
+	}
+	if (dir)
+		closedir(dir);
+	return found;
+}
+
+/* The late wakes dante-input logged with a lateness over `over_us`. */
+static int wakes_later_than(unsigned long long over_us)
+{
+	int n = 0;
+	pthread_mutex_lock(&logged_mutex);
+	for (const char *p = logged.array; p && (p = strstr(p, "dante-input pump: a late wake at ")) != NULL; p++) {
+		const char *behind = strstr(p, " behind ");
+		if (behind && strtoull(behind + 8, NULL, 10) > over_us)
+			n++;
+	}
+	pthread_mutex_unlock(&logged_mutex);
+	return n;
+}
+
+/* Stops the pump's thread for NAP_MS once a second, `seconds` times. */
+static void late_pump(int seconds)
+{
+	const pid_t pump = thread_named("dstack-engine");
+	expect(pump != 0, "the engine pump's thread is found");
+	struct sigaction sa = {.sa_handler = nap};
+	expect(sigaction(SIGUSR2, &sa, NULL) == 0, "the nap's signal handler is set");
+	int sent = 0;
+	for (int i = 0; pump && i < seconds; i++) {
+		if (syscall(SYS_tgkill, getpid(), pump, SIGUSR2) == 0)
+			sent++;
+		os_sleep_ms(1000);
+	}
+	expect(sent == seconds, "every nap reached the pump's thread");
+}
+
 static void soak(double skew_ppm)
 {
 	/* OBS activates its output channels' sources from the video thread's tick: with audio only,
@@ -366,6 +450,10 @@ static void soak(double skew_ppm)
 	obs_source_t *dante = obs_source_create("dante_input", "Dante soak", NULL, NULL);
 	expect(dante != NULL, "a dante_input source is created");
 	obs_source_set_audio_mixers(dante, 2);
+	const char *fault = getenv("DANTE_SOAK_FAULT");
+	const bool naps = fault && strcmp(fault, "late_pump") == 0;
+	if (naps)
+		obs_source_set_sync_offset(dante, SYNC_OFFSET_MS * 1000000LL);
 	obs_set_output_source(2, dante);
 
 	expect(logged_within("dante-input kept: the device runs (start 1)", 5000), "the device runs");
@@ -402,8 +490,14 @@ static void soak(double skew_ppm)
 	const char *window_env = getenv("DANTE_SOAK_SECONDS");
 	const int window = window_env ? atoi(window_env) : 600;
 	fprintf(stderr, "soak: %d s from here (skew %.1f ppm)\n", window, skew_ppm);
-	const char *fault = getenv("DANTE_SOAK_FAULT");
-	if (fault && strcmp(fault, "tone_gap") == 0 && window > 25) {
+	const unsigned long long short_before = last_value(" late_to_mix=");
+	const unsigned long long mixed_before = last_value(" mixed_late=");
+	const int late_wakes_before = wakes_later_than(DEFAULT_MARGIN_US);
+	const int over_before = wakes_later_than(ASKED_MARGIN_US);
+	if (naps) {
+		fprintf(stderr, "soak: the engine pump's thread is stopped %d ms once a second\n", NAP_MS);
+		late_pump(window);
+	} else if (fault && strcmp(fault, "tone_gap") == 0 && window > 25) {
 		fprintf(stderr, "soak: the negative control: OBS's tone stops 1 s, 20 s in\n");
 		os_sleep_ms(20000);
 		atomic_store(&tone_paused, true);
@@ -421,6 +515,22 @@ static void soak(double skew_ppm)
 		snprintf(what, sizeof(what), "soak: %s did not rise (%llu then %llu)", soak_counters[i] + 1, before[i],
 			 after);
 		expect(after == before[i], what);
+	}
+	if (naps) {
+		char what[160];
+		const int late = wakes_later_than(DEFAULT_MARGIN_US) - late_wakes_before;
+		snprintf(what, sizeof(what), "late_pump: at least half of the %d naps woke the pump over 15 ms late (%d)",
+			 window, late);
+		expect(late * 2 >= window, what);
+		const unsigned long long short_after = last_value(" late_to_mix=");
+		const unsigned long long mixed_after = last_value(" mixed_late=");
+		snprintf(what, sizeof(what), "late_pump: late_to_mix did not rise (%llu then %llu)", short_before,
+			 short_after);
+		expect(logged_has(" late_to_mix=") && short_after == short_before, what);
+		snprintf(what, sizeof(what), "late_pump: mixed_late did not rise (%llu then %llu)", mixed_before,
+			 mixed_after);
+		expect(logged_has(" mixed_late=") && mixed_after == mixed_before, what);
+		window_void = wakes_later_than(ASKED_MARGIN_US) > over_before;
 	}
 	/* obs#56: the TX writer's cadence, reported (not gated): the field's numbers come first. */
 	expect(logged_has(" tx_late_pushes=") && logged_has(" tx_push_gap_max_us="),
@@ -609,5 +719,9 @@ int main(int argc, char **argv)
 
 	fprintf(stderr, "%s: %d failure(s)\n", mode, failures);
 	dstr_free(&logged);
+	if (failures && window_void) {
+		fprintf(stderr, "%s: VOID, a wake came over 40 ms late (a runner stall)\n", mode);
+		return 3;
+	}
 	return failures ? 1 : 0;
 }
