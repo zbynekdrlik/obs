@@ -84,9 +84,26 @@ fn sender_ok(s: &str) -> bool {
             .is_ok_and(|a| !a.is_unspecified())
 }
 
+/// Whose values a change laid over OBS's settings replaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Over {
+    /// Any.
+    All,
+    /// Only the one the change starts from: a value somebody else set meanwhile stays.
+    Ours,
+}
+
+impl Over {
+    fn take<T: PartialEq + Clone>(self, mine: &mut T, from: &T, to: &T) {
+        if from != to && (self == Over::All || mine == from) {
+            mine.clone_from(to);
+        }
+    }
+}
+
 impl Input {
     /// Take over each setting that differs between `from` and `to`.
-    fn take_change(&mut self, from: &Input, to: &Input) {
+    fn take_change(&mut self, from: &Input, to: &Input, over: Over) {
         let Input {
             port,
             camera,
@@ -94,16 +111,11 @@ impl Input {
             pin_ms,
             max_bpp,
         } = self;
-        fn take<T: PartialEq + Clone>(mine: &mut T, from: &T, to: &T) {
-            if from != to {
-                mine.clone_from(to);
-            }
-        }
-        take(port, &from.port, &to.port);
-        take(camera, &from.camera, &to.camera);
-        take(sender, &from.sender, &to.sender);
-        take(pin_ms, &from.pin_ms, &to.pin_ms);
-        take(max_bpp, &from.max_bpp, &to.max_bpp);
+        over.take(port, &from.port, &to.port);
+        over.take(camera, &from.camera, &to.camera);
+        over.take(sender, &from.sender, &to.sender);
+        over.take(pin_ms, &from.pin_ms, &to.pin_ms);
+        over.take(max_bpp, &from.max_bpp, &to.max_bpp);
     }
 
     fn parse(v: &Value, name: &str) -> Result<Input, String> {
@@ -235,19 +247,21 @@ impl Settings {
     /// These settings with what differs between `from` and `to` as in `to`: only what one change is
     /// about, whatever else an operator did in OBS meanwhile. `from` and `to` have the same shape; an
     /// input of the change that is gone here comes back, so the result differs in shape.
-    fn with_change(&self, from: &Settings, to: &Settings) -> Settings {
+    fn with_change(&self, from: &Settings, to: &Settings, over: Over) -> Settings {
         let mut out = self.clone();
         for (name, to) in &to.inputs {
             let from = &from.inputs[name];
             if from != to {
                 let mut input = self.inputs.get(name).unwrap_or(to).clone();
-                input.take_change(from, to);
+                input.take_change(from, to, over);
                 out.inputs.insert(name.clone(), input);
             }
         }
-        if from.program_audio_offset_ms != to.program_audio_offset_ms {
-            out.program_audio_offset_ms = to.program_audio_offset_ms;
-        }
+        over.take(
+            &mut out.program_audio_offset_ms,
+            &from.program_audio_offset_ms,
+            &to.program_audio_offset_ms,
+        );
         out
     }
 
@@ -509,7 +523,7 @@ impl Live {
     async fn change(&mut self, from: &Settings, to: &Settings) -> Result<Settings, String> {
         self.write(from, to).await?;
         let got = self.read().await?;
-        if got == got.with_change(from, to) {
+        if got == got.with_change(from, to, Over::All) {
             Ok(got)
         } else {
             Err(format!("OBS read back {}", got.to_json()))
@@ -584,7 +598,7 @@ pub async fn apply(
                 let back = async {
                     let mut live = Live::open(addr, scenes_seed).await?;
                     let now = live.read().await?;
-                    let old = now.with_change(want, &before);
+                    let old = now.with_change(want, &before, Over::Ours);
                     now.same_shape(&old)?;
                     live.change(&now, &old).await
                 }
