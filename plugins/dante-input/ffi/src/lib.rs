@@ -848,6 +848,9 @@ pub struct DanteInput {
     status: Option<JoinHandle<()>>,
     feed_stop: Arc<AtomicBool>,
     feeder: Option<JoinHandle<()>>,
+    /// The OBS track whose mix the plugin hands over, from 1, and the rate OBS hands it at, Hz.
+    mix_track: u32,
+    mix_rate: u32,
     /// The TX's OBS side (obs#41); `None` without TX.
     tx: Option<Arc<TxIn>>,
 }
@@ -1057,6 +1060,8 @@ impl DanteInput {
             status: None,
             feed_stop: Arc::clone(&feed_stop),
             feeder: None,
+            mix_track: cfg.mix_track(),
+            mix_rate: cfg.obs_side_rate(obs_rate),
             tx: tx_in,
         };
         match spawned {
@@ -1106,20 +1111,21 @@ impl DanteInput {
         self.feed.mix_probe.set(probe);
     }
 
-    /// The OBS track whose mix the plugin hands over, from 1; 0 without TX.
+    /// The OBS track whose mix the plugin hands over, from 1: the TX's, track 1 without TX.
     pub fn mix_track(&self) -> u32 {
-        self.tx.as_ref().map_or(0, |t| t.track())
+        self.mix_track
     }
 
-    /// The rate OBS hands that mix at, Hz; 0 without TX.
+    /// The rate OBS hands that mix at, Hz.
     pub fn mix_rate(&self) -> u32 {
-        self.tx.as_ref().map_or(0, |t| t.rate())
+        self.mix_rate
     }
 
-    /// OBS's planes of that mix (OBS's audio thread only): the level, then the TX.
+    /// OBS's planes of that mix (OBS's audio thread only): the level, then the TX when
+    /// there is one.
     pub fn mix_push(&self, planes: &[&[f32]], frames: usize) {
+        self.feed.mix_level.note(planes, frames);
         if let Some(t) = &self.tx {
-            self.feed.mix_level.note(planes, frames);
             t.push(planes, frames);
         }
     }
@@ -1412,7 +1418,8 @@ pub unsafe extern "C" fn dante_input_channels(d: *const DanteInput) -> u32 {
     unsafe { d.as_ref() }.map_or(0, DanteInput::channels)
 }
 
-/// The OBS track (from 1) whose mix the plugin hands over; 0 without TX (obs#41).
+/// The OBS track (from 1) whose mix the plugin hands over: the TX's, track 1 without TX (obs#41,
+/// obs#223).
 ///
 /// # Safety
 /// `d` comes from dante_input_start and was not stopped.
@@ -1422,7 +1429,7 @@ pub unsafe extern "C" fn dante_input_mix_track(d: *const DanteInput) -> u32 {
     unsafe { d.as_ref() }.map_or(0, DanteInput::mix_track)
 }
 
-/// The rate, Hz, to hand dante_input_mix_push the mix at; 0 without TX.
+/// The rate, Hz, to hand dante_input_mix_push the mix at.
 ///
 /// # Safety
 /// `d` comes from dante_input_start and was not stopped.

@@ -4,8 +4,9 @@
  * ~/.camera-box/dante-input.toml exists (camera-box's deploy writes it) and stops at unload, so its
  * Dante subscriptions stay up whatever the scenes do. Without the file there is no device and no
  * source kind at all: the box behaves as before. Every source of the kind outputs the device's RX
- * channels. With `tx` in the file (obs#41), OBS's track `tx_track` goes out on the device's TX
- * channels: a raw audio callback on that mix hands it to the device. */
+ * channels. A raw audio callback hands OBS's mix to the device, which measures its level for the
+ * status line (obs#177, obs#223); with `tx` in the file (obs#41) that is the track `tx_track`, and it
+ * goes out on the device's TX channels. */
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -192,12 +193,11 @@ static void on_mix_audio(void *param, size_t mix_idx, struct audio_data *data)
 	dante_input_mix_push(device, planes, planes[1] ? 2 : 1, data->frames);
 }
 
-/* Taps the device's mix (its TX's track): OBS hands it at the device's mix rate, stereo. */
+/* Taps the device's mix (its TX's track, track 1 without TX): OBS hands it at the device's mix rate,
+ * stereo. */
 static void start_mix_tap(void)
 {
 	uint32_t track = dante_input_mix_track(device);
-	if (!track)
-		return;
 	struct audio_convert_info conv = {
 		.samples_per_sec = dante_input_mix_rate(device),
 		.format = AUDIO_FORMAT_FLOAT_PLANAR,

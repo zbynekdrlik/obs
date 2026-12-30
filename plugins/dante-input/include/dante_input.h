@@ -35,13 +35,14 @@ uint32_t dante_input_sample_rate(const struct dante_input *d);
 /* The RX channels per block. */
 uint32_t dante_input_channels(const struct dante_input *d);
 
-/* The OBS audio track (from 1) whose mix the plugin hands over; 0 without TX (obs#41). */
+/* The OBS audio track (from 1) whose mix the plugin hands over: the TX's, track 1 without TX
+ * (obs#41, obs#223). */
 uint32_t dante_input_mix_track(const struct dante_input *d);
 
-/* The rate, Hz, to hand dante_input_mix_push the mix at; 0 without TX. */
+/* The rate, Hz, to hand dante_input_mix_push the mix at. */
 uint32_t dante_input_mix_rate(const struct dante_input *d);
 
-/* Hands over `frames` frames of the mix as `channels` float planes (left, right; one plane counts
+/* Hands over `frames` frames of the mix, for its level and the TX, as `channels` float planes (left, right; one plane counts
  * as both). OBS's audio thread only, at dante_input_mix_rate. */
 void dante_input_mix_push(const struct dante_input *d, const float *const *planes, uint32_t channels,
 			 uint32_t frames);
