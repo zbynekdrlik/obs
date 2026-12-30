@@ -355,6 +355,22 @@ async fn an_offset_that_reached_obs_goes_back_when_the_save_fails() {
     assert!(!rig.saved().exists());
 }
 
+/// The sound input is renamed in the moment of the save: the new offset went with it, and the answer
+/// must not say that the old one is back.
+#[tokio::test]
+async fn an_offset_that_cannot_go_back_is_named() {
+    let mut s = strih();
+    s.meanwhile = Some(|s| {
+        s.audio.remove("ASIO zvuk");
+    });
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["program_audio_offset_ms"] = json!(35);
+    let r = rig.put(&want, None).await;
+    assert_eq!(r.code, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(r.error().contains("could not be put back"), "{}", r.error());
+}
+
 /// A pick on the very input whose pin a save changes: both hold.
 #[tokio::test]
 async fn a_pick_during_a_change_of_the_same_input_stays() {
