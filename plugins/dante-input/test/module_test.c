@@ -692,6 +692,13 @@ int main(int argc, char **argv)
 		expect(logged_within("dante-input source: first block delivered (", 2000),
 		       "a block reached the source within 2 s");
 		expect(logged_has("channels at 48000 Hz, 1 source(s))"), "the block is 48 kHz, to the one source");
+		/* obs#223: this device only receives; the level of OBS's mix (silence here) is on its line
+		 * all the same. */
+		expect(logged_has("dante-input start: taps OBS track 1 (mix 0) at 48000 Hz"),
+		       "the plugin taps OBS's track 1 without TX");
+		expect(logged_within(" mix_peak_dbfs=-200.0 mix_rms_dbfs=-200.0 ", 4000),
+		       "the status line carries the program's level without TX");
+		expect(logged_has(" tx_track=0 "), "the status line says that nothing is sent");
 		os_sleep_ms(500);
 		obs_source_release(src);
 		expect(logged_within("dante-input source: destroyed (0 source(s) left)", 3000),
@@ -722,7 +729,7 @@ int main(int argc, char **argv)
 	}
 
 	obs_shutdown();
-	if (strcmp(mode, "running-tx") == 0) {
+	if (strcmp(mode, "running") == 0 || strcmp(mode, "running-tx") == 0) {
 		expect(logged_has("dante-input stop: untapped OBS mix 0"), "unload untaps the mix");
 		expect(logged_has("dante-input stop: device stopped (Done)"), "unload stops the device cleanly");
 		pthread_mutex_lock(&logged_mutex);

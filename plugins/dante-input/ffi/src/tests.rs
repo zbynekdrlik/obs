@@ -926,3 +926,32 @@ fn a_wait_without_a_device_leaves_no_old_level_behind() {
     assert_eq!(status_of(&link, &feed, None, true), None);
     assert_eq!(feed.mix_level.read(false), None);
 }
+
+/// obs#223: a device that only receives (stream-pp) measures the level of OBS's mix too, OBS's
+/// track 1, and says that it sends nothing. The interface does not exist, so no device runs here;
+/// `tests/device_e2e.rs` reads the level on a running device's status line.
+#[test]
+fn a_device_without_tx_takes_the_mix_and_measures_its_level() {
+    unsafe extern "C" fn drop_audio(_: *mut c_void, _: *const *const f32, _: u32, _: u32, _: u64) {}
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dante-input.toml");
+    let state = dir.path().join("state");
+    std::fs::write(
+        &path,
+        format!(
+            "name = \"obs-rx-only\"\niface = \"nosuch0\"\nrx = [\"L\", \"R\"]\nstate_file = {:?}\n",
+            state.display().to_string()
+        ),
+    )
+    .unwrap();
+    let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut()).unwrap();
+    let tap = (d.mix_track(), d.mix_rate());
+    let half = vec![0.5f32; 1024];
+    d.mix_push(&[&half, &half], 1024);
+    let level = d.feed.mix_level.read(false).map(|l| l.peak_tenths);
+    let sends = d.tx.is_some();
+    d.stop();
+    assert_eq!(tap, (1, 48_000), "OBS's track 1 at OBS's rate");
+    assert_eq!(level, Some(-60), "0.5 is -6.0 dBFS");
+    assert!(!sends);
+}
