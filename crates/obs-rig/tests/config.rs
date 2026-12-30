@@ -317,6 +317,60 @@ async fn the_offset_alone_changes_while_obs_streams_or_records() {
     }
 }
 
+/// A save of what OBS already has is no change of an input: it is taken on air and writes nothing.
+#[tokio::test]
+async fn a_config_equal_to_obs_is_taken_on_air() {
+    for (scene, _) in on_air() {
+        let rig = Rig::new(scene).await;
+        let done = rig.put(&strih_config(), None).await;
+        assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+        assert_eq!(rig.obs.scene().writes, vec![]);
+        assert_eq!(rig.saved_json(), strih_config());
+    }
+}
+
+/// The new offset is in OBS already when the save fails: it goes back, also when an input the save
+/// is not about has gone meanwhile.
+#[tokio::test]
+async fn an_offset_that_reached_obs_goes_back_when_the_save_fails() {
+    let mut s = strih();
+    s.streaming = true;
+    s.meanwhile = Some(|s| {
+        s.jxs.remove("JXS cam3 src");
+        s.refuse_request = Some("GetInputAudioSyncOffset");
+    });
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["program_audio_offset_ms"] = json!(35);
+    let r = rig.put(&want, None).await;
+    assert_eq!(r.code, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(r.error().contains("are back"), "{}", r.error());
+    let set = |ms: i64| {
+        (
+            "SetInputAudioSyncOffset".to_string(),
+            json!({"inputName": "ASIO zvuk", "inputAudioSyncOffset": ms}),
+        )
+    };
+    assert_eq!(rig.obs.scene().writes, vec![set(35), set(34)]);
+    assert!(!rig.saved().exists());
+}
+
+/// A pick on the very input whose pin a save changes: both hold.
+#[tokio::test]
+async fn a_pick_during_a_change_of_the_same_input_stays() {
+    let mut s = strih();
+    s.meanwhile = Some(pick_camera_9);
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+    let done = rig.put(&want, None).await;
+    assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+    want["inputs"]["JXS cam2 src"]["port"] = json!(7009);
+    want["inputs"]["JXS cam2 src"]["camera"] = json!(9);
+    assert_eq!(done.body, want);
+    assert_eq!(rig.get("/api/config").await.body, want);
+}
+
 fn pick_camera_9(s: &mut Scene) {
     let cam = s.jxs.get_mut("JXS cam2 src").unwrap();
     cam.insert("jxs_port".into(), json!(7009));

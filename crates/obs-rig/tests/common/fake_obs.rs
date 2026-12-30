@@ -23,6 +23,8 @@ pub struct Scene {
     pub refuse_write: Option<String>,
     /// Accept writes to this input and keep nothing of them.
     pub ignore_write: Option<String>,
+    /// Refuse the next request of this type, once.
+    pub refuse_request: Option<&'static str>,
     /// What the operator does in OBS just when the next write comes, once.
     pub meanwhile: Option<fn(&mut Scene)>,
     /// Take this long for every answer.
@@ -124,6 +126,10 @@ fn answer(s: &mut Scene, kind: &str, data: &Value) -> Result<Value, String> {
         if s.ignore_write.as_deref() == Some(&name) {
             return Ok(Value::Null);
         }
+    }
+    if s.refuse_request == Some(kind) {
+        s.refuse_request = None;
+        return Err("refused by the test".into());
     }
     match kind {
         "GetStreamStatus" => Ok(json!({"outputActive": s.streaming})),
