@@ -914,17 +914,15 @@ fn each_end_by_itself_logs_one_error_line_from_the_keeper_s_state() {
 /// the wait is taken too, so the first line of the next device does not show an old loud peak.
 #[test]
 fn a_wait_without_a_device_leaves_no_old_level_behind() {
-    let buffer = dlink::bridge::AppBuffer::new(
-        dlink::bridge::chunk_ns(1024, 48_000),
-        dlink::bridge::chunk_ns(128, 96_000),
-    );
-    let (tx_in, _pull) = tx::tx(1, 48_000, 48_000, buffer).unwrap();
-    let loud = vec![0.5f32; 1024];
-    tx_in.push(&[&loud, &loud], 1024);
     let link = Mutex::new(None);
     let feed = Feed::default();
-    assert_eq!(status_of(&link, &feed, Some(&tx_in), false), None);
-    assert!(tx_in.level(false).is_some(), "a peek leaves the window");
-    assert_eq!(status_of(&link, &feed, Some(&tx_in), true), None);
-    assert_eq!(tx_in.level(false), None);
+    let loud = vec![0.5f32; 1024];
+    feed.mix_level.note(&[&loud, &loud], 1024);
+    assert_eq!(status_of(&link, &feed, None, false), None);
+    assert!(
+        feed.mix_level.read(false).is_some(),
+        "a peek leaves the window"
+    );
+    assert_eq!(status_of(&link, &feed, None, true), None);
+    assert_eq!(feed.mix_level.read(false), None);
 }

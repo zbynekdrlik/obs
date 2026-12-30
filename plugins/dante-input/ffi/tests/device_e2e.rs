@@ -222,8 +222,8 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
     let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut())
         .expect("the device with TX starts");
     running(&d);
-    assert_eq!(d.tx_track(), 1);
-    assert_eq!(d.tx_rate(), 48_000);
+    assert_eq!(d.mix_track(), 1);
+    assert_eq!(d.mix_rate(), 48_000);
     let left = vec![0.25f32; 1024];
     let right = vec![-0.25f32; 1024];
     let start = Instant::now();
@@ -232,7 +232,7 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
         // OBS's pace: 1024 frames at 48 kHz every 21.33 ms.
         let due = start.elapsed().as_secs_f64() * 48_000.0;
         while (sent as f64) < due {
-            d.tx_push(&[&left, &right], 1024);
+            d.mix_push(&[&left, &right], 1024);
             sent += 1024;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -259,7 +259,7 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
     // other level is wrong at once.
     let mut line = String::new();
     for _ in 0..5 {
-        d.tx_push(&[&left, &right], 1024);
+        d.mix_push(&[&left, &right], 1024);
         line = d.status().expect("a running device has a status").line();
         if !line.ends_with(
             " mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0",
@@ -323,7 +323,7 @@ fn on_a_free_clock_the_tx_pull_stays_idle() {
     while start.elapsed() < Duration::from_secs(2) {
         let due = start.elapsed().as_secs_f64() * 48_000.0;
         while (sent as f64) < due {
-            d.tx_push(&[&left, &right], 1024);
+            d.mix_push(&[&left, &right], 1024);
             sent += 1024;
         }
         std::thread::sleep(Duration::from_millis(5));
