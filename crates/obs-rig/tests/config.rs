@@ -344,7 +344,7 @@ async fn an_offset_that_reached_obs_goes_back_when_the_save_fails() {
     want["program_audio_offset_ms"] = json!(35);
     let r = rig.put(&want, None).await;
     assert_eq!(r.code, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(r.error().contains("are back"), "{}", r.error());
+    assert!(r.error().contains("taken back"), "{}", r.error());
     let set = |ms: i64| {
         (
             "SetInputAudioSyncOffset".to_string(),
@@ -369,6 +369,22 @@ async fn an_offset_that_cannot_go_back_is_named() {
     let r = rig.put(&want, None).await;
     assert_eq!(r.code, StatusCode::INTERNAL_SERVER_ERROR);
     assert!(r.error().contains("could not be put back"), "{}", r.error());
+}
+
+/// The seeding renames the sound input aside for a moment: a save about a camera does not mind.
+#[tokio::test]
+async fn a_sound_input_gone_during_a_change_of_a_camera_fails_nothing() {
+    let mut s = strih();
+    s.meanwhile = Some(|s| {
+        s.audio.clear();
+    });
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+    let done = rig.put(&want, None).await;
+    assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body["inputs"], want["inputs"]);
+    assert_eq!(rig.saved_json(), want);
 }
 
 /// A pick on the very input whose pin a save changes: both hold.

@@ -257,11 +257,13 @@ impl Settings {
                 out.inputs.insert(name.clone(), input);
             }
         }
-        over.take(
-            &mut out.program_audio_offset_ms,
-            &from.program_audio_offset_ms,
-            &to.program_audio_offset_ms,
-        );
+        let (from, to) = (from.program_audio_offset_ms, to.program_audio_offset_ms);
+        if from != to {
+            // the sound input gone: like a gone input above
+            let mut offset = out.program_audio_offset_ms.or(from);
+            over.take(&mut offset, &from, &to);
+            out.program_audio_offset_ms = offset;
+        }
         out
     }
 
@@ -604,7 +606,7 @@ pub async fn apply(
                 }
                 .await;
                 Refusal::Failed(match back {
-                    Ok(_) => format!("{e}; the old values are back"),
+                    Ok(_) => format!("{e}; what it wrote is taken back"),
                     Err(b) => format!("{e}; and the old values could not be put back: {b}"),
                 })
             }
