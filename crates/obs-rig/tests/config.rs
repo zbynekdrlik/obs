@@ -371,6 +371,26 @@ async fn a_pick_during_a_change_of_the_same_input_stays() {
     assert_eq!(rig.get("/api/config").await.body, want);
 }
 
+/// A pick that takes the very port a save sets: the save fails, and nothing of the pick goes back.
+#[tokio::test]
+async fn a_failed_change_leaves_a_pick_whole() {
+    let mut s = strih();
+    s.meanwhile = Some(pick_camera_9);
+    // the pick's port comes after the write: OBS keeps the pick's, not the save's
+    s.ignore_write = Some("JXS cam2 src".into());
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["inputs"]["JXS cam2 src"]["port"] = json!(7004);
+    let r = rig.put(&want, None).await;
+    assert_eq!(r.code, StatusCode::INTERNAL_SERVER_ERROR);
+    let mut live = strih_config();
+    live["inputs"]["JXS cam2 src"]["port"] = json!(7009);
+    live["inputs"]["JXS cam2 src"]["camera"] = json!(9);
+    let scene = rig.obs.scene().writes.clone();
+    assert_eq!(scene.len(), 1, "only the save's own write: {scene:?}");
+    assert_eq!(rig.get("/api/config").await.body, live);
+}
+
 fn pick_camera_9(s: &mut Scene) {
     let cam = s.jxs.get_mut("JXS cam2 src").unwrap();
     cam.insert("jxs_port".into(), json!(7009));
