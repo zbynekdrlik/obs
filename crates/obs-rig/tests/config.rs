@@ -262,19 +262,100 @@ async fn a_stale_tag_is_412_and_changes_nothing() {
     }
 }
 
-#[tokio::test]
-async fn nothing_changes_while_obs_streams_or_records() {
-    for (streaming, recording, word) in [(true, false, "streams"), (false, true, "records")] {
+/// OBS on air, recording, and both, with the word a refusal names it by.
+fn on_air() -> [(Scene, &'static str); 3] {
+    [
+        (true, false, "streams"),
+        (false, true, "records"),
+        (true, true, "streams"),
+    ]
+    .map(|(streaming, recording, word)| {
         let mut s = strih();
         (s.streaming, s.recording) = (streaming, recording);
+        (s, word)
+    })
+}
+
+#[tokio::test]
+async fn no_input_changes_while_obs_streams_or_records() {
+    for offset in [34, 35] {
+        for (scene, word) in on_air() {
+            let rig = Rig::new(scene).await;
+            let mut want = strih_config();
+            want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+            want["program_audio_offset_ms"] = json!(offset);
+            let r = rig.put(&want, None).await;
+            assert_eq!(r.code, StatusCode::BAD_REQUEST);
+            assert!(r.error().contains(word), "{}", r.error());
+            rig.assert_untouched();
+            assert_eq!(rig.get("/api/config").await.body, strih_config());
+        }
+    }
+}
+
+/// obs#226: a late sound of the running broadcast is put right without a stop.
+#[tokio::test]
+async fn the_offset_alone_changes_while_obs_streams_or_records() {
+    for (scene, _) in on_air() {
+        let rig = Rig::new(scene).await;
+        let tag = rig.get("/api/config").await.etag.unwrap();
+        let mut want = strih_config();
+        want["program_audio_offset_ms"] = json!(-46);
+        let done = rig.put(&want, Some(&tag)).await;
+        assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+        assert_eq!(done.body, want);
+        assert_eq!(rig.get("/api/config").await.body, want);
+        assert_eq!(rig.saved_json(), want, "kept for the next launch");
+        assert_eq!(
+            rig.obs.scene().writes,
+            vec![(
+                "SetInputAudioSyncOffset".to_string(),
+                json!({"inputName": "ASIO zvuk", "inputAudioSyncOffset": -46})
+            )],
+            "no picture input is touched"
+        );
+    }
+}
+
+fn pick_camera_9(s: &mut Scene) {
+    let cam = s.jxs.get_mut("JXS cam2 src").unwrap();
+    cam.insert("jxs_port".into(), json!(7009));
+    cam.insert("jxs_camera".into(), json!(9));
+}
+
+/// obs#226: an operator's pick in the moment of the save stays, whether the save succeeds or not.
+#[tokio::test]
+async fn a_pick_during_a_change_of_the_offset_stays() {
+    for fails in [false, true] {
+        let mut s = strih();
+        s.streaming = true;
+        s.meanwhile = Some(pick_camera_9);
+        s.ignore_write = fails.then(|| "ASIO zvuk".into());
         let rig = Rig::new(s).await;
         let mut want = strih_config();
         want["program_audio_offset_ms"] = json!(35);
-        let r = rig.put(&want, None).await;
-        assert_eq!(r.code, StatusCode::BAD_REQUEST);
-        assert!(r.error().contains(word), "{}", r.error());
-        rig.assert_untouched();
-        assert_eq!(rig.get("/api/config").await.code, StatusCode::OK);
+        let done = rig.put(&want, None).await;
+
+        let mut live = if fails { strih_config() } else { want };
+        live["inputs"]["JXS cam2 src"]["port"] = json!(7009);
+        live["inputs"]["JXS cam2 src"]["camera"] = json!(9);
+        if fails {
+            assert_eq!(done.code, StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(done.error().contains("read back"), "{}", done.error());
+        } else {
+            assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+            assert_eq!(done.body, live, "the answer is what OBS runs on");
+        }
+        assert_eq!(rig.get("/api/config").await.body, live);
+        let scene = rig.obs.scene();
+        assert!(
+            scene
+                .writes
+                .iter()
+                .all(|(kind, _)| kind == "SetInputAudioSyncOffset"),
+            "{:?}",
+            scene.writes
+        );
     }
 }
 
