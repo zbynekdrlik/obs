@@ -85,6 +85,27 @@ fn sender_ok(s: &str) -> bool {
 }
 
 impl Input {
+    /// Take over each setting that differs between `from` and `to`.
+    fn take_change(&mut self, from: &Input, to: &Input) {
+        let Input {
+            port,
+            camera,
+            sender,
+            pin_ms,
+            max_bpp,
+        } = self;
+        fn take<T: PartialEq + Clone>(mine: &mut T, from: &T, to: &T) {
+            if from != to {
+                mine.clone_from(to);
+            }
+        }
+        take(port, &from.port, &to.port);
+        take(camera, &from.camera, &to.camera);
+        take(sender, &from.sender, &to.sender);
+        take(pin_ms, &from.pin_ms, &to.pin_ms);
+        take(max_bpp, &from.max_bpp, &to.max_bpp);
+    }
+
     fn parse(v: &Value, name: &str) -> Result<Input, String> {
         const KEYS: [&str; 5] = ["port", "camera", "sender", "pin_ms", "max_bpp"];
         let o = object(v, name)?;
@@ -212,12 +233,16 @@ impl Settings {
     }
 
     /// These settings with what differs between `from` and `to` as in `to`: only what one change is
-    /// about, whatever else an operator did in OBS meanwhile (all three of the same shape).
+    /// about, whatever else an operator did in OBS meanwhile. `from` and `to` have the same shape; an
+    /// input of the change that is gone here comes back, so the result differs in shape.
     fn with_change(&self, from: &Settings, to: &Settings) -> Settings {
         let mut out = self.clone();
-        for (name, input) in &to.inputs {
-            if from.inputs.get(name) != Some(input) {
-                out.inputs.insert(name.clone(), input.clone());
+        for (name, to) in &to.inputs {
+            let from = &from.inputs[name];
+            if from != to {
+                let mut input = self.inputs.get(name).unwrap_or(to).clone();
+                input.take_change(from, to);
+                out.inputs.insert(name.clone(), input);
             }
         }
         if from.program_audio_offset_ms != to.program_audio_offset_ms {
@@ -559,8 +584,9 @@ pub async fn apply(
                 let back = async {
                     let mut live = Live::open(addr, scenes_seed).await?;
                     let now = live.read().await?;
-                    now.same_shape(&before)?;
-                    live.change(&now, &now.with_change(want, &before)).await
+                    let old = now.with_change(want, &before);
+                    now.same_shape(&old)?;
+                    live.change(&now, &old).await
                 }
                 .await;
                 Refusal::Failed(match back {
