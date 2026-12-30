@@ -698,7 +698,7 @@ int main(int argc, char **argv)
 		       "the plugin taps OBS's track 1 without TX");
 		expect(logged_within(" mix_peak_dbfs=-200.0 mix_rms_dbfs=-200.0 ", 4000),
 		       "the status line carries the program's level without TX");
-		expect(logged_has(" tx_track=0 "), "the status line says that nothing is sent");
+		expect(logged_has(" tx_track=0 tx_played=0 "), "the status line says that nothing is sent");
 		os_sleep_ms(500);
 		obs_source_release(src);
 		expect(logged_within("dante-input source: destroyed (0 source(s) left)", 3000),
