@@ -4,8 +4,9 @@
  * ~/.camera-box/dante-input.toml exists (camera-box's deploy writes it) and stops at unload, so its
  * Dante subscriptions stay up whatever the scenes do. Without the file there is no device and no
  * source kind at all: the box behaves as before. Every source of the kind outputs the device's RX
- * channels. With `tx` in the file (obs#41), OBS's track `tx_track` goes out on the device's TX
- * channels: a raw audio callback on that mix hands it to the device. */
+ * channels. A raw audio callback hands OBS's mix to the device, which measures its level for the
+ * status line (obs#177, obs#223); with `tx` in the file (obs#41) that is the track `tx_track`, and it
+ * goes out on the device's TX channels. */
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -35,8 +36,8 @@ static pthread_mutex_t sources_mutex = PTHREAD_MUTEX_INITIALIZER;
 static DARRAY(obs_source_t *) sources;
 static bool registered;
 /* The dante-input-obs thread's own: the stamp the next block gets, and the re-anchors. */
-/* The mix the TX taps (tx_track - 1); -1 while no raw audio callback is registered. */
-static long tx_mix = -1;
+/* The mix the plugin taps (dante_input_mix_track - 1); -1 while no raw audio callback is registered. */
+static long tapped_mix = -1;
 
 /* Set once the first block reached a source (logged once, the proof of life in OBS). */
 static volatile long first_block_logged;
@@ -183,41 +184,40 @@ static void pin_module(void)
 		blog(LOG_WARNING, "dante-input start: could not hold the module loaded: %s", dlerror());
 }
 
-/* OBS's audio thread: the TX track's mix as float planes, into the device's TX FIFO. */
-static void on_tx_audio(void *param, size_t mix_idx, struct audio_data *data)
+/* OBS's audio thread: the tapped mix as float planes, to the device. */
+static void on_mix_audio(void *param, size_t mix_idx, struct audio_data *data)
 {
 	UNUSED_PARAMETER(param);
 	UNUSED_PARAMETER(mix_idx);
 	const float *planes[2] = {(const float *)data->data[0], (const float *)data->data[1]};
-	dante_input_tx_push(device, planes, planes[1] ? 2 : 1, data->frames);
+	dante_input_mix_push(device, planes, planes[1] ? 2 : 1, data->frames);
 }
 
-/* Taps the TX track's mix when the device has TX: OBS hands it at the device's TX rate, stereo. */
-static void start_tx(void)
+/* Taps the device's mix (its TX's track, track 1 without TX): OBS hands it at the device's mix rate,
+ * stereo. */
+static void start_mix_tap(void)
 {
-	uint32_t track = dante_input_tx_track(device);
-	if (!track)
-		return;
+	uint32_t track = dante_input_mix_track(device);
 	struct audio_convert_info conv = {
-		.samples_per_sec = dante_input_tx_rate(device),
+		.samples_per_sec = dante_input_mix_rate(device),
 		.format = AUDIO_FORMAT_FLOAT_PLANAR,
 		.speakers = SPEAKERS_STEREO,
 	};
 	size_t mix = track - 1;
-	obs_add_raw_audio_callback(mix, &conv, on_tx_audio, NULL);
-	tx_mix = (long)mix;
-	blog(LOG_INFO, "dante-input start: TX taps OBS track %u (mix %zu) at %u Hz", track, mix,
+	obs_add_raw_audio_callback(mix, &conv, on_mix_audio, NULL);
+	tapped_mix = (long)mix;
+	blog(LOG_INFO, "dante-input start: taps OBS track %u (mix %zu) at %u Hz", track, mix,
 	     conv.samples_per_sec);
 }
 
-/* Untaps the TX track before the device stops, so no push reaches a stopped device. */
-static void stop_tx(void)
+/* Untaps the mix before the device stops, so no push reaches a stopped device. */
+static void stop_mix_tap(void)
 {
-	if (tx_mix < 0)
+	if (tapped_mix < 0)
 		return;
-	obs_remove_raw_audio_callback((size_t)tx_mix, on_tx_audio, NULL);
-	blog(LOG_INFO, "dante-input stop: TX untapped OBS mix %ld", tx_mix);
-	tx_mix = -1;
+	obs_remove_raw_audio_callback((size_t)tapped_mix, on_mix_audio, NULL);
+	blog(LOG_INFO, "dante-input stop: untapped OBS mix %ld", tapped_mix);
+	tapped_mix = -1;
 }
 
 bool obs_module_load(void)
@@ -246,7 +246,7 @@ bool obs_module_load(void)
 		os_atomic_set_long(&device_rate, (long)dante_input_sample_rate(device));
 		dante_input_set_mix_probe(device, mix_counts, NULL);
 		pin_module();
-		start_tx();
+		start_mix_tap();
 	} else {
 		/* The source kind is still registered, so a scene that names it loads silent, not missing;
 		 * the reason is in the log as `dante-input error:`. */
@@ -262,7 +262,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
-	stop_tx();
+	stop_mix_tap();
 	if (device) {
 		dante_input_stop(device);
 		device = NULL;

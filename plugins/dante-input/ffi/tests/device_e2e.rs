@@ -31,6 +31,28 @@ fn running(d: &DanteInput) {
     }
 }
 
+/// obs#177: `planes` at 0.25 are -12.0 dBFS, peak and RMS. The status thread takes the window once a
+/// second, maybe just before this read: push and read again then (`none`); any other level is wrong
+/// at once.
+fn the_line_carries_the_level_of(d: &DanteInput, planes: &[&[f32]]) {
+    let mut line = String::new();
+    for _ in 0..5 {
+        d.mix_push(planes, 1024);
+        line = d.status().expect("a running device has a status").line();
+        if !line.ends_with(
+            " mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0",
+        ) {
+            break;
+        }
+    }
+    assert!(
+        line.ends_with(
+            " mix_peak_dbfs=-12.0 mix_rms_dbfs=-12.0 rx_resend_lost=0 rx_resend_recovered=0"
+        ),
+        "{line}"
+    );
+}
+
 fn iface_ip() -> (String, String) {
     let iface = std::env::var("DANTE_INPUT_TEST_IFACE")
         .expect("DANTE_INPUT_TEST_IFACE names the interface this test runs the device on");
@@ -101,12 +123,12 @@ fn the_device_starts_on_its_ports_reports_status_and_frees_them_on_stop() {
     // obs#57 (dlink v0.6.137): the gate's counters, each a count; obs#56: the TX writer's
     // cadence after them, last (0 without TX).
     // obs#94: the hand-off lead, the mix's sat-out ticks and its MIXED_LATE re-anchors.
-    // obs#177: the program's level; none on a device without TX. obs#182: the resends go last.
+    // obs#177: the program's level; none while nobody pushed the mix. obs#182: the resends go last.
     let line = line
         .strip_suffix(
             " mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0",
         )
-        .unwrap_or_else(|| panic!("the level of no TX missing at the end: {line}"));
+        .unwrap_or_else(|| panic!("the level of no push missing at the end: {line}"));
     let (line_head, mixed) = line
         .rsplit_once(" mixed_late=")
         .unwrap_or_else(|| panic!("mixed_late missing at the end: {line}"));
@@ -188,6 +210,17 @@ fn the_device_starts_on_its_ports_reports_status_and_frees_them_on_stop() {
             .starts_with("OBS: "),
         "app: {app}"
     );
+    // obs#223: this device only receives; the level of OBS's mix is measured all the same, and
+    // nothing is sent.
+    assert_eq!(d.mix_track(), 1, "OBS's track 1 is tapped without TX");
+    assert_eq!(d.mix_rate(), 48_000);
+    let left = vec![0.25f32; 1024];
+    let right = vec![-0.25f32; 1024];
+    the_line_carries_the_level_of(&d, &[&left, &right]);
+    assert_eq!(
+        d.status().expect("a running device has a status").tx_track,
+        0
+    );
     d.stop();
     for port in [24440, 28800, 24455, 31000, 31032] {
         UdpSocket::bind((ip.as_str(), port))
@@ -222,8 +255,8 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
     let d = DanteInput::start(&path, 48_000, drop_audio, std::ptr::null_mut())
         .expect("the device with TX starts");
     running(&d);
-    assert_eq!(d.tx_track(), 1);
-    assert_eq!(d.tx_rate(), 48_000);
+    assert_eq!(d.mix_track(), 1);
+    assert_eq!(d.mix_rate(), 48_000);
     let left = vec![0.25f32; 1024];
     let right = vec![-0.25f32; 1024];
     let start = Instant::now();
@@ -232,7 +265,7 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
         // OBS's pace: 1024 frames at 48 kHz every 21.33 ms.
         let due = start.elapsed().as_secs_f64() * 48_000.0;
         while (sent as f64) < due {
-            d.tx_push(&[&left, &right], 1024);
+            d.mix_push(&[&left, &right], 1024);
             sent += 1024;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -254,25 +287,7 @@ fn a_device_with_tx_plays_obs_s_track_into_its_tx_channels() {
     assert!(st.tx_played > 48_000, "{line}");
     assert_eq!(st.tx_overflows, 0, "{line}");
     assert!(line.contains(" tx_track=1 tx_played="), "{line}");
-    // obs#177: 0.25 on both channels is -12.0 dBFS, peak and RMS. The status thread takes the
-    // window once a second, maybe just before this read: push and read again then (`none`); any
-    // other level is wrong at once.
-    let mut line = String::new();
-    for _ in 0..5 {
-        d.tx_push(&[&left, &right], 1024);
-        line = d.status().expect("a running device has a status").line();
-        if !line.ends_with(
-            " mix_peak_dbfs=none mix_rms_dbfs=none rx_resend_lost=0 rx_resend_recovered=0",
-        ) {
-            break;
-        }
-    }
-    assert!(
-        line.ends_with(
-            " mix_peak_dbfs=-12.0 mix_rms_dbfs=-12.0 rx_resend_lost=0 rx_resend_recovered=0"
-        ),
-        "{line}"
-    );
+    the_line_carries_the_level_of(&d, &[&left, &right]);
     // dlink's view of the TX pull (dstack#363): the TX thread filled the blocks itself.
     let v: serde_json::Value =
         serde_json::from_str(&d.device_status().expect("a running device has a status"))
@@ -323,7 +338,7 @@ fn on_a_free_clock_the_tx_pull_stays_idle() {
     while start.elapsed() < Duration::from_secs(2) {
         let due = start.elapsed().as_secs_f64() * 48_000.0;
         while (sent as f64) < due {
-            d.tx_push(&[&left, &right], 1024);
+            d.mix_push(&[&left, &right], 1024);
             sent += 1024;
         }
         std::thread::sleep(Duration::from_millis(5));

@@ -262,19 +262,206 @@ async fn a_stale_tag_is_412_and_changes_nothing() {
     }
 }
 
-#[tokio::test]
-async fn nothing_changes_while_obs_streams_or_records() {
-    for (streaming, recording, word) in [(true, false, "streams"), (false, true, "records")] {
+/// OBS on air, recording, and both, with the word a refusal names it by.
+fn on_air() -> [(Scene, &'static str); 3] {
+    [
+        (true, false, "streams"),
+        (false, true, "records"),
+        (true, true, "streams"),
+    ]
+    .map(|(streaming, recording, word)| {
         let mut s = strih();
         (s.streaming, s.recording) = (streaming, recording);
+        (s, word)
+    })
+}
+
+#[tokio::test]
+async fn no_input_changes_while_obs_streams_or_records() {
+    for offset in [34, 35] {
+        for (scene, word) in on_air() {
+            let rig = Rig::new(scene).await;
+            let mut want = strih_config();
+            want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+            want["program_audio_offset_ms"] = json!(offset);
+            let r = rig.put(&want, None).await;
+            assert_eq!(r.code, StatusCode::BAD_REQUEST);
+            assert!(r.error().contains(word), "{}", r.error());
+            rig.assert_untouched();
+            assert_eq!(rig.get("/api/config").await.body, strih_config());
+        }
+    }
+}
+
+/// obs#226: a late sound of the running broadcast is put right without a stop.
+#[tokio::test]
+async fn the_offset_alone_changes_while_obs_streams_or_records() {
+    for (scene, _) in on_air() {
+        let rig = Rig::new(scene).await;
+        let tag = rig.get("/api/config").await.etag.unwrap();
+        let mut want = strih_config();
+        want["program_audio_offset_ms"] = json!(-46);
+        let done = rig.put(&want, Some(&tag)).await;
+        assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+        assert_eq!(done.body, want);
+        assert_eq!(rig.get("/api/config").await.body, want);
+        assert_eq!(rig.saved_json(), want, "kept for the next launch");
+        assert_eq!(
+            rig.obs.scene().writes,
+            vec![(
+                "SetInputAudioSyncOffset".to_string(),
+                json!({"inputName": "ASIO zvuk", "inputAudioSyncOffset": -46})
+            )],
+            "no picture input is touched"
+        );
+    }
+}
+
+/// A save of what OBS already has is no change of an input: it is taken on air and writes nothing.
+#[tokio::test]
+async fn a_config_equal_to_obs_is_taken_on_air() {
+    for (scene, _) in on_air() {
+        let rig = Rig::new(scene).await;
+        let done = rig.put(&strih_config(), None).await;
+        assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+        assert_eq!(rig.obs.scene().writes, vec![]);
+        assert_eq!(rig.saved_json(), strih_config());
+    }
+}
+
+/// The new offset is in OBS already when the save fails: it goes back, also when an input the save
+/// is not about has gone meanwhile.
+#[tokio::test]
+async fn an_offset_that_reached_obs_goes_back_when_the_save_fails() {
+    let mut s = strih();
+    s.streaming = true;
+    s.meanwhile = Some(|s| {
+        s.jxs.remove("JXS cam3 src");
+        s.refuse_request = Some("GetInputAudioSyncOffset");
+    });
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["program_audio_offset_ms"] = json!(35);
+    let r = rig.put(&want, None).await;
+    assert_eq!(r.code, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(r.error().contains("taken back"), "{}", r.error());
+    let set = |ms: i64| {
+        (
+            "SetInputAudioSyncOffset".to_string(),
+            json!({"inputName": "ASIO zvuk", "inputAudioSyncOffset": ms}),
+        )
+    };
+    assert_eq!(rig.obs.scene().writes, vec![set(35), set(34)]);
+    assert!(!rig.saved().exists());
+}
+
+/// The sound input is renamed in the moment of the save: the new offset went with it, and the answer
+/// must not say that the old one is back.
+#[tokio::test]
+async fn an_offset_that_cannot_go_back_is_named() {
+    let mut s = strih();
+    s.meanwhile = Some(|s| {
+        s.audio.remove("ASIO zvuk");
+    });
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["program_audio_offset_ms"] = json!(35);
+    let r = rig.put(&want, None).await;
+    assert_eq!(r.code, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(r.error().contains("could not be put back"), "{}", r.error());
+}
+
+/// The seeding renames the sound input aside for a moment: a save about a camera does not mind.
+#[tokio::test]
+async fn a_sound_input_gone_during_a_change_of_a_camera_fails_nothing() {
+    let mut s = strih();
+    s.meanwhile = Some(|s| {
+        s.audio.clear();
+    });
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+    let done = rig.put(&want, None).await;
+    assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body["inputs"], want["inputs"]);
+    assert_eq!(rig.saved_json(), want);
+}
+
+/// A pick on the very input whose pin a save changes: both hold.
+#[tokio::test]
+async fn a_pick_during_a_change_of_the_same_input_stays() {
+    let mut s = strih();
+    s.meanwhile = Some(pick_camera_9);
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["inputs"]["JXS cam2 src"]["pin_ms"] = json!(36);
+    let done = rig.put(&want, None).await;
+    assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+    want["inputs"]["JXS cam2 src"]["port"] = json!(7009);
+    want["inputs"]["JXS cam2 src"]["camera"] = json!(9);
+    assert_eq!(done.body, want);
+    assert_eq!(rig.get("/api/config").await.body, want);
+}
+
+/// A pick that takes the very port a save sets: the save fails, and nothing of the pick goes back.
+#[tokio::test]
+async fn a_failed_change_leaves_a_pick_whole() {
+    let mut s = strih();
+    s.meanwhile = Some(pick_camera_9);
+    // the pick's port comes after the write: OBS keeps the pick's, not the save's
+    s.ignore_write = Some("JXS cam2 src".into());
+    let rig = Rig::new(s).await;
+    let mut want = strih_config();
+    want["inputs"]["JXS cam2 src"]["port"] = json!(7004);
+    let r = rig.put(&want, None).await;
+    assert_eq!(r.code, StatusCode::INTERNAL_SERVER_ERROR);
+    let mut live = strih_config();
+    live["inputs"]["JXS cam2 src"]["port"] = json!(7009);
+    live["inputs"]["JXS cam2 src"]["camera"] = json!(9);
+    let scene = rig.obs.scene().writes.clone();
+    assert_eq!(scene.len(), 1, "only the save's own write: {scene:?}");
+    assert_eq!(rig.get("/api/config").await.body, live);
+}
+
+fn pick_camera_9(s: &mut Scene) {
+    let cam = s.jxs.get_mut("JXS cam2 src").unwrap();
+    cam.insert("jxs_port".into(), json!(7009));
+    cam.insert("jxs_camera".into(), json!(9));
+}
+
+/// obs#226: an operator's pick in the moment of the save stays, whether the save succeeds or not.
+#[tokio::test]
+async fn a_pick_during_a_change_of_the_offset_stays() {
+    for fails in [false, true] {
+        let mut s = strih();
+        s.streaming = true;
+        s.meanwhile = Some(pick_camera_9);
+        s.ignore_write = fails.then(|| "ASIO zvuk".into());
         let rig = Rig::new(s).await;
         let mut want = strih_config();
         want["program_audio_offset_ms"] = json!(35);
-        let r = rig.put(&want, None).await;
-        assert_eq!(r.code, StatusCode::BAD_REQUEST);
-        assert!(r.error().contains(word), "{}", r.error());
-        rig.assert_untouched();
-        assert_eq!(rig.get("/api/config").await.code, StatusCode::OK);
+        let done = rig.put(&want, None).await;
+
+        let mut live = if fails { strih_config() } else { want };
+        live["inputs"]["JXS cam2 src"]["port"] = json!(7009);
+        live["inputs"]["JXS cam2 src"]["camera"] = json!(9);
+        if fails {
+            assert_eq!(done.code, StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(done.error().contains("read back"), "{}", done.error());
+        } else {
+            assert_eq!(done.code, StatusCode::OK, "{}", done.body);
+            assert_eq!(done.body, live, "the answer is what OBS runs on");
+        }
+        assert_eq!(rig.get("/api/config").await.body, live);
+        let scene = rig.obs.scene();
+        assert!(
+            scene
+                .writes
+                .iter()
+                .all(|(kind, _)| kind == "SetInputAudioSyncOffset"),
+            "{:?}",
+            scene.writes
+        );
     }
 }
 
@@ -510,6 +697,13 @@ async fn the_schema_describes_every_key_of_the_config() {
     assert_eq!(cam["pin_ms"]["unit"], "ms");
     assert_eq!(cam["pin_ms"]["minimum"], 3);
     assert_eq!(cam["pin_ms"]["maximum"], 2000);
+    // obs#226: only the offset may be saved on air, and dcontroller offers its button by this mark
+    let marks = r.body.to_string().matches("x-live").count();
+    assert_eq!(marks, 1);
+    assert_eq!(
+        r.body["properties"]["program_audio_offset_ms"]["x-live"],
+        true
+    );
 }
 
 #[tokio::test]

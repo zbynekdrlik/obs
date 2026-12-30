@@ -394,14 +394,14 @@ async fn change_config(svc: &Service, headers: &HeaderMap, body: &str, caller: &
     .await;
     use config::Refusal::*;
     match done {
-        Ok(before) => {
+        Ok((before, now)) => {
             tracing::info!(
                 caller,
                 before = before.to_json(),
-                after = want.to_json(),
+                after = now.to_json(),
                 "config change applied"
             );
-            config_answer(&want)
+            config_answer(&now)
         }
         Err(NoObs(e)) => refuse(StatusCode::SERVICE_UNAVAILABLE, e),
         Err(Stale(e)) => refuse(StatusCode::PRECONDITION_FAILED, e),

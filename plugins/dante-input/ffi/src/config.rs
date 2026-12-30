@@ -279,8 +279,14 @@ impl InputConfig {
         if self.tx.is_empty() {
             0
         } else {
-            self.tx_track.unwrap_or(1)
+            self.mix_track()
         }
+    }
+
+    /// The OBS track whose mix the plugin hands over, from 1: the TX's, OBS's track 1 without TX
+    /// (obs#223: its level is measured either way).
+    pub fn mix_track(&self) -> u32 {
+        self.tx_track.unwrap_or(1)
     }
 
     /// The dlink config of this file for OBS running at `obs_rate`: its RX channels, and its TX

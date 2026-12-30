@@ -692,6 +692,13 @@ int main(int argc, char **argv)
 		expect(logged_within("dante-input source: first block delivered (", 2000),
 		       "a block reached the source within 2 s");
 		expect(logged_has("channels at 48000 Hz, 1 source(s))"), "the block is 48 kHz, to the one source");
+		/* obs#223: this device only receives; the level of OBS's mix (silence here) is on its line
+		 * all the same. */
+		expect(logged_has("dante-input start: taps OBS track 1 (mix 0) at 48000 Hz"),
+		       "the plugin taps OBS's track 1 without TX");
+		expect(logged_within(" mix_peak_dbfs=-200.0 mix_rms_dbfs=-200.0 ", 4000),
+		       "the status line carries the program's level without TX");
+		expect(logged_has(" tx_track=0 tx_played=0 "), "the status line says that nothing is sent");
 		os_sleep_ms(500);
 		obs_source_release(src);
 		expect(logged_within("dante-input source: destroyed (0 source(s) left)", 3000),
@@ -700,8 +707,8 @@ int main(int argc, char **argv)
 		expect(logged_within("dante-input kept: the device runs (start 1)", 5000), "the device runs");
 		expect(logged_has("1 RX channels, 2 TX channels") || logged_has("2 RX channels, 2 TX channels"),
 		       "the device has its 2 TX channels");
-		expect(logged_has("dante-input start: TX taps OBS track 1 (mix 0) at 48000 Hz"),
-		       "the TX taps OBS's track 1 at OBS's 48 kHz");
+		expect(logged_has("dante-input start: taps OBS track 1 (mix 0) at 48000 Hz"),
+		       "the plugin taps OBS's track 1 at OBS's 48 kHz");
 		/* OBS's audio thread outputs the mix on its own; the FIFO primes at 40 ms and the
 		 * player then plays it. The status line comes every second at the start. */
 		expect(logged_within(" tx_track=1 ", 3000), "the status line carries the TX track");
@@ -722,14 +729,14 @@ int main(int argc, char **argv)
 	}
 
 	obs_shutdown();
-	if (strcmp(mode, "running-tx") == 0) {
-		expect(logged_has("dante-input stop: TX untapped OBS mix 0"), "unload untaps the TX");
+	if (strcmp(mode, "running") == 0 || strcmp(mode, "running-tx") == 0) {
+		expect(logged_has("dante-input stop: untapped OBS mix 0"), "unload untaps the mix");
 		expect(logged_has("dante-input stop: device stopped (Done)"), "unload stops the device cleanly");
 		pthread_mutex_lock(&logged_mutex);
-		const char *untap = strstr(logged.array, "TX untapped");
+		const char *untap = strstr(logged.array, "untapped OBS mix");
 		const char *stopped = strstr(logged.array, "dante-input stop: device stopped");
 		pthread_mutex_unlock(&logged_mutex);
-		expect(untap && stopped && untap < stopped, "the TX is untapped before the device stops");
+		expect(untap && stopped && untap < stopped, "the mix is untapped before the device stops");
 	}
 	if (strcmp(mode, "running") == 0) {
 		/* RTLD_NODELETE held: the module stays mapped after OBS unloaded it. */

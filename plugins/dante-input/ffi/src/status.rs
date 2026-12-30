@@ -121,9 +121,9 @@ pub struct Status {
     /// audio ran behind the mix window while the buffering is frozen (MIXED_LATE: the audio behind the
     /// window is dropped, the source stays in the mix), the worst of the sources alive now.
     pub mixed_late: u64,
-    /// obs#177 (camera-box#1642): the level of the OBS track the TX carries since the last status
-    /// line, so a silent program is seen with no sampler running; `none` when OBS handed over no
-    /// audio in the window or the device has no TX: unknown, not silence.
+    /// obs#177 (camera-box#1642): the level of OBS's mix (the TX's track, track 1 without TX:
+    /// obs#223) since the last status line, so a silent program is seen with no sampler running;
+    /// `none` when OBS handed over no audio in the window: unknown, not silence.
     pub mix_level: Option<MixLevel>,
     /// obs#182 (dstack#524): packets still missing 1 ms after their hole was seen, the wire's
     /// loss, whatever came back. rx_loss counts only the ones that never played.
