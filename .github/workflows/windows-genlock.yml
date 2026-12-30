@@ -2403,10 +2403,11 @@ jobs:
           sha256sum -c ./*.sha256
           jq -e --arg t "$GITHUB_REF_NAME" --arg c "$GITHUB_SHA" '.release.obs_tag == $t and .release.obs_commit == $c' WINDOWS_MANIFEST.json > /dev/null
           # The Linux tag run creates the release; wait for it (bounded: its strih build is shorter
-          # than this Windows build, so it normally exists already).
+          # than this Windows build, so it normally exists already). It is a draft while its files
+          # are uploaded, and an upload in the moment it gets published fails (obs#219).
           for i in $(seq 1 120); do
-            if gh release view "$GITHUB_REF_NAME" --json tagName > /dev/null 2>&1; then break; fi
-            if [ "$i" = 120 ]; then echo "ERROR: release $GITHUB_REF_NAME does not exist after 120 min (linux-genlock publish-release failed?)"; exit 1; fi
+            if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2> /dev/null)" = "false" ]; then break; fi
+            if [ "$i" = 120 ]; then echo "ERROR: release $GITHUB_REF_NAME is not published after 120 min (linux-genlock publish-release failed?)"; exit 1; fi
             sleep 60
           done
           zip="obs-windows-x64-$GITHUB_REF_NAME.zip"

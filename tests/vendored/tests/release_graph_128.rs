@@ -182,3 +182,23 @@ fn the_strih_bundle_carries_the_rig_service() {
         assert!(job.contains(want), "obs#151: the obs-rig job lost '{want}'");
     }
 }
+
+/// obs#219: `gh release view` also finds the draft that the Linux run is still filling. An upload
+/// in the moment the draft gets published fails with "release not found" (v1.2.3).
+#[test]
+fn the_windows_publish_waits_for_the_published_release() {
+    let wf = read(".github/workflows/windows-genlock.yml");
+    let step = wf
+        .split("- name: Add the Windows assets to the release")
+        .nth(1)
+        .expect("obs#219: no step that adds the Windows assets");
+    let wait = step
+        .lines()
+        .map(str::trim)
+        .find(|l| l.contains("gh release view") && l.contains("break"))
+        .expect("obs#219: no wait for the release");
+    assert!(
+        wait.contains("--json isDraft") && wait.contains(r#"= "false""#),
+        "obs#219: the wait takes a draft for the release: {wait}"
+    );
+}
