@@ -211,6 +211,21 @@ impl Settings {
         }
     }
 
+    /// These settings with what differs between `from` and `to` as in `to`: only what one change is
+    /// about, whatever else an operator did in OBS meanwhile (all three of the same shape).
+    fn with_change(&self, from: &Settings, to: &Settings) -> Settings {
+        let mut out = self.clone();
+        for (name, input) in &to.inputs {
+            if from.inputs.get(name) != Some(input) {
+                out.inputs.insert(name.clone(), input.clone());
+            }
+        }
+        if from.program_audio_offset_ms != to.program_audio_offset_ms {
+            out.program_audio_offset_ms = to.program_audio_offset_ms;
+        }
+        out
+    }
+
     /// One port, one input: a second one could not listen. Only a port this change sets counts; an
     /// operator's Kamera pick puts two inputs on one, and that must not block every other setting.
     fn ports_free(&self, want: &Settings) -> Result<(), String> {
@@ -317,7 +332,7 @@ pub fn schema(live: &Settings) -> Value {
                 "Program audio offset",
                 Some("ms"),
                 OFFSET_MS,
-                "How much later than it arrives the program sound is used, so that it meets the picture.",
+                "How much later than it arrives the program sound is used, so that it meets the picture. It may change while OBS streams or records: the sound jumps once.",
             ),
         );
     }
@@ -465,12 +480,12 @@ impl Live {
         Ok(())
     }
 
-    /// Write the change and prove it by a read of OBS.
-    pub async fn change(&mut self, from: &Settings, to: &Settings) -> Result<(), String> {
+    /// Write the change and prove it by a read of OBS: what OBS runs on after it.
+    async fn change(&mut self, from: &Settings, to: &Settings) -> Result<Settings, String> {
         self.write(from, to).await?;
         let got = self.read().await?;
-        if &got == to {
-            Ok(())
+        if got == got.with_change(from, to) {
+            Ok(got)
         } else {
             Err(format!("OBS read back {}", got.to_json()))
         }
@@ -491,14 +506,15 @@ pub enum Refusal {
 }
 
 /// Take `want` over: check it against OBS, save it, write what differs, read it back.
-/// Returns what OBS ran on before.
+/// An input changes only while OBS neither streams nor records; the offset changes any time
+/// (obs#226). Returns what OBS ran on before and what it runs on now.
 pub async fn apply(
     addr: &str,
     scenes_seed: &Path,
     file: &Path,
     want: &Settings,
     if_match: Option<&str>,
-) -> Result<Settings, Refusal> {
+) -> Result<(Settings, Settings), Refusal> {
     let mut live = Live::open(addr, scenes_seed)
         .await
         .map_err(Refusal::NoObs)?;
@@ -518,10 +534,12 @@ pub async fn apply(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(not_saved(file, &e.to_string())),
     };
-    if let Some(why) = live.busy().await.map_err(Refusal::NoObs)? {
-        return Err(Refusal::Refused(format!(
-            "{why}: its inputs do not change now"
-        )));
+    if want.inputs != before.inputs {
+        if let Some(why) = live.busy().await.map_err(Refusal::NoObs)? {
+            return Err(Refusal::Refused(format!(
+                "{why}: its inputs do not change now"
+            )));
+        }
     }
     // OBS lacks the audio input just now: the offset set earlier stays saved for the next launch.
     let mut kept = want.clone();
@@ -535,18 +553,18 @@ pub async fn apply(
     let failed = match crate::state::write_file(file, kept.to_json().as_bytes()) {
         Err(e) => not_saved(file, &e),
         Ok(()) => match live.change(&before, want).await {
-            Ok(()) => return Ok(before),
+            Ok(now) => return Ok((before, now)),
             Err(e) => {
                 // On a new session: the failure may be the old one's.
                 let back = async {
                     let mut live = Live::open(addr, scenes_seed).await?;
                     let now = live.read().await?;
                     now.same_shape(&before)?;
-                    live.change(&now, &before).await
+                    live.change(&now, &now.with_change(want, &before)).await
                 }
                 .await;
                 Refusal::Failed(match back {
-                    Ok(()) => format!("{e}; the old values are back"),
+                    Ok(_) => format!("{e}; the old values are back"),
                     Err(b) => format!("{e}; and the old values could not be put back: {b}"),
                 })
             }
