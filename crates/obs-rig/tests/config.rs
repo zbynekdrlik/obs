@@ -645,6 +645,13 @@ async fn the_schema_describes_every_key_of_the_config() {
     assert_eq!(cam["pin_ms"]["unit"], "ms");
     assert_eq!(cam["pin_ms"]["minimum"], 3);
     assert_eq!(cam["pin_ms"]["maximum"], 2000);
+    // obs#226: only the offset may be saved on air, and dcontroller offers its button by this mark
+    let marks = r.body.to_string().matches("x-live").count();
+    assert_eq!(marks, 1);
+    assert_eq!(
+        r.body["properties"]["program_audio_offset_ms"]["x-live"],
+        true
+    );
 }
 
 #[tokio::test]
