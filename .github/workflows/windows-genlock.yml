@@ -2406,7 +2406,7 @@ jobs:
           # than this Windows build, so it normally exists already). It is a draft while its files
           # are uploaded, and an upload in the moment it gets published fails (obs#219).
           for i in $(seq 1 120); do
-            if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2> /dev/null)" = "false" ]; then break; fi
+            if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft)" = "false" ]; then break; fi
             if [ "$i" = 120 ]; then echo "ERROR: release $GITHUB_REF_NAME is not published after 120 min (linux-genlock publish-release failed?)"; exit 1; fi
             sleep 60
           done
