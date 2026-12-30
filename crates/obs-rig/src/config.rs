@@ -351,15 +351,15 @@ pub fn schema(live: &Settings) -> Value {
         ),
     );
     if live.program_audio_offset_ms.is_some() {
-        p.insert(
-            OFFSET_KEY.into(),
-            number(
+        let mut offset = number(
                 "Program audio offset",
                 Some("ms"),
                 OFFSET_MS,
                 "How much later than it arrives the program sound is used, so that it meets the picture. It may change while OBS streams or records: the sound jumps once.",
-            ),
-        );
+            );
+        // The contract's mark (dcontroller 1.26.0, 1.3): this field alone may be saved on air.
+        offset["x-live"] = json!(true);
+        p.insert(OFFSET_KEY.into(), offset);
     }
     let mut s = group(
         "OBS inputs",
